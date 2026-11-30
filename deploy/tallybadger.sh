@@ -171,6 +171,88 @@ backup() {
     compose exec -T backup tallybadger-backup once
 }
 
+latest_prod_snapshot() (
+    LC_ALL=C
+    export LC_ALL
+    source_dir=$(read_setting TALLYBADGER_PROD_BACKUP_DIR)
+    if [ -z "$source_dir" ]; then
+        echo "Set TALLYBADGER_PROD_BACKUP_DIR in .env or pass a Snapshot file to reset-uat." >&2
+        exit 1
+    fi
+    case "$source_dir" in
+        /*) ;;
+        *) source_dir="$bundle_dir/$source_dir" ;;
+    esac
+    newest=
+    for candidate in "$source_dir"/tallybadger-complete-*.tar.gz; do
+        [ ! -L "$candidate" ] && [ -f "$candidate" ] || continue
+        if [ -z "$newest" ] || [ ! "$newest" -nt "$candidate" ]; then
+            newest=$candidate
+        fi
+    done
+    if [ -z "$newest" ]; then
+        printf 'No complete Snapshots found in %s.\n' "$source_dir" >&2
+        exit 1
+    fi
+    printf '%s\n' "$newest"
+)
+
+reset_uat() {
+    kind=$(read_setting TALLYBADGER_INSTANCE_KIND)
+    case "$kind" in
+        prod) echo "reset-uat refuses to reset a Prod instance." >&2; return 1 ;;
+        uat) ;;
+        *) printf 'reset-uat requires TALLYBADGER_INSTANCE_KIND=uat in .env (found: %s).\n' "${kind:-unset}" >&2; return 1 ;;
+    esac
+
+    if [ "$#" -eq 1 ]; then
+        snapshot=$1
+    else
+        snapshot=$(latest_prod_snapshot) || return 1
+    fi
+    if [ ! -f "$snapshot" ] || [ ! -r "$snapshot" ]; then
+        printf 'Snapshot is not a readable file: %s\n' "$snapshot" >&2
+        return 1
+    fi
+
+    compose exec -T app python -c '
+import json
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+base_url = "http://127.0.0.1:8080"
+try:
+    with urlopen(base_url + "/health", timeout=3) as response:
+        kind = json.load(response).get("instance_kind")
+except (URLError, TimeoutError, ValueError) as exc:
+    sys.exit(f"Could not verify that the running instance is UAT: {exc}")
+
+if kind == "prod":
+    sys.exit("reset-uat refuses to reset a Prod instance.")
+if kind != "uat":
+    sys.exit(f"reset-uat requires a running UAT instance (reported kind: {kind!r}).")
+
+request = Request(
+    base_url + "/backup/import?restore_mode=erase-reload",
+    data=sys.stdin.buffer,
+    headers={"Content-Type": "application/octet-stream"},
+    method="POST",
+)
+try:
+    with urlopen(request, timeout=300) as response:
+        warning = json.load(response).get("format_deprecation_warning")
+except HTTPError as exc:
+    detail = exc.read().decode("utf-8", errors="replace").strip()
+    sys.exit(f"Snapshot import failed (HTTP {exc.code}): {detail}")
+except (URLError, TimeoutError) as exc:
+    sys.exit(f"Snapshot import failed: {exc}")
+if warning:
+    print(warning, file=sys.stderr)
+' < "$snapshot" || return 1
+    printf 'Reset UAT from %s\n' "$snapshot"
+}
+
 upgrade() {
     target=$1
     previous_image=$(read_setting TALLYBADGER_IMAGE)
@@ -218,8 +300,8 @@ print("Health:", health["status"])
 }
 
 case "$#:${1-}" in
-    1:install|1:backup|1:status|2:upgrade) ;;
-    *) echo "Usage: $0 {install|upgrade <image-tag>|backup|status}" >&2; exit 2 ;;
+    1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat|1:status) ;;
+    *) echo "Usage: $0 {install|upgrade <tag>|backup|reset-uat [snapshot]|status}" >&2; exit 2 ;;
 esac
 
 if [ ! -f "$env_file" ]; then
@@ -229,4 +311,7 @@ fi
 
 cmd=$1
 shift
-"$cmd" "$@"
+case "$cmd" in
+    reset-uat) reset_uat "$@" ;;
+    *) "$cmd" "$@" ;;
+esac
