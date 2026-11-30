@@ -1,0 +1,46 @@
+name: ${COMPOSE_PROJECT_NAME:?Set COMPOSE_PROJECT_NAME in .env}
+
+services:
+  app:
+    image: ${TALLYBADGER_IMAGE:?Set TALLYBADGER_IMAGE in .env}
+    restart: unless-stopped
+    ports:
+      - "${TALLYBADGER_PORT:?Set TALLYBADGER_PORT in .env}:8080"
+    environment:
+      TALLYBADGER_DATABASE_URL: postgresql://tallybadger:${TALLYBADGER_DB_PASSWORD:?Run install first}@db:5432/tallybadger
+      TALLYBADGER_INSTANCE_NAME: ${TALLYBADGER_INSTANCE_NAME:?Set TALLYBADGER_INSTANCE_NAME in .env}
+      TALLYBADGER_INSTANCE_KIND: ${TALLYBADGER_INSTANCE_KIND:?Run install first}
+      TZ: ${TZ:-}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).close()"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tallybadger
+      POSTGRES_USER: tallybadger
+      POSTGRES_PASSWORD: ${TALLYBADGER_DB_PASSWORD:?Run install first}
+      TZ: ${TZ:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tallybadger", "-d", "tallybadger"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  pgdata:
+    name: ${COMPOSE_PROJECT_NAME}_${TALLYBADGER_DB_VOLUME:?Set TALLYBADGER_DB_VOLUME in .env}
