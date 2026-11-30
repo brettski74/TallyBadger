@@ -12,6 +12,10 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "pr_image_registry.py"
 PR = "/repos/brettski74/TallyBadger/pulls/42"
 VERSIONS = "/users/brettski74/packages/container/tallybadger/versions"
+DOWNLOAD_LIMIT_ERROR = {
+    "message": "Publicly visible package versions with more than 5000 downloads cannot be deleted. "
+    "Contact GitHub support for further assistance.",
+}
 
 
 @pytest.fixture
@@ -23,8 +27,7 @@ def github_api() -> Iterator[tuple[str, dict, list]]:
         def respond(self) -> None:
             key = (self.command, self.path)
             calls.append(key)
-            response = responses.get(key, (500, {}, None))
-            status, headers, body = response() if callable(response) else response
+            status, headers, body = responses.get(key, (500, {}, None))
             self.send_response(status)
             for name, value in headers.items():
                 self.send_header(name, value)
@@ -128,49 +131,38 @@ def test_cleanup_is_a_noop_if_no_pr_image_has_been_published(github_api):
     assert calls == [("GET", PR), ("GET", VERSIONS)]
 
 
-@pytest.mark.parametrize("new_tag", [None, "pr-42", "20260101-1200"])
-def test_last_version_fallback_rechecks_entire_package(github_api, new_tag):
+def test_only_pr_version_removes_package_without_hitting_misleading_400(github_api):
     url, responses, calls = github_api
     package = VERSIONS.removesuffix("/versions")
-    pr_version = {"id": 23, "metadata": {"container": {"tags": ["pr-42"]}}}
-    new_versions = [] if new_tag is None else [{"id": 24, "metadata": {"container": {"tags": [new_tag]}}}]
-    responses["GET", PR] = (200, {}, {"state": "closed"})
-    pages = iter([[pr_version], [pr_version, *new_versions]])
-    responses["GET", VERSIONS] = lambda: (200, {}, next(pages))
-    responses["DELETE", f"{VERSIONS}/23"] = (
-        400, {}, {"message": "Cannot delete the last version of a package."},
-    )
-    responses["DELETE", package] = (204, {}, None)
-
-    result = registry_decision(url, "")
-
-    assert "Cannot delete the last version of a package." in result.stderr
-    assert calls[:4] == [
-        ("GET", PR), ("GET", VERSIONS), ("DELETE", f"{VERSIONS}/23"), ("GET", VERSIONS),
-    ]
-    if new_tag == "20260101-1200":
-        assert result.returncode != 0
-        assert calls[4:] == []
-    else:
-        assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "false"
-        assert calls[4:] == [("DELETE", package)]
-
-
-def test_unrelated_api_error_logs_response_body_and_does_not_delete_package(github_api):
-    url, responses, calls = github_api
     responses["GET", PR] = (200, {}, {"state": "closed"})
     responses["GET", VERSIONS] = (
         200, {}, [{"id": 23, "metadata": {"container": {"tags": ["pr-42"]}}}],
     )
-    responses["DELETE", f"{VERSIONS}/23"] = (
-        400, {}, {"message": "Package version is protected."},
+    responses["DELETE", f"{VERSIONS}/23"] = (400, {}, DOWNLOAD_LIMIT_ERROR)
+    responses["DELETE", package] = (204, {}, None)
+
+    result = registry_decision(url, "")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "false"
+    assert calls == [("GET", PR), ("GET", VERSIONS), ("DELETE", package)]
+
+
+def test_download_limit_error_is_logged_without_deleting_unrelated_release(github_api):
+    url, responses, calls = github_api
+    responses["GET", PR] = (200, {}, {"state": "closed"})
+    responses["GET", VERSIONS] = (
+        200, {}, [
+            {"id": 23, "metadata": {"container": {"tags": ["pr-42"]}}},
+            {"id": 24, "metadata": {"container": {"tags": ["20260101-1200"]}}},
+        ],
     )
+    responses["DELETE", f"{VERSIONS}/23"] = (400, {}, DOWNLOAD_LIMIT_ERROR)
 
     result = registry_decision(url, "")
 
     assert result.returncode != 0
-    assert "Package version is protected." in result.stderr
+    assert DOWNLOAD_LIMIT_ERROR["message"] in result.stderr
     assert calls == [("GET", PR), ("GET", VERSIONS), ("DELETE", f"{VERSIONS}/23")]
 
 

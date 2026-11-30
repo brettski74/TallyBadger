@@ -12,8 +12,8 @@ from urllib.request import Request, urlopen
 class GitHubHTTPError(Exception):
     def __init__(self, method: str, url: str, error: HTTPError):
         self.status = error.code
-        self.body = error.read().decode(errors="replace")
-        super().__init__(f"{method} {url}: HTTP {self.status}: {self.body!r}")
+        body = error.read().decode(errors="replace")
+        super().__init__(f"{method} {url}: HTTP {self.status}: {body!r}")
 
 
 def request(method: str, url: str):
@@ -88,29 +88,23 @@ def delete_pr_versions(api: str, repository: str, tag: str) -> None:
     versions = f"{package}/versions"
     image = f"ghcr.io/{owner.lower()}/tallybadger"
     source = f"{os.environ['GITHUB_SERVER_URL']}/{repository}"
+    existing = list_versions(versions)
     matching = [
-        version for version in list_versions(versions)
+        version for version in existing
         if belongs_to_pr(version, image, source, tag)
     ]
+    if not matching:
+        return
+    if len(matching) == len(existing):
+        with request("DELETE", package):
+            print(f"Deleted GHCR package: all {len(existing)} remaining versions belonged to {tag}.", file=sys.stderr)
+        return
     matching.sort(key=lambda version: bool(version["metadata"]["container"]["tags"]))
 
     for version in matching:
         version_id = version["id"]
-        try:
-            with request("DELETE", f"{versions}/{version_id}"):
-                print(f"Deleted GHCR version {version_id} for {tag}.", file=sys.stderr)
-        except GitHubHTTPError as exc:
-            if exc.status != 400 or "last version" not in exc.body.casefold():
-                raise
-            remaining = list_versions(versions)
-            if (
-                not any(version["id"] == version_id for version in remaining)
-                or not all(belongs_to_pr(version, image, source, tag) for version in remaining)
-            ):
-                raise
-            with request("DELETE", package):
-                print(f"Deleted GHCR package: all {len(remaining)} remaining versions belonged to {tag}.", file=sys.stderr)
-            return
+        with request("DELETE", f"{versions}/{version_id}"):
+            print(f"Deleted GHCR version {version_id} for {tag}.", file=sys.stderr)
 
 
 def main(pr_number: str, built_head: str) -> None:
