@@ -232,6 +232,29 @@ attachments and can be loaded into newer Releases.
       "http://<host>:<TALLYBADGER_PORT>/backup/import?restore_mode=erase-reload"
     ```
 
+### Reset a UAT instance
+
+`reset-uat` **replaces the UAT instance's books** with a Snapshot using
+`erase-reload`. Run it from the UAT Instance directory:
+
+```sh
+# Choose a specific Snapshot file on the host:
+sh tallybadger.sh reset-uat /path/to/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz
+
+# Or use the newest complete Prod Snapshot:
+sh tallybadger.sh reset-uat
+```
+
+For the no-argument form, set `TALLYBADGER_PROD_BACKUP_DIR` in the UAT Instance's
+`.env` to the Prod Instance's backup directory as seen from the UAT host,
+for example `/mnt/tallybadger/prod/backups` on a NAS. Paths in this setting
+can be absolute or relative to the UAT Instance directory. The command picks
+the newest `tallybadger-complete-*.tar.gz` by file modification time and does
+not modify the source backups.
+
+The command requires `TALLYBADGER_INSTANCE_KIND=uat` in `.env` and a running
+app that reports itself as UAT. It refuses to reset a Prod instance.
+
 ### Cut a Release
 
 After the latest push CI run for `main` passes, the repository owner opens

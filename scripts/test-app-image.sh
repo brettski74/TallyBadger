@@ -158,10 +158,22 @@ env -u TZ docker compose --project-directory "$fixture_dir/$project-prod" \
 
 prod_env="$fixture_dir/$project-prod/.env"
 uat_env="$fixture_dir/$project-uat/.env"
+prod_dir="$fixture_dir/$project-prod"
+uat_dir="$fixture_dir/$project-uat"
+prod_url="http://127.0.0.1:$prod_port"
+uat_url="http://127.0.0.1:$uat_port"
 test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" != "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
 uat_password="$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
 "$fixture_dir/$project-uat/tallybadger.sh" install
 test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")" = "$uat_password"
+
+create_account() {
+  curl -fsS -H 'Content-Type: application/json' \
+    --data "{\"name\":\"$2\",\"type\":\"asset\"}" "$1/accounts" >/dev/null
+}
+
+create_account "$prod_url" "First Prod account"
+create_account "$uat_url" "UAT-only account"
 
 for kind in prod uat; do
   directory="$fixture_dir/$project-$kind"
@@ -202,9 +214,43 @@ for kind in prod uat; do
 
   status_after_backup="$("$directory/tallybadger.sh" status)"
   grep -Fxq "Newest snapshot: $(basename "$snapshot")" <<< "$status_after_backup"
+  if [[ "$kind" == prod ]]; then
+    prod_snapshot="$snapshot"
+  fi
 done
 
-uat_dir="$fixture_dir/$project-uat"
+deploy_compose "$prod_dir" exec -T backup touch -d '1 day ago' "/backups/${prod_snapshot##*/}"
+create_account "$prod_url" "Second Prod account"
+"$prod_dir/tallybadger.sh" backup
+printf '\nTALLYBADGER_PROD_BACKUP_DIR=../%s-prod/backups\n' "$project" >> "$uat_env"
+
+"$uat_dir/tallybadger.sh" reset-uat "$prod_snapshot"
+curl -fsS "$uat_url/accounts" | jq -e 'map(.name) |
+  index("First Prod account") != null and index("Second Prod account") == null and
+  index("UAT-only account") == null'
+
+"$uat_dir/tallybadger.sh" reset-uat
+curl -fsS "$uat_url/accounts" | jq -e 'map(.name) |
+  index("First Prod account") != null and index("Second Prod account") != null and
+  index("UAT-only account") == null'
+
+assert_prod_refuses_reset() {
+  local output
+  if output=$("$prod_dir/tallybadger.sh" reset-uat "$prod_snapshot" 2>&1); then
+    echo "reset-uat unexpectedly succeeded against Prod." >&2
+    exit 1
+  fi
+  printf '%s\n' "$output"
+  grep -Fq 'reset-uat refuses to reset a Prod instance' <<< "$output"
+  curl -fsS "$prod_url/accounts" | jq -e 'any(.[]; .name == "Second Prod account")'
+}
+
+assert_prod_refuses_reset
+sed -i 's/^TALLYBADGER_INSTANCE_KIND=prod$/TALLYBADGER_INSTANCE_KIND=uat/' "$prod_env"
+assert_prod_refuses_reset
+sed -i 's/^TALLYBADGER_INSTANCE_KIND=uat$/TALLYBADGER_INSTANCE_KIND=prod/' "$prod_env"
+echo "UAT erase-reload and Prod refusal smoke tests passed."
+
 deploy_compose "$uat_dir" stop app
 if "$uat_dir/tallybadger.sh" status > "$fixture_dir/stopped-status"; then
   echo "status unexpectedly succeeded with the UAT app stopped." >&2
