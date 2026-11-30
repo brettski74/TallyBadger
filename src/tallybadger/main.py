@@ -65,11 +65,10 @@ def root() -> dict[str, str]:
 def run() -> None:
     """CLI entrypoint for `tallybadger-api` (used by Docker)."""
     host = os.environ.get("TALLYBADGER_HOST", "0.0.0.0")
-    port = int(os.environ.get("TALLYBADGER_PORT", "8080"))
     uvicorn.run(
         "tallybadger.main:app",
         host=host,
-        port=port,
+        port=get_settings().port,
         factory=False,
     )
 

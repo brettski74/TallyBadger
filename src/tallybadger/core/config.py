@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ScanBackendKind = Literal["stub", "hplip"]
@@ -13,14 +14,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    database_url: str = (
-        "postgresql://tallybadger:tallybadger@127.0.0.1:5432/tallybadger"
-    )
+    port: int = 8080
+    db_port: int = 5432
+    database_url: str = ""
     frontend_host: str = "127.0.0.1"
     frontend_port: int = 5173
     cors_allowed_origins: list[str] = []
     scan_backend: ScanBackendKind = "stub"
     scanner_device_uri: str | None = None
+
+    @model_validator(mode="after")
+    def _default_database_url(self) -> "Settings":
+        if not self.database_url:
+            self.database_url = (
+                f"postgresql://tallybadger:tallybadger@127.0.0.1:{self.db_port}/tallybadger"
+            )
+        return self
 
     def resolved_cors_allowed_origins(self) -> list[str]:
         if self.cors_allowed_origins:

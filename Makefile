@@ -2,6 +2,8 @@ PYTHON := .venv/bin/python
 PIP := .venv/bin/pip
 PYTEST := .venv/bin/pytest
 UVICORN := .venv/bin/uvicorn
+# Resolved TallyBadger setting (env var, then .env, then default), e.g. $(call SETTING,port)
+SETTING = $(shell PYTHONPATH=src $(PYTHON) -c "from tallybadger.core.config import Settings; print(Settings().$(1))")
 
 .PHONY: help venv install test test-unit test-integration run up down restart restart-wait status logs frontend-install frontend-dev frontend-test db-up db-down db-wait db-migrate db-migrate-local dbempty dbclean backup-restore-drill-help
 
@@ -20,7 +22,7 @@ help:
 	@echo "  make status        Show DB + API + frontend status via tbad"
 	@echo "  make logs      Show API + frontend logs via tbad"
 	@echo "  make frontend-install  Install frontend dependencies"
-	@echo "  make frontend-dev      Run frontend dev server on 127.0.0.1:5173"
+	@echo "  make frontend-dev      Run frontend dev server on 127.0.0.1:$$TALLYBADGER_FRONTEND_PORT (default 5173)"
 	@echo "  make frontend-test     Run frontend Vitest suite"
 	@echo "  make db-up     Start Postgres via Docker Compose"
 	@echo "  make db-down   Stop Docker Compose services"
@@ -36,13 +38,13 @@ install:
 	$(PIP) install -e ".[dev]"
 
 test: db-migrate-local
-	TALLYBADGER_TEST_DATABASE_URL=$${TALLYBADGER_TEST_DATABASE_URL:-postgresql://tallybadger:tallybadger@127.0.0.1:5432/tallybadger} $(PYTEST) --junitxml=test-results/pytest.xml --html=test-results/pytest.html --self-contained-html
+	TALLYBADGER_TEST_DATABASE_URL=$${TALLYBADGER_TEST_DATABASE_URL:-$(call SETTING,database_url)} $(PYTEST) --junitxml=test-results/pytest.xml --html=test-results/pytest.html --self-contained-html
 
 test-unit:
 	$(PYTEST) -m "not integration" --junitxml=test-results/pytest.xml --html=test-results/pytest.html --self-contained-html
 
 test-integration:
-	TALLYBADGER_TEST_DATABASE_URL=$${TALLYBADGER_TEST_DATABASE_URL:-postgresql://tallybadger:tallybadger@127.0.0.1:5432/tallybadger} $(PYTEST) -m integration --junitxml=test-results/pytest.xml --html=test-results/pytest.html --self-contained-html
+	TALLYBADGER_TEST_DATABASE_URL=$${TALLYBADGER_TEST_DATABASE_URL:-$(call SETTING,database_url)} $(PYTEST) -m integration --junitxml=test-results/pytest.xml --html=test-results/pytest.html --self-contained-html
 
 run: up
 
@@ -57,7 +59,7 @@ restart:
 
 restart-wait: restart
 	@echo "Waiting for API health..."
-	@port=$${TALLYBADGER_PORT:-8080}; \
+	@port=$(call SETTING,port); \
 	for i in $$(seq 1 30); do \
 		if curl -fsS "http://127.0.0.1:$$port/health" >/dev/null 2>&1; then \
 			echo "API is ready (http://127.0.0.1:$$port/health)."; \
@@ -124,7 +126,7 @@ dbclean:
 		echo "No examples/tallybadger-complete-*.tar.gz found. Export a complete snapshot into examples/ first."; \
 		exit 1; \
 	fi; \
-	scripts/tbload --mode erase-reload -i "$$bkp"
+	scripts/tbload --mode erase-reload --port $(call SETTING,port) -i "$$bkp"
 
 backup-restore-drill-help:
 	@echo "Application snapshot restore drill: see README \"Application snapshot (ZIP)\"."

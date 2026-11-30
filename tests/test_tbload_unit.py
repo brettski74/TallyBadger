@@ -332,3 +332,8 @@ def test_tbload_pack_directory_to_zip_quiet_suppresses_progress(
 def test_tbload_pack_directory_to_zip_uses_user_input_label_in_errors(tmp_path: Path) -> None:
     with pytest.raises(tbload.TbloadError, match="my-seed/metadata.json"):
         tbload.pack_directory_to_zip(tmp_path, input_label="my-seed", quiet=True)
+
+
+def test_tbload_default_port_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TALLYBADGER_PORT", "8093")
+    assert tbload.parse_args([]).port == 8093
