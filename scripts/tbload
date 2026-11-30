@@ -231,6 +231,7 @@ def iter_pack_directory_to_targz(
                 info.size = len(data)
                 info.mtime = archive_mtime
                 tar.addfile(info, io.BytesIO(data))
+                yield from writer.drain()
             meta_info = tarfile.TarInfo(name="metadata.json")
             meta_info.size = len(metadata_bytes)
             meta_info.mtime = archive_mtime
@@ -396,6 +397,7 @@ def _run_curl_import(
                 proc.stdin.write(chunk)
         finally:
             proc.stdin.close()
+        proc.stdin = None
         stdout, stderr = proc.communicate()
         return subprocess.CompletedProcess(
             args=["curl", *curl_args],
