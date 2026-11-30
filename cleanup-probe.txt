@@ -1,1 +1,2 @@
 Disposable PR image cleanup probe. Do not merge.
+Second revision: replaces the published tag and leaves the first image untagged.
