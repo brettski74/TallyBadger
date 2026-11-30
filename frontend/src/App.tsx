@@ -38,7 +38,7 @@ function App() {
   const [parties, setParties] = useState<Party[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [instance, setInstance] = useState<InstanceIdentity | null>(null);
+  const [instance, setInstance] = useState<InstanceIdentity | "unavailable" | null>(null);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -64,7 +64,9 @@ function App() {
       (identity) => {
         if (active) setInstance(identity);
       },
-      () => {},
+      () => {
+        if (active) setInstance("unavailable");
+      },
     );
     return () => {
       active = false;
@@ -95,18 +97,26 @@ function App() {
     setJournalInitialImportBasename(undefined);
   }, []);
 
+  const warning = instance === "unavailable"
+    ? "Can't confirm which instance this is"
+    : instance?.instance_kind === "uat"
+      ? `UAT instance: ${instance.instance_name}, not your real books`
+      : null;
+
   return (
     <div className="app-shell">
+      {warning && (
+        <div className="app-uat-banner" role="alert">
+          {warning}
+        </div>
+      )}
       <header className="app-header">
         <div className="app-header-main">
           <img src={headerLogo} alt="TallyBadger" className="app-header-logo" width={192} height={192} />
           <div className="app-header-text">
             <h1>TallyBadger</h1>
             <p>Ledger: chart of accounts and journal entries</p>
-            {instance?.instance_kind === "uat" && (
-              <span className="app-instance-badge">UAT: {instance.instance_name}</span>
-            )}
-            {instance?.release && <small className="app-release">Release {instance.release}</small>}
+            {instance && instance !== "unavailable" && <p className="app-release">Release {instance.release}</p>}
           </div>
         </div>
         <nav className="app-nav" aria-label="Main">

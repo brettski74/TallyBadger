@@ -27,6 +27,8 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 Treat the **API container** like any other network-facing process: configure `TALLYBADGER_DATABASE_URL`, CORS, and backups for the data volume or managed instance.
 
+Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly. Only `prod` identifies a Prod instance; anything else is treated as UAT. The UI warns if it cannot confirm Instance identity through `/health`.
+
 ## Trust boundaries
 
 - **Clients → API:** All HTTP input is untrusted until validated (Pydantic models, explicit checks). CORS allowed origins come from [`Settings`](src/tallybadger/core/config.py) (`TALLYBADGER_CORS_ALLOWED_ORIGINS` or sensible dev defaults). There is **no application-level auth** in the tree today; treat deployments accordingly.

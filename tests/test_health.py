@@ -12,7 +12,10 @@ client = TestClient(app)
 @pytest.mark.parametrize(
     ("env", "release", "name", "kind"),
     [
-        ({}, "dev", "TallyBadger", "prod"),
+        ({}, "dev", "TallyBadger", "uat"),
+        ({"TALLYBADGER_INSTANCE_NAME": "Sandbox Ledger"}, "dev", "Sandbox Ledger", "uat"),
+        ({"TALLYBADGER_INSTANCE_KIND": "Prod"}, "dev", "TallyBadger", "uat"),
+        ({"TALLYBADGER_INSTANCE_KIND": "prod"}, "dev", "TallyBadger", "prod"),
         (
             {
                 "TALLYBADGER_RELEASE": "pr-295",

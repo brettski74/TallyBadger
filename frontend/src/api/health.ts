@@ -12,5 +12,13 @@ export async function getInstanceIdentity(): Promise<InstanceIdentity> {
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
-  return (await response.json()) as InstanceIdentity;
+  const identity = (await response.json()) as Partial<InstanceIdentity> | null;
+  if (
+    typeof identity?.release !== "string" ||
+    typeof identity.instance_name !== "string" ||
+    (identity.instance_kind !== "prod" && identity.instance_kind !== "uat")
+  ) {
+    throw new Error("Invalid instance identity");
+  }
+  return { release: identity.release, instance_name: identity.instance_name, instance_kind: identity.instance_kind };
 }
