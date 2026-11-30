@@ -81,6 +81,24 @@ body {
   min-width: 0;
 }
 
+.app-instance-badge {
+  display: inline-block;
+  margin-top: 0.5rem;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #92400e;
+  border-radius: 0.35rem;
+  background: #fbbf24;
+  color: #451a03;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.app-release {
+  display: block;
+  margin-top: 0.4rem;
+  color: var(--text-muted);
+}
+
 .app-header-logo {
   width: 192px;
   height: 192px;

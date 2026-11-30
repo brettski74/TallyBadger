@@ -23,14 +23,14 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 ## Deployment and containers
 
-The **default local and small-host story** is **containerized**: [`Dockerfile`](Dockerfile) builds the API image; [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) together. Migrations run against the DB the same way in Compose as in bare-metal dev (see README “Docker” / `make` targets). **Kubernetes** and other orchestration are “same image + managed Postgres + secrets”—no in-repo manifests yet; see README for notes.
+[`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
 Treat the **API container** like any other network-facing process: configure `TALLYBADGER_DATABASE_URL`, CORS, and backups for the data volume or managed instance.
 
 ## Trust boundaries
 
 - **Clients → API:** All HTTP input is untrusted until validated (Pydantic models, explicit checks). CORS allowed origins come from [`Settings`](src/tallybadger/core/config.py) (`TALLYBADGER_CORS_ALLOWED_ORIGINS` or sensible dev defaults). There is **no application-level auth** in the tree today; treat deployments accordingly.
-- **API → database:** Use parameterized queries and transactions; migrations are an operator-controlled, out-of-band change surface.
+- **API → database:** Use parameterized queries and transactions; deployed schema changes enter through the SQL migrations packaged with the app image.
 - **Snapshot files:** Treat exports as **data at rest** that may move between environments. Integrity is described in the format spec (manifest + hashes). Import enforces **`format_version`** (see format doc) and **`schema_version`** compatibility: restores from an **older** applied migration into a **newer** database are allowed when the snapshot’s migration id is recorded on the target; restores from a **newer** snapshot than the target schema are rejected.
 
 ## Important data flows

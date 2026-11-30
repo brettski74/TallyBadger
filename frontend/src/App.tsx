@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import headerLogo from "./assets/branding/TallyBadgerSimple-192.png";
 import { Account, listAccounts } from "./api/accounts";
+import { getInstanceIdentity, type InstanceIdentity } from "./api/health";
 import { Party, listParties } from "./api/parties";
 import { AccrualPlansSection } from "./components/AccrualPlansSection";
 import { AccountsSection } from "./components/AccountsSection";
@@ -37,6 +38,7 @@ function App() {
   const [parties, setParties] = useState<Party[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [instance, setInstance] = useState<InstanceIdentity | null>(null);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -55,6 +57,19 @@ function App() {
   useEffect(() => {
     void loadAccounts();
   }, [loadAccounts]);
+
+  useEffect(() => {
+    let active = true;
+    void getInstanceIdentity().then(
+      (identity) => {
+        if (active) setInstance(identity);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function handleAccountCreated(created: Account) {
     setAccounts((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
@@ -88,6 +103,10 @@ function App() {
           <div className="app-header-text">
             <h1>TallyBadger</h1>
             <p>Ledger: chart of accounts and journal entries</p>
+            {instance?.instance_kind === "uat" && (
+              <span className="app-instance-badge">UAT: {instance.instance_name}</span>
+            )}
+            {instance?.release && <small className="app-release">Release {instance.release}</small>}
           </div>
         </div>
         <nav className="app-nav" aria-label="Main">

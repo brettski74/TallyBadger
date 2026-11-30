@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import model_validator
@@ -22,6 +23,11 @@ class Settings(BaseSettings):
     cors_allowed_origins: list[str] = []
     scan_backend: ScanBackendKind = "stub"
     scanner_device_uri: str | None = None
+    ui_dir: Path | None = None
+    sql_dir: Path | None = None
+    release: str = "dev"
+    instance_name: str = "TallyBadger"
+    instance_kind: Literal["prod", "uat"] = "prod"
 
     @model_validator(mode="after")
     def _default_database_url(self) -> "Settings":
