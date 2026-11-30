@@ -16,6 +16,7 @@ from typing import Callable
 import pytest
 
 from tallybadger.backup.runner import (
+    DEFAULT_BACKUP_TIME,
     BackupRunnerError,
     find_latest_snapshot,
     main,
@@ -231,7 +232,8 @@ def test_find_latest_snapshot_returns_newest_matching_file(tmp_path: Path) -> No
 
 
 def test_parse_backup_time_and_seconds_until_next_run() -> None:
-    assert parse_backup_time("02:00") == (2, 0)
+    assert DEFAULT_BACKUP_TIME == "03:00"
+    assert parse_backup_time(DEFAULT_BACKUP_TIME) == (3, 0)
     assert parse_backup_time("23:59") == (23, 59)
 
     with pytest.raises(ValueError, match="25:00"):
@@ -239,14 +241,14 @@ def test_parse_backup_time_and_seconds_until_next_run() -> None:
     with pytest.raises(ValueError, match="bad"):
         parse_backup_time("bad")
 
-    before = datetime(2026, 11, 30, 1, 30, 0, tzinfo=timezone.utc)
-    assert seconds_until_next_run(before, 2, 0) == pytest.approx(1800.0)
+    before = datetime(2026, 11, 30, 2, 30, 0, tzinfo=timezone.utc)
+    assert seconds_until_next_run(before, 3, 0) == pytest.approx(1800.0)
 
-    at_time = datetime(2026, 11, 30, 2, 0, 0, tzinfo=timezone.utc)
-    assert seconds_until_next_run(at_time, 2, 0) == pytest.approx(86400.0)
+    at_time = datetime(2026, 11, 30, 3, 0, 0, tzinfo=timezone.utc)
+    assert seconds_until_next_run(at_time, 3, 0) == pytest.approx(86400.0)
 
-    after = datetime(2026, 11, 30, 3, 0, 0, tzinfo=timezone.utc)
-    assert seconds_until_next_run(after, 2, 0) == pytest.approx(23 * 3600.0)
+    after = datetime(2026, 11, 30, 4, 0, 0, tzinfo=timezone.utc)
+    assert seconds_until_next_run(after, 3, 0) == pytest.approx(23 * 3600.0)
 
 
 def test_parse_retention_days_validates_non_negative_integer() -> None:
@@ -314,14 +316,14 @@ def test_run_daemon_takes_scheduled_snapshot_prunes_and_exits_on_stop(tmp_path: 
     def now_fn() -> datetime:
         if calls >= 1:
             stop_event.set()
-        return datetime(2026, 11, 30, 1, 59, 59, 950_000, tzinfo=timezone.utc)
+        return datetime(2026, 11, 30, 2, 59, 59, 950_000, tzinfo=timezone.utc)
 
     with _StubServer(handle) as server:
         run_daemon(
             server.base_url,
             tmp_path,
             retention_days=30,
-            backup_time=(2, 0),
+            backup_time=(3, 0),
             stop_event=stop_event,
             now_fn=now_fn,
         )

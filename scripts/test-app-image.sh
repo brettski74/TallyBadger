@@ -120,6 +120,7 @@ for kind in prod uat; do
     sed -i '/^TALLYBADGER_INSTANCE_KIND=/d' "$directory/.env"
     sed -i "s|^TALLYBADGER_BACKUP_DIR=.*|TALLYBADGER_BACKUP_DIR=$custom_uat_backups|" "$directory/.env"
     sed -i 's/^TALLYBADGER_BACKUP_RETENTION_DAYS=.*/TALLYBADGER_BACKUP_RETENTION_DAYS=7/' "$directory/.env"
+    printf '\nTZ=America/Chicago\n' >> "$directory/.env"
   fi
 
   "$directory/tallybadger.sh" install
@@ -136,8 +137,24 @@ for kind in prod uat; do
   for container in "$db_id" "$app_id" "$backup_id"; do
     test "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" = unless-stopped
   done
-  docker logs "$backup_id" 2>&1 | grep -Fq 'Backup service started:'
+  docker exec "$db_id" sh -ec 'test "${TZ+set}" != set || test -n "$TZ"'
+  docker exec "$app_id" python -c 'import os; assert os.environ.get("TZ") != ""'
+  docker exec "$backup_id" python -c 'import os; assert os.environ.get("TZ") != ""'
+  if [[ "$kind" == uat ]]; then
+    docker exec "$backup_id" python -c '
+from datetime import datetime
+dt = datetime.now().astimezone()
+offset = dt.utcoffset()
+assert offset is not None and offset.total_seconds() in (-21600, -18000), dt.isoformat()
+'
+  fi
+  docker logs "$backup_id" 2>&1 | grep -Fq 'Backup service started: daily at 03:00 local time'
 done
+
+grep -v '^TZ=' "$fixture_dir/$project-prod/.env" > "$fixture_dir/no-tz.env"
+env -u TZ docker compose --project-directory "$fixture_dir/$project-prod" \
+  --env-file "$fixture_dir/no-tz.env" \
+  -f "$fixture_dir/$project-prod/compose.yml" config | grep -Eq '^[[:space:]]*TZ:[[:space:]]*null$'
 
 prod_env="$fixture_dir/$project-prod/.env"
 uat_env="$fixture_dir/$project-uat/.env"

@@ -35,6 +35,26 @@ read_setting() {
     ' "$env_file"
 }
 
+detect_host_timezone() {
+    if [ -r /etc/timezone ]; then
+        tz=$(tr -d '[:space:]' < /etc/timezone)
+        if [ -n "$tz" ]; then
+            printf '%s\n' "$tz"
+            return 0
+        fi
+    fi
+    if [ -L /etc/localtime ]; then
+        target=$(readlink /etc/localtime 2>/dev/null || true)
+        case "$target" in
+            *zoneinfo/*)
+                printf '%s\n' "${target#*zoneinfo/}"
+                return 0
+                ;;
+        esac
+    fi
+    return 1
+}
+
 ensure_backup_dir() {
     backup_dir=$(read_setting TALLYBADGER_BACKUP_DIR)
     if [ -z "$backup_dir" ]; then
@@ -62,6 +82,11 @@ install() {
     fi
     if ! has_setting TALLYBADGER_INSTANCE_KIND; then
         printf '\nTALLYBADGER_INSTANCE_KIND=uat\n' >> "$env_file"
+    fi
+    if ! has_setting TZ; then
+        if host_tz=$(detect_host_timezone); then
+            printf '\nTZ=%s\n' "$host_tz" >> "$env_file"
+        fi
     fi
     ensure_backup_dir
     compose up -d --wait --wait-timeout 120

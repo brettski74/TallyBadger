@@ -180,7 +180,7 @@ sh tallybadger.sh status
 - **Backups:** Set `TALLYBADGER_BACKUP_DIR` to a host path (default
   `./backups`, e.g. a NAS mount), `TALLYBADGER_BACKUP_RETENTION_DAYS` to how
   many days of snapshots to keep (default `30`), and optionally
-  `TALLYBADGER_BACKUP_TIME` (`HH:MM`, 24-hour local time, default `02:00`).
+  `TALLYBADGER_BACKUP_TIME` (`HH:MM`, 24-hour local time, default `03:00`).
 
 Install generates and saves the database password in `.env` on the first run.
 Keep this file private and retain it with the Instance; re-running install
@@ -199,7 +199,7 @@ attachments and can be loaded into newer Releases.
 - **Nightly backups:** The `backup` service runs inside the Instance's Compose
   stack (nothing extra to install on the host), writes a `complete` Snapshot to
   `TALLYBADGER_BACKUP_DIR` each night at `TALLYBADGER_BACKUP_TIME` (default
-  `02:00` local time), and deletes `tallybadger-complete-*.tar.gz` Snapshots
+  `03:00` local time), and deletes `tallybadger-complete-*.tar.gz` Snapshots
   older than `TALLYBADGER_BACKUP_RETENTION_DAYS` (default `30`). Expired files
   are only pruned after the new Snapshot succeeds; unrelated files in the
   directory are left untouched.
