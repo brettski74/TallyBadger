@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -147,3 +148,59 @@ def test_command_up_returns_error_when_db_start_fails(tmp_path: Path, monkeypatc
     )
 
     assert tbad.command_up(config) == 9
+
+
+def test_load_config_uses_configured_ports(monkeypatch) -> None:
+    monkeypatch.delenv("TBAD_API_CMD", raising=False)
+    monkeypatch.delenv("TBAD_FRONTEND_CMD", raising=False)
+    monkeypatch.setenv("TALLYBADGER_PORT", "8091")
+    monkeypatch.setenv("TALLYBADGER_FRONTEND_PORT", "5191")
+
+    config = tbad.load_config()
+
+    assert config.api_cmd.endswith("--port 8091")
+    assert config.frontend_cmd.endswith("--port 5191")
+
+
+def test_load_config_reads_ports_from_dotenv(tmp_path: Path, monkeypatch) -> None:
+    for name in ("TBAD_API_CMD", "TBAD_FRONTEND_CMD", "TALLYBADGER_PORT", "TALLYBADGER_FRONTEND_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text("TALLYBADGER_PORT=8092\nTALLYBADGER_FRONTEND_PORT=5192\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    config = tbad.load_config()
+
+    assert config.api_cmd.endswith("--port 8092")
+    assert config.frontend_cmd.endswith("--port 5192")
+
+
+def test_stop_service_stops_child_processes(tmp_path: Path) -> None:
+    config = tbad.TbadConfig(
+        run_dir=tmp_path / "run",
+        log_dir=tmp_path / "logs",
+        api_cmd="api",
+        frontend_cmd="frontend",
+        db_up_cmd="db-up",
+        db_down_cmd="db-down",
+        db_status_cmd="db-status",
+        db_logs_cmd="db-logs",
+    )
+    child_pid_file = tmp_path / "child.pid"
+    tbad.ensure_running(
+        "frontend",
+        f"sh -c 'sleep 60 & echo $! > {child_pid_file}; wait'",
+        config,
+    )
+    for _ in range(50):
+        if child_pid_file.exists() and child_pid_file.read_text().strip():
+            break
+        time.sleep(0.1)
+    child_pid = int(child_pid_file.read_text())
+
+    tbad.stop_service("frontend", config)
+
+    for _ in range(20):
+        if not tbad.is_pid_running(child_pid):
+            break
+        time.sleep(0.1)
+    assert not tbad.is_pid_running(child_pid)

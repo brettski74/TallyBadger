@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from tallybadger.core.config import Settings
+
 
 @dataclass(frozen=True)
 class TbadConfig:
@@ -24,16 +26,18 @@ class TbadConfig:
 
 
 def load_config() -> TbadConfig:
+    settings = Settings()
     return TbadConfig(
         run_dir=Path(os.environ.get("TBAD_RUN_DIR", "local/run")),
         log_dir=Path(os.environ.get("TBAD_LOG_DIR", "local/logs")),
         api_cmd=os.environ.get(
             "TBAD_API_CMD",
-            ".venv/bin/uvicorn tallybadger.main:app --reload --host 127.0.0.1 --port 8080",
+            ".venv/bin/uvicorn tallybadger.main:app --reload --host 127.0.0.1 "
+            f"--port {settings.port}",
         ),
         frontend_cmd=os.environ.get(
             "TBAD_FRONTEND_CMD",
-            "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173",
+            f"npm --prefix frontend run dev -- --host 127.0.0.1 --port {settings.frontend_port}",
         ),
         db_up_cmd=os.environ.get("TBAD_DB_UP_CMD", "docker compose up -d db"),
         db_down_cmd=os.environ.get("TBAD_DB_DOWN_CMD", "docker compose down"),
@@ -56,6 +60,21 @@ def is_pid_running(pid: int) -> bool:
         return True
     except OSError:
         return False
+
+
+def is_group_running(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def signal_group(pgid: int, sig: signal.Signals) -> None:
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        pass
 
 
 def read_pid(path: Path) -> int | None:
@@ -108,13 +127,15 @@ def stop_service(service: str, config: TbadConfig) -> None:
         pid_path.unlink(missing_ok=True)
         return
 
-    os.kill(pid, signal.SIGTERM)
+    # Services start in their own session, so the pid is also the process group id. Signal the
+    # whole group: npm and uvicorn --reload leave children (vite, workers) that hold the ports.
+    signal_group(pid, signal.SIGTERM)
     for _ in range(20):
-        if not is_pid_running(pid):
+        if not is_group_running(pid):
             break
         time.sleep(0.1)
-    if is_pid_running(pid):
-        os.kill(pid, signal.SIGKILL)
+    if is_group_running(pid):
+        signal_group(pid, signal.SIGKILL)
     pid_path.unlink(missing_ok=True)
     print(f"{service}: stopped")
 

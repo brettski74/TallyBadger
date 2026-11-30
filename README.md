@@ -79,11 +79,17 @@ make db-migrate
 - API: http://127.0.0.1:8080  
 - Interactive docs: http://127.0.0.1:8080/docs  
 
-Optional `.env` (or environment variables):
+Optional `.env` at the repo root (or environment variables, which win). Set the ports when the defaults clash with other apps on the machine; `make up`, `tbad`, Vite's dev proxy, `docker compose`, `tbload`/`tbsave` and CORS all follow them:
 
 ```bash
+TALLYBADGER_PORT=8080           # API
+TALLYBADGER_FRONTEND_PORT=5173  # Vite dev server
+TALLYBADGER_DB_PORT=5432        # host port for the Compose Postgres
+# Defaults to postgresql://tallybadger:tallybadger@127.0.0.1:$TALLYBADGER_DB_PORT/tallybadger
 TALLYBADGER_DATABASE_URL=postgresql://tallybadger:tallybadger@127.0.0.1:5432/tallybadger
 ```
+
+URLs below assume the default ports.
 
 Run tests — **single** backend report (`test-results/pytest.html` / `pytest.xml`; last command wins):
 
