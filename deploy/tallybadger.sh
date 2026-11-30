@@ -55,16 +55,91 @@ detect_host_timezone() {
     return 1
 }
 
-ensure_backup_dir() {
+resolve_backup_dir() {
     backup_dir=$(read_setting TALLYBADGER_BACKUP_DIR)
     if [ -z "$backup_dir" ]; then
-        backup_dir="./backups"
+        backup_dir="backups"
     fi
     case "$backup_dir" in
         /*) ;;
+        ./*) backup_dir="$bundle_dir/${backup_dir#./}" ;;
         *) backup_dir="$bundle_dir/$backup_dir" ;;
     esac
-    mkdir -p "$backup_dir"
+    printf '%s\n' "$backup_dir"
+}
+
+ensure_backup_dir() {
+    mkdir -p "$(resolve_backup_dir)"
+}
+
+set_setting() {
+    key=$1
+    value=$2
+    tmp_env="$bundle_dir/.env.tmp.$$"
+    if ! awk -v key="$key" -v val="$value" '
+        BEGIN { updated = 0 }
+        /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/ {
+            line = $0
+            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
+            name = line
+            sub(/[[:space:]]*=.*$/, "", name)
+            if (name == key) {
+                if (!updated) {
+                    print key "=" val
+                    updated = 1
+                }
+                next
+            }
+        }
+        { print }
+        END {
+            if (!updated) {
+                print key "=" val
+            }
+        }
+    ' "$env_file" > "$tmp_env"; then
+        rm -f "$tmp_env"
+        return 1
+    fi
+    chmod 600 "$tmp_env"
+    mv "$tmp_env" "$env_file"
+}
+
+resolve_image() {
+    target=$1
+    case "$target" in
+        ""|-*|*[[:space:]]*|*\\*)
+            echo "Invalid image tag '$target': must be non-empty without whitespace." >&2
+            return 2
+            ;;
+        */*|*:*|*@*)
+            printf '%s\n' "$target"
+            return 0
+            ;;
+    esac
+
+    current=$(read_setting TALLYBADGER_IMAGE)
+    if [ -z "$current" ]; then
+        echo "TALLYBADGER_IMAGE is not set in $env_file." >&2
+        return 1
+    fi
+
+    base=${current%%@*}
+    case "$base" in
+        */*)
+            prefix="${base%/*}/"
+            last_segment="${base##*/}"
+            ;;
+        *)
+            prefix=""
+            last_segment="$base"
+            ;;
+    esac
+    case "$last_segment" in
+        *:*) repo="${prefix}${last_segment%:*}" ;;
+        *) repo="$base" ;;
+    esac
+    printf '%s:%s\n' "$repo" "$target"
 }
 
 install() {
@@ -178,6 +253,34 @@ if warning:
     printf 'Reset UAT from %s\n' "$snapshot"
 }
 
+upgrade() {
+    target=$1
+    previous_image=$(read_setting TALLYBADGER_IMAGE)
+    new_image=$(resolve_image "$target")
+
+    ensure_backup_dir
+    backup_dir=$(resolve_backup_dir)
+
+    if ! snapshot_output=$(backup); then
+        echo "Pre-upgrade snapshot failed; aborting upgrade to $new_image." >&2
+        exit 1
+    fi
+    printf '%s\n' "$snapshot_output"
+    snapshot_name=$(printf '%s\n' "$snapshot_output" | sed -n 's/^Saved snapshot: //p' | head -n 1)
+
+    set_setting TALLYBADGER_IMAGE "$new_image"
+
+    if ! compose up -d --wait --wait-timeout 120; then
+        echo "Upgrade to $new_image failed (previous image: ${previous_image:-unknown})." >&2
+        if [ -n "$snapshot_name" ]; then
+            echo "Pre-upgrade snapshot is preserved at: $backup_dir/$snapshot_name" >&2
+        else
+            echo "Pre-upgrade snapshot is preserved in: $backup_dir" >&2
+        fi
+        exit 1
+    fi
+}
+
 status() {
     latest=$(compose exec -T backup tallybadger-backup latest 2>/dev/null || echo none)
     if ! compose exec -T app python -c '
@@ -197,8 +300,8 @@ print("Health:", health["status"])
 }
 
 case "$#:${1-}" in
-    1:install|1:backup|1:status|1:reset-uat|2:reset-uat) ;;
-    *) echo "Usage: $0 {install|backup|reset-uat [snapshot]|status}" >&2; exit 2 ;;
+    1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat|1:status) ;;
+    *) echo "Usage: $0 {install|upgrade <tag>|backup|reset-uat [snapshot]|status}" >&2; exit 2 ;;
 esac
 
 if [ ! -f "$env_file" ]; then
@@ -206,9 +309,9 @@ if [ ! -f "$env_file" ]; then
     exit 1
 fi
 
-if [ "$1" = reset-uat ]; then
-    shift
-    reset_uat "$@"
-else
-    "$1"
-fi
+cmd=$1
+shift
+case "$cmd" in
+    reset-uat) reset_uat "$@" ;;
+    *) "$cmd" "$@" ;;
+esac
