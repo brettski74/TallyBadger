@@ -1,3 +1,4 @@
+import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -204,3 +205,34 @@ def test_stop_service_stops_child_processes(tmp_path: Path) -> None:
             break
         time.sleep(0.1)
     assert not tbad.is_pid_running(child_pid)
+
+
+def test_ensure_running_detaches_service_from_terminal_input(tmp_path: Path) -> None:
+    config = tbad.TbadConfig(
+        run_dir=tmp_path / "run",
+        log_dir=tmp_path / "logs",
+        api_cmd="api",
+        frontend_cmd="frontend",
+        db_up_cmd="db-up",
+        db_down_cmd="db-down",
+        db_status_cmd="db-status",
+        db_logs_cmd="db-logs",
+    )
+    stdin_file = tmp_path / "stdin.txt"
+
+    # Stand in for the user's terminal: give this process a real stdin the service could inherit.
+    read_end, write_end = os.pipe()
+    saved_stdin = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        tbad.ensure_running("api", f"sh -c 'readlink /proc/self/fd/0 > {stdin_file}'", config)
+    finally:
+        os.dup2(saved_stdin, 0)
+        for fd in (saved_stdin, read_end, write_end):
+            os.close(fd)
+
+    for _ in range(50):
+        if stdin_file.exists() and stdin_file.read_text().strip():
+            break
+        time.sleep(0.1)
+    assert stdin_file.read_text().strip() == "/dev/null"

@@ -108,6 +108,7 @@ def ensure_running(service: str, command: str, config: TbadConfig) -> None:
     with logfile_path.open("a", encoding="utf-8") as handle:
         process = subprocess.Popen(  # noqa: S603
             shlex.split(command),
+            stdin=subprocess.DEVNULL,
             stdout=handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
