@@ -25,13 +25,16 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 [`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
-The standalone [deploy bundle](deploy/) runs one **Instance** as **`app` + `db`**
-(Postgres 16). The app serves the UI and API on a single origin. Each Instance
-has its own Compose project/network and named Postgres volume, with its host
-app port and identity set in that Instance's `.env`. The installer creates a
-database password in that file, starts both services, and gets the running
-release, Instance name, and health from the app's `/health` endpoint for
-`status`. Both services restart unless stopped.
+The standalone [deploy bundle](deploy/) runs one **Instance** as **`app` + `db`
++ `backup`** (Postgres 16, plus a nightly snapshot runner built from the same
+app image). The app serves the UI and API on a single origin. Each Instance
+has its own Compose project/network, named Postgres volume, and host backup
+directory, with its host app port and identity set in that Instance's `.env`.
+The installer creates a database password in that file, starts all three
+services, and `status` reports the running Release, Instance name, health (from
+`/health`), and newest **Snapshot**. The `backup` service and `tallybadger.sh
+backup` both export `complete` Snapshots through `POST /backup/export` and prune
+expired ones on the host backup path. All three services restart unless stopped.
 
 Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly. Only `prod` identifies a Prod instance; anything else is treated as UAT. The UI warns if it cannot confirm Instance identity through `/health`.
 

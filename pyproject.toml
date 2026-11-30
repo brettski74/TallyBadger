@@ -31,6 +31,7 @@ dev = [
 [project.scripts]
 tallybadger-api = "tallybadger.main:run"
 tallybadger-migrate = "tallybadger.db_migrations:main"
+tallybadger-backup = "tallybadger.backup.runner:main"
 tbad = "tallybadger.tbad:main"
 
 [tool.setuptools]
