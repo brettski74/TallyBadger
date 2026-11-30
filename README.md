@@ -163,6 +163,31 @@ Pass `TALLYBADGER_INSTANCE_NAME` (default `TallyBadger`) and `TALLYBADGER_INSTAN
 
 **LAN only: there is no application-level authentication. Never expose the app or database to the internet.**
 
+### Run a PR image on a UAT instance
+
+GitHub Actions publishes `ghcr.io/brettski74/tallybadger:pr-<n>` as the PR is
+updated, where `<n>` is the PR number. Use PR images only on a UAT instance,
+with its own Compose project, database volume, and host port.
+
+In that UAT instance's Compose file, set the app service's `image:` to the PR
+image (for example, `ghcr.io/brettski74/tallybadger:pr-42`) instead of
+`build:`, and keep `TALLYBADGER_INSTANCE_KIND=uat` in the app environment.
+If GHCR requires authentication, log in to `ghcr.io` with an account that has
+package read access. From the UAT instance directory, run:
+
+```sh
+docker compose up -d --pull always
+```
+
+Pull again after the PR is updated. Check that `GET /health` reports release
+`pr-42` (or your PR's tag) and `instance_kind: uat`. Closing or merging the
+PR removes its tag from GHCR; switch the UAT instance to another image before
+you need to pull it again.
+
+Once the workflow reaches the default branch, the repository's Actions policy
+must allow `pull_request_target` for PR image builds. Until then, only
+same-repository PRs can publish from the integration branch.
+
 ---
 
 ## Frontend
