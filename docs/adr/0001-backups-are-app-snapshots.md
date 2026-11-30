@@ -1,0 +1,3 @@
+# Backups are app snapshots, never database dumps
+
+Every backup of an **Instance** (nightly, pre-upgrade, or manual) is a `complete` **Snapshot** produced by the app's own export, and every restore goes through the app's import with erase-reload. We chose this over `pg_dump` because the owner wants one backup format: it carries attachments, is validated on import, can be loaded into a newer **Release** across schema migrations, and is the same file used to seed a **UAT instance** from Prod. The trade-off is that backups need a running app and are only as complete as the snapshot format, so any new table must be added to the snapshot format (see `STYLE.md`) or it will not be backed up.
