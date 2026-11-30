@@ -14,7 +14,7 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 
 | Area | Status |
 |------|--------|
-| API shell | FastAPI app with `/`, `/health`, OpenAPI at `/docs` when running |
+| API shell | FastAPI app with `/health`, OpenAPI at `/docs`, and the built UI at `/` in the app image |
 | Config | `tallybadger.core.config.Settings` — `TALLYBADGER_DATABASE_URL` (see below); journal **attachment** max upload size lives on **`ledger_settings.max_attachment_upload_bytes`** (default **5 MiB**), adjustable via `PATCH /ledger-settings` using a byte integer or a string with **`k`** (×1024) or **`M`** (×1048576); financial report PDF page size is **`ledger_settings.pdf_page_size`** (`us-letter` default, or `a4`) on the Configuration tab |
 | Database | PostgreSQL in Compose; `sql/*.sql` migrations (ledger, accruals, settlements, …) |
 | Bank CSV import (#40 / #9) | Upload and execute path in API (`import_csv` routes); templates + CEL rule sets; posts journals — usable; gaps: duplicates, cheque reconciliation, settlement wiring |
@@ -154,8 +154,14 @@ Each check uploads the JUnit XML and HTML reports to the workflow run's
 docker compose up --build
 ```
 
-- API: http://127.0.0.1:8080  
+- UI and API: http://127.0.0.1:8080. The app image runs pending SQL migrations before serving; a migration failure stops the container.
 - Postgres: `localhost:5432`, user/db/password `tallybadger` (change for real deployments). Timezone is aligned in three places: the container clock (`TZ` and mounted `/etc/localtime`), persisted defaults on the `tallybadger` database and role (init script on first volume create; reapplied on every `make db-migrate` / `apply_sql_migrations`), and `SET TIME ZONE` on each app connection. Override with `TALLYBADGER_TIMEZONE`, `TALLYBADGER_IMPORT_TZ`, or `TZ` (see `tallybadger.core.timezone`).
+
+The image defaults to `dev`. Set `--build-arg TALLYBADGER_RELEASE=<tag>` at image build time for a PR build (`pr-<n>`) or a Release (`YYYYMMDD-HHMM`).
+Pass `TALLYBADGER_INSTANCE_NAME` (default `TallyBadger`) and `TALLYBADGER_INSTANCE_KIND` (`prod` by default, or `uat`) from the Instance's `.env` into the app container.
+`GET /health` reports `release`, `instance_name`, and `instance_kind` alongside `status` and `app`. The UI shows the release and adds a named badge only for a UAT instance.
+
+**LAN only: there is no application-level authentication. Never expose the app or database to the internet.**
 
 ---
 

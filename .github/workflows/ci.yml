@@ -62,3 +62,13 @@ jobs:
           path: |
             test-results/frontend-vitest.xml
             test-results/frontend-vitest.html
+
+  app-image:
+    name: Deployed app image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test the app image with Postgres
+        run: bash scripts/test-app-image.sh

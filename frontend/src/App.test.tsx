@@ -11,6 +11,9 @@ afterEach(() => {
 function mockFetchImplementation(handlers: Array<(input: RequestInfo | URL, init?: RequestInit) => Response>) {
   let call = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input.toString().endsWith("/health")) {
+      return new Response("not mocked", { status: 404 });
+    }
     const handler = handlers[Math.min(call, handlers.length - 1)];
     call += 1;
     return handler(input, init);
@@ -18,6 +21,32 @@ function mockFetchImplementation(handlers: Array<(input: RequestInfo | URL, init
 }
 
 describe("App", () => {
+  it.each([
+    { kind: "uat", release: "pr-295", name: "Kitchen UAT" },
+    { kind: "prod", release: "20261130-0637", name: "Kitchen Prod" },
+  ])("shows the release and only labels a UAT instance ($kind)", async ({ kind, release, name }) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input.toString();
+      if (url.endsWith("/health")) {
+        return Response.json({ status: "ok", app: "TallyBadger", release, instance_name: name, instance_kind: kind });
+      }
+      if (url.endsWith("/accounts") || url.endsWith("/parties")) {
+        return Response.json([]);
+      }
+      return new Response("not mocked", { status: 404 });
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText(`Release ${release}`)).toBeInTheDocument();
+    if (kind === "uat") {
+      expect(screen.getByText(`UAT: ${name}`)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(/^UAT:/)).not.toBeInTheDocument();
+      expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+  });
+
   it("renders account list from API", async () => {
     mockFetchImplementation([
       () =>
