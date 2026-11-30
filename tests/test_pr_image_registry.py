@@ -12,6 +12,10 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "pr_image_registry.py"
 PR = "/repos/brettski74/TallyBadger/pulls/42"
 VERSIONS = "/users/brettski74/packages/container/tallybadger/versions"
+DOWNLOAD_LIMIT_ERROR = {
+    "message": "Publicly visible package versions with more than 5000 downloads cannot be deleted. "
+    "Contact GitHub support for further assistance.",
+}
 
 
 @pytest.fixture
@@ -51,6 +55,7 @@ def registry_decision(api_url: str, head: str) -> subprocess.CompletedProcess[st
             **os.environ,
             "GITHUB_API_URL": api_url,
             "GITHUB_REPOSITORY": "brettski74/TallyBadger",
+            "GITHUB_SERVER_URL": "https://github.com",
             "GH_TOKEN": "test-token",
         },
         capture_output=True,
@@ -124,3 +129,83 @@ def test_cleanup_is_a_noop_if_no_pr_image_has_been_published(github_api):
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "false"
     assert calls == [("GET", PR), ("GET", VERSIONS)]
+
+
+def test_only_pr_version_removes_package_without_hitting_misleading_400(github_api):
+    url, responses, calls = github_api
+    package = VERSIONS.removesuffix("/versions")
+    responses["GET", PR] = (200, {}, {"state": "closed"})
+    responses["GET", VERSIONS] = (
+        200, {}, [{"id": 23, "metadata": {"container": {"tags": ["pr-42"]}}}],
+    )
+    responses["DELETE", f"{VERSIONS}/23"] = (400, {}, DOWNLOAD_LIMIT_ERROR)
+    responses["DELETE", package] = (204, {}, None)
+
+    result = registry_decision(url, "")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "false"
+    assert calls == [("GET", PR), ("GET", VERSIONS), ("DELETE", package)]
+
+
+def test_download_limit_error_is_logged_without_deleting_unrelated_release(github_api):
+    url, responses, calls = github_api
+    responses["GET", PR] = (200, {}, {"state": "closed"})
+    responses["GET", VERSIONS] = (
+        200, {}, [
+            {"id": 23, "metadata": {"container": {"tags": ["pr-42"]}}},
+            {"id": 24, "metadata": {"container": {"tags": ["20260101-1200"]}}},
+        ],
+    )
+    responses["DELETE", f"{VERSIONS}/23"] = (400, {}, DOWNLOAD_LIMIT_ERROR)
+
+    result = registry_decision(url, "")
+
+    assert result.returncode != 0
+    assert DOWNLOAD_LIMIT_ERROR["message"] in result.stderr
+    assert calls == [("GET", PR), ("GET", VERSIONS), ("DELETE", f"{VERSIONS}/23")]
+
+
+def test_cleanup_removes_only_untagged_versions_attributable_to_this_pr(github_api, monkeypatch, tmp_path):
+    url, responses, calls = github_api
+    digests = [f"sha256:{digit * 64}" for digit in "abcd"]
+    source = "https://github.com/brettski74/TallyBadger"
+    configs = {
+        f"docker://ghcr.io/brettski74/tallybadger@{digest}": {
+            "config": {
+                "Labels": {"org.opencontainers.image.source": image_source},
+                "Env": [f"TALLYBADGER_RELEASE={release}"],
+            },
+        }
+        for digest, image_source, release in zip(
+            digests[:3], [source, source, "https://github.com/other/TallyBadger"],
+            ["pr-42", "pr-420", "pr-42"], strict=True,
+        )
+    }
+    skopeo = tmp_path / "skopeo"
+    skopeo.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "assert sys.argv[1:3] == ['inspect', '--config']\n"
+        "print(json.dumps(json.loads(os.environ['TEST_IMAGE_CONFIGS'])[sys.argv[3]]))\n",
+        encoding="utf-8",
+    )
+    skopeo.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("TEST_IMAGE_CONFIGS", json.dumps(configs))
+    responses["GET", PR] = (200, {}, {"state": "closed"})
+    responses["GET", VERSIONS] = (
+        200, {}, [
+            {"id": index, "name": digest, "metadata": {"container": {"tags": []}}}
+            for index, digest in enumerate(digests, start=20)
+        ] + [{"id": 24, "metadata": {"container": {"tags": ["pr-42"]}}}],
+    )
+    for version_id in (20, 24):
+        responses["DELETE", f"{VERSIONS}/{version_id}"] = (204, {}, None)
+
+    result = registry_decision(url, "")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "false"
+    assert calls[:2] == [("GET", PR), ("GET", VERSIONS)]
+    assert sorted(calls[2:]) == [("DELETE", f"{VERSIONS}/20"), ("DELETE", f"{VERSIONS}/24")]

@@ -239,6 +239,10 @@ Pull again after the PR is updated. Check that `GET /health` reports release
 PR removes its tag from GHCR; switch the UAT instance to another image before
 you need to pull it again.
 
+To retry cleanup for a closed PR, manually run the **PR image** workflow with
+its PR number. This also removes untagged versions that can be attributed to
+that PR; other images are left alone.
+
 ---
 
 ## Frontend

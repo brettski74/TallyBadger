@@ -3,6 +3,12 @@ name: PR image
 on:
   pull_request:
     types: [opened, reopened, synchronize, closed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Closed PR number to clean up
+        required: true
+        type: number
 
 permissions: {}
 
@@ -13,6 +19,7 @@ env:
 jobs:
   build:
     if: >-
+      github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.action != 'closed'
     runs-on: ubuntu-24.04
@@ -44,12 +51,13 @@ jobs:
   registry:
     if: >-
       !cancelled() &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action == 'closed' || needs.build.result == 'success')
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        (github.event.action == 'closed' || needs.build.result == 'success')))
     needs: build
     runs-on: ubuntu-24.04
     concurrency:
-      group: pr-image-${{ github.event.pull_request.number }}
+      group: ghcr-tallybadger
       queue: max
     permissions:
       contents: read
@@ -59,11 +67,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
       - name: Check current PR state and clean up closed PRs
         id: lifecycle
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.pull_request.number }}
           PR_HEAD: ${{ needs.build.result == 'success' && github.event.pull_request.head.sha || '' }}
         run: |
           publish="$(python3 scripts/pr_image_registry.py "$PR_NUMBER" "$PR_HEAD")"
@@ -75,8 +87,4 @@ jobs:
           path: ${{ runner.temp }}
       - name: Publish image to GHCR
         if: steps.lifecycle.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          skopeo copy --retry-times 3 "docker-archive:$RUNNER_TEMP/pr-image.tar" "docker://$IMAGE:$TAG"
+        run: skopeo copy --retry-times 3 "docker-archive:$RUNNER_TEMP/pr-image.tar" "docker://$IMAGE:$TAG"
