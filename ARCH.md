@@ -25,12 +25,18 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 [`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
-Treat the **API container** like any other network-facing process: configure `TALLYBADGER_DATABASE_URL`, CORS, and backups for the data volume or managed instance.
+The standalone [deploy bundle](deploy/) runs one **Instance** as **`app` + `db`**
+(Postgres 16). The app serves the UI and API on a single origin. Each Instance
+has its own Compose project/network and named Postgres volume, with its host
+app port and identity set in that Instance's `.env`. The installer creates a
+database password in that file, starts both services, and gets the running
+release, Instance name, and health from the app's `/health` endpoint for
+`status`. Both services restart unless stopped.
 
 ## Trust boundaries
 
-- **Clients → API:** All HTTP input is untrusted until validated (Pydantic models, explicit checks). CORS allowed origins come from [`Settings`](src/tallybadger/core/config.py) (`TALLYBADGER_CORS_ALLOWED_ORIGINS` or sensible dev defaults). There is **no application-level auth** in the tree today; treat deployments accordingly.
-- **API → database:** Use parameterized queries and transactions; deployed schema changes enter through the SQL migrations packaged with the app image.
+- **Clients → API:** Only the app port is published. There is **no application-level authentication**; anyone who can reach the app can read or modify the books. Keep the port on a trusted LAN, never expose it to the internet, and do not treat CORS as access control. All HTTP input is still untrusted until validated (Pydantic models, explicit checks).
+- **API → database:** The deployed database has no published host port. Only services on the Instance's Compose network can reach it directly over that network; the Docker host and operators with Docker access are trusted. Use parameterized queries and transactions; deployed schema changes enter through the SQL migrations packaged with the app image.
 - **Snapshot files:** Treat exports as **data at rest** that may move between environments. Integrity is described in the format spec (manifest + hashes). Import enforces **`format_version`** (see format doc) and **`schema_version`** compatibility: restores from an **older** applied migration into a **newer** database are allowed when the snapshot’s migration id is recorded on the target; restores from a **newer** snapshot than the target schema are rejected.
 
 ## Important data flows

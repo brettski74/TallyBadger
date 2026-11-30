@@ -148,7 +148,44 @@ Each check uploads the JUnit XML and HTML reports to the workflow run's
 
 ---
 
-## Docker
+## Deploy an Instance on a LAN
+
+**LAN only: TallyBadger has no application-level authentication. Anyone who can
+reach the app port can access and modify the books. Never expose it to the
+internet; use the host firewall to limit access to your trusted LAN.**
+
+On a Linux host with Docker and the Docker Compose plugin, put
+[`compose.yml`](deploy/compose.yml), [`.env.example`](deploy/.env.example), and
+[`tallybadger.sh`](deploy/tallybadger.sh) together in a dedicated directory.
+No repo checkout, Python, or Node is needed on the host.
+
+```sh
+cp .env.example .env
+# Edit .env: replace <tag> in TALLYBADGER_IMAGE and set the Instance options below.
+sh tallybadger.sh install
+sh tallybadger.sh status
+```
+
+- **Image:** Set `TALLYBADGER_IMAGE` to the full image reference, including its
+  tag. Use a timestamped Release tag (`YYYYMMDD-HHMM`) for the Prod instance.
+- **Identity:** Set `TALLYBADGER_INSTANCE_NAME` to the display name and
+  `TALLYBADGER_INSTANCE_KIND` to exactly `prod` or `uat`. If omitted, install
+  writes `TallyBadger` and `uat`, respectively. Set `prod` explicitly for real books.
+- **Isolation:** Give each Instance its own directory, `COMPOSE_PROJECT_NAME`
+  and `TALLYBADGER_PORT`. Postgres data is stored in the named volume
+  `<project>_<TALLYBADGER_DB_VOLUME>`; don't change its name or project after
+  install unless you intend to use a different database.
+- **Time zone:** By default the containers use the host time zone. Set `TZ` to
+  an IANA name in `.env` if the Instance should use a different time zone.
+
+Install generates and saves the database password in `.env` on the first run.
+Keep this file private and retain it with the Instance; re-running install
+reuses the saved password. Only the app port is published. Open
+`http://<host>:<TALLYBADGER_PORT>`, or use `status` to see the running release,
+Instance name, and HTTP health. Docker restarts both services automatically
+unless they were deliberately stopped.
+
+## Docker (local development)
 
 ```bash
 docker compose up --build

@@ -7,6 +7,13 @@ fixture_dir="$(mktemp -d)"
 database_url="postgresql://tallybadger:smoke@db:5432/tallybadger"
 release="pr-1"
 instance_name="Image smoke test"
+deploy_projects=("$project-prod" "$project-uat")
+
+deploy_compose() {
+  local directory="$1"
+  shift
+  docker compose --project-directory "$directory" --env-file "$directory/.env" -f "$directory/compose.yml" "$@"
+}
 
 cleanup() {
   local status=$?
@@ -14,12 +21,27 @@ cleanup() {
     docker logs "$project-app" >&2 || true
     docker logs "$project-failure" >&2 || true
   fi
+  for deploy_project in "${deploy_projects[@]}"; do
+    local directory="$fixture_dir/$deploy_project"
+    if [[ -f "$directory/.env" ]]; then
+      if (( status != 0 )); then
+        deploy_compose "$directory" logs >&2 || true
+      fi
+      deploy_compose "$directory" down -v >/dev/null 2>&1 || true
+    fi
+  done
   docker rm -f -v "$project-app" "$project-failure" "$project-db" >/dev/null 2>&1 || true
   docker network rm "$project" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
   rm -rf "$fixture_dir"
 }
 trap cleanup EXIT
+
+for deploy_project in "${deploy_projects[@]}"; do
+  mkdir "$fixture_dir/$deploy_project"
+  cp deploy/{compose.yml,tallybadger.sh} "$fixture_dir/$deploy_project/"
+  cp deploy/.env.example "$fixture_dir/$deploy_project/.env.example"
+done
 
 docker build --build-arg "TALLYBADGER_RELEASE=$release" -t "$image" .
 docker run --rm --entrypoint sh "$image" -ec '
@@ -67,3 +89,73 @@ exit_code="$(timeout 30 docker wait "$project-failure")"
 test "$exit_code" -ne 0
 docker logs "$project-failure" 2>&1 | grep -F 'invalid input syntax for type integer: "smoke migration failure"'
 echo "Deployed app image smoke test passed."
+
+read -r prod_port uat_port < <(python3 - <<'PY'
+from socket import socket
+
+with socket() as prod, socket() as uat:
+    prod.bind(("", 0))
+    uat.bind(("", 0))
+    print(prod.getsockname()[1], uat.getsockname()[1])
+PY
+)
+
+for kind in prod uat; do
+  directory="$fixture_dir/$project-$kind"
+  port_var="${kind}_port"
+  port="${!port_var}"
+  name="Deploy smoke $kind"
+  sed -e "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$project-$kind/" \
+    -e "s/^TALLYBADGER_IMAGE=.*/TALLYBADGER_IMAGE=$image/" \
+    -e "s/^TALLYBADGER_PORT=.*/TALLYBADGER_PORT=$port/" \
+    -e "s/^TALLYBADGER_INSTANCE_NAME=.*/TALLYBADGER_INSTANCE_NAME=$name/" \
+    -e "s/^TALLYBADGER_INSTANCE_KIND=.*/TALLYBADGER_INSTANCE_KIND=$kind/" \
+    -e "s/^TALLYBADGER_DB_VOLUME=.*/TALLYBADGER_DB_VOLUME=smokedata/" \
+    "$directory/.env.example" > "$directory/.env"
+  if [[ "$kind" == uat ]]; then
+    sed -i '/^TALLYBADGER_INSTANCE_KIND=/d' "$directory/.env"
+  fi
+
+  "$directory/tallybadger.sh" install
+  test "$(stat -c '%a' "$directory/.env")" = 600
+  grep -Eq '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$' "$directory/.env"
+  grep -Fxq "TALLYBADGER_INSTANCE_KIND=$kind" "$directory/.env"
+
+  db_id="$(deploy_compose "$directory" ps -q db)"
+  app_id="$(deploy_compose "$directory" ps -q app)"
+  test -z "$(docker port "$db_id")"
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_id")" = "$project-${kind}_smokedata"
+  for container in "$db_id" "$app_id"; do
+    test "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" = unless-stopped
+  done
+done
+
+prod_env="$fixture_dir/$project-prod/.env"
+uat_env="$fixture_dir/$project-uat/.env"
+test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" != "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
+uat_password="$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
+"$fixture_dir/$project-uat/tallybadger.sh" install
+test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")" = "$uat_password"
+
+for kind in prod uat; do
+  directory="$fixture_dir/$project-$kind"
+  port_var="${kind}_port"
+  status_output="$("$directory/tallybadger.sh" status)"
+  printf '%s\n' "$status_output"
+  grep -Fxq "Release: $release" <<< "$status_output"
+  grep -Fxq "Instance: Deploy smoke $kind" <<< "$status_output"
+  grep -Fxq 'Health: ok' <<< "$status_output"
+  curl -fsS "http://127.0.0.1:${!port_var}/health" | jq -e --arg kind "$kind" '
+    .status == "ok" and .instance_name == ("Deploy smoke " + $kind) and .instance_kind == $kind
+  '
+  curl -fsS "http://127.0.0.1:${!port_var}/accounts" | jq -e 'type == "array"'
+done
+
+uat_dir="$fixture_dir/$project-uat"
+deploy_compose "$uat_dir" stop app
+if "$uat_dir/tallybadger.sh" status > "$fixture_dir/stopped-status"; then
+  echo "status unexpectedly succeeded with the UAT app stopped." >&2
+  exit 1
+fi
+grep -Fxq 'Health: unavailable' "$fixture_dir/stopped-status"
+echo "Two deployed Instances passed install and status smoke tests."
