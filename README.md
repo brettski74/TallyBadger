@@ -154,14 +154,21 @@ Each check uploads the JUnit XML and HTML reports to the workflow run's
 reach the app port can access and modify the books. Never expose it to the
 internet; use the host firewall to limit access to your trusted LAN.**
 
-On a Linux host with Docker and the Docker Compose plugin, put
+### Install from a Release
+
+On a Linux host with Docker and the Docker Compose plugin, download
+`tallybadger-deploy.tar.gz` from the chosen [GitHub Release](https://github.com/brettski74/TallyBadger/releases).
+Extract it into a dedicated directory for this Instance to get
 [`compose.yml`](deploy/compose.yml), [`.env.example`](deploy/.env.example), and
-[`tallybadger.sh`](deploy/tallybadger.sh) together in a dedicated directory.
-No repo checkout, Python, or Node is needed on the host.
+[`tallybadger.sh`](deploy/tallybadger.sh). No repo checkout, Python, or Node is
+needed on the host. If GHCR requires authentication, run `docker login ghcr.io`
+with package read access before installing.
 
 ```sh
+tar -xzf tallybadger-deploy.tar.gz
 cp .env.example .env
-# Edit .env: replace <tag> in TALLYBADGER_IMAGE and set the Instance options below.
+# Edit .env: replace <tag> in TALLYBADGER_IMAGE with the downloaded Release's tag.
+# Set the Instance options below before installing.
 sh tallybadger.sh install
 sh tallybadger.sh status
 ```
@@ -184,6 +191,16 @@ reuses the saved password. Only the app port is published. Open
 `http://<host>:<TALLYBADGER_PORT>`, or use `status` to see the running release,
 Instance name, and HTTP health. Docker restarts both services automatically
 unless they were deliberately stopped.
+
+### Cut a Release
+
+After the latest push CI run for `main` passes, the repository owner opens
+**Actions → Release → Run workflow**, selects `main`, and runs the workflow.
+If `main` changes before publication or its latest CI is not green, the workflow
+refuses to publish. Once CI passes for the new head, run the workflow again.
+The Release's UTC timestamp (`YYYYMMDD-HHMM`) is the git tag, the GHCR image tag,
+and the release reported by TallyBadger. The published GitHub Release includes
+`tallybadger-deploy.tar.gz` under **Assets**.
 
 ## Docker (local development)
 
