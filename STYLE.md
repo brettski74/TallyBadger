@@ -1,6 +1,6 @@
 # TallyBadger coding style and engineering standards
 
-This file is the **single human- and agent-visible source of truth** for how we write code, test it, and ship it. **Architecture and subsystem boundaries** live in **[ARCH.md](ARCH.md)**. Cursor and other assistants should read **both** before planning or implementing substantive work.
+This file is the **single human- and agent-visible source of truth** for how we write code, test it, and ship it. **Architecture and subsystem boundaries** live in **[ARCH.md](ARCH.md)**. Agents should read **both** before planning or implementing substantive work.
 
 ## Languages and tooling
 
@@ -74,33 +74,15 @@ Local data comes from **snapshot restore**, not a checked-in SQL seed. Two layer
 - Branches for new features should be named feature/<issue id>-kebab-case-description
 - Branches for bug fixes should be named bugfix/<issue id>-kebab-case-description
 - Branches for anything else should be named other/<issue id>-kebab-case-description
-- Branches for features, bugfixes or other work always come from main. If you're not on main when starting implementation, notify the user and seek guidance on correcting the issue before doing anything else!
+- Branches for features, bugfixes or other work always come from main. The one exception is a multi-ticket spec built with `/implement-spec`: the spec gets one integration branch from main (`feature/<spec issue id>-kebab-case-description`), and each ticket branch comes from that integration branch. If you're not on the expected base branch when starting implementation, notify the user and seek guidance before doing anything else.
 - Merge to the default branch **only through a pull request** that has gone through **human-in-the-loop review** before merge: another person reads and approves (or requests changes) on GitHub when the team has more than one contributor; on a **solo** maintainer repo, use the PR as the deliberate review surface and still avoid merging unreviewed local commits straight to `main`. Prefer **squash merge** so history stays easy to read unless the team agrees otherwise.
 - **Link GitHub issues** in the **PR body** with closing keywords when appropriate (`Fixes #42`, `Closes #42`, `Refs #42`) so links survive squash; see [GitHub linking](https://docs.github.com/en/issues/tracking-your-work-with-issues/linking-a-pull-request-to-an-issue).
 - **Features and bugs** are tracked in **GitHub Issues**; PRs should reference them for traceability.
-
-## AI-assisted delivery workflows
-
-Repeatable **phase** procedures live under repo-root **[`workflows/`](workflows/)**. Each phase is a single file **`workflows/<name>.md`**. New workflows are added by **adding that file only**—this section is **not** updated with a list of filenames when you do.
-
-### Shortcut `!wk-<word> #N` (normative)
-
-When the user’s message includes a **core instruction** of the form **`!wk-<word> #N`** (same line may have other text before or after):
-
-1. You **MUST** read the appropriate workflow file for instructions before proceeding with anything!
-2. **`N`** — Numeric **GitHub issue** number for **this** repository. Resolve **owner** and **repo** from the workspace (e.g. `git remote` URL) or from explicit user context, then load issue **#N** with GitHub tools (e.g. **`user-github`** MCP **`issue_read`**) **before** planning. Use the issue for acceptance criteria, links, and (when appropriate) comments.
-3. **`<word>`** — Must match the stem of **`workflows/<word>.md`** (path is **case-sensitive** on disk; convention is lowercase stems). Read that file **in full** from the workspace and follow it for this ticket. If the file is missing, report that and stop.
-4. **Where the syntax lives:** Only **this file** defines `!wk-<word> #N`. Workflow files describe the phase only; they do **not** define chat triggers, so a workflow is discoverable when this shortcut (or an explicit “read `workflows/…`”) pulls it into context.
-
-**Not implied by `!wk-<word> #N` alone:** Merging pull requests, closing issues, or releasing—unless the user **also** asks explicitly or the workflow file clearly assigns that step (e.g. implement may say “open a PR”; **ship** still does **not** put merge on the assistant unless the user separately requests it).
-
-This convention is **agent-agnostic** (not editor-specific). **Do not** duplicate this subsection under [`.cursor/rules/`](.cursor/rules/); the always-on rule only points at **ARCH.md** and **STYLE.md**.
-
-This is important - Merging PRs is only ever done by the human user!!!! 
+- **Merging PRs is only ever done by the human user.**
 
 ## PR description hygiene
 
-State **what changed**, **why**, how to **verify** (commands run, screenshots for UI), and **which issue(s)** the PR addresses.
+Shape PR bodies with the `pr` skill. Always include **which issue(s)** the PR addresses (closing keywords, see above), and the test totals and run time from the full suite when any non-Markdown file changed.
 
 ## Error Messages ##
 
@@ -123,7 +105,7 @@ Whenever the change set includes **anything other than Markdown** (any file that
 - **Backend-only or frontend-only changes still require the full suite** — run backend and frontend tests every time.
 - **Pre-existing failures do not excuse skipping.** All tests must **pass** before the feature or bugfix is done, even if a failure existed before your branch (fix it or get explicit user direction to defer).
 
-**Markdown-only exception (narrow):** If and only if every file changed in the branch/PR is a **`*.md`** file (e.g. `STYLE.md`, `ARCH.md`, `README.md`, `workflows/*.md`, `docs/*.md`), you **do not** need to run the test suite for that change. The moment **any** non-Markdown file is touched — code, config, SQL, lockfiles, snapshots, CI, etc. — this exception **does not** apply and the full suite is **mandatory**, with no exceptions for “docs-only PR that also tweaks one line of code.”
+**Markdown-only exception (narrow):** If and only if every file changed in the branch/PR is a **`*.md`** file (e.g. `STYLE.md`, `ARCH.md`, `README.md`, `docs/*.md`, `.agents/skills/**/*.md`), you **do not** need to run the test suite for that change. The moment **any** non-Markdown file is touched — code, config, SQL, lockfiles, snapshots, CI, etc. — this exception **does not** apply and the full suite is **mandatory**, with no exceptions for “docs-only PR that also tweaks one line of code.”
 
 ## Register and list UI
 
@@ -212,9 +194,9 @@ For forms that have a button to create a new entity of the type being displayed,
 
 Close any open modal dialog without any additional side effects.
 
-## Consistency checklist (default self-review)
+## Consistency checklist
 
-Use this table when preparing a PR; extend it as the repo evolves.
+These are coding standards: every change must satisfy each row that applies, and `/code-review` checks diffs against them. Extend the table as the repo evolves.
 
 | Area | When it applies | What to update in the same PR |
 |------|-----------------|-------------------------------|
@@ -222,9 +204,10 @@ Use this table when preparing a PR; extend it as the repo evolves.
 | **Inactive object handling** | Adding or changing validation around `is_active` on accounts, parties, or any future table with the flag | Apply the default contract from **Inactive objects (`is_active`)** above (new associations rejected, existing preserved, validate on change only); add tests for both the "blocked on change" and "allowed on re-affirm / unrelated edit" cases; update that section in **STYLE.md** if the per-ticket flow needs a stricter rule. |
 | **Backup / snapshot / import** | New or changed tables, FKs, or snapshot semantics | Snapshot/import code paths; integration tests; [docs/backup-snapshot-format.md](docs/backup-snapshot-format.md); bump **`format_version`** when required by the format rules. |
 | **Public API or stable JSON** | Routes or response shapes consumed by clients | Contract/API tests; docs that promise the shape; **STYLE.md** if testing or contract expectations change. |
-| **Architecture vs style / delivery** | Boundaries, trust, integrations, lifecycle vs day-to-day conventions | **ARCH.md** for boundaries/lifecycle; **STYLE.md** for conventions, testing bar, or PR hygiene. **`.cursor/rules/`** only for **wiring** (pointers, tool constraints)—not duplicate policy text. |
+| **Architecture vs style / delivery** | Boundaries, trust, integrations, lifecycle vs day-to-day conventions | **ARCH.md** for boundaries/lifecycle; **STYLE.md** for conventions, testing bar, or PR hygiene. **AGENTS.md** only for **wiring** (pointers, tool constraints), not duplicate policy text. |
 | **Feature-level domain docs** | Subtle or cross-cutting behaviour | Extend the relevant file under `docs/`; link from **ARCH.md** when it helps navigation. |
 | **Register / list UI** | New or revised filterable entity register | Follow **Register and list UI**; cite that section in PR body when part of cheque-register epic work. |
+| **Tests** | Any non-Markdown file changes | The full suite (see **Running the full test suite**) passes after the last code change; report totals and run time in the PR body. |
 | **Financial report PDF** | New or revised PDF export under `src/tallybadger/api/*_export.py` | Follow **[docs/pdf-report-standards.md](docs/pdf-report-standards.md)**; extend that doc when introducing new layout rules. |
 
 Never undo user commits or remove them from a branch using git reset or similar commands unless the user explicitly requests you to do so. Assume that the user knows what he/she is doing and if he/she committed something on a branch it's because that is what he/she wanted done.
