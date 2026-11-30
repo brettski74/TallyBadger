@@ -32,14 +32,16 @@ describe("backup API", () => {
 
   it("exportBackup POSTs /backup/export with export_type and returns blob", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(new Blob(["gzip-bytes"]), {
+      new Response("gzip-bytes", {
         status: 200,
         headers: { "Content-Type": "application/gzip" },
       }),
     );
     const blob = await exportBackup("configuration");
-    expect(blob.size).toBeGreaterThan(0);
-    expect(blob).toBeInstanceOf(Blob);
+    // fetch (Node) and jsdom have separate Blob classes, so check the brand rather than instanceof.
+    expect(Object.prototype.toString.call(blob)).toBe("[object Blob]");
+    expect(blob.type).toBe("application/gzip");
+    expect(await blob.text()).toBe("gzip-bytes");
     const call = (globalThis.fetch as ReturnType<typeof vi.spyOn>).mock.calls[0];
     expect(call[0]).toContain("/backup/export");
     expect(call[0]).toContain("export_type=configuration");
