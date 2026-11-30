@@ -234,6 +234,23 @@ def test_tbload_iter_pack_directory_to_targz_manifest_order_and_metadata_last() 
     assert names == ["accounts.json", "attachments/doc.pdf", "metadata.json"]
 
 
+def test_tbload_iter_pack_directory_to_targz_yields_before_packing_last_member(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    chunks = tbload.iter_pack_directory_to_targz(
+        EXPANDED_FIXTURE,
+        input_label="seed",
+        quiet=False,
+    )
+
+    assert next(chunks).startswith(b"\x1f\x8b")
+    progress = capsys.readouterr().err
+    assert "seed/attachments/doc.pdf" not in progress
+
+    assert b"".join(chunks)
+    assert "seed/attachments/doc.pdf" in capsys.readouterr().err
+
+
 def test_tbload_import_snapshot_raw_gzip_uses_query_restore_mode_and_content_type() -> None:
     captured: dict[str, object] = {}
 
