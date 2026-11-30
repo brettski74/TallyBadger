@@ -3,6 +3,10 @@ set -euo pipefail
 
 project="tallybadger-smoke-$$"
 image="$project:app"
+upgrade_release="20261130-0400"
+upgrade_image="$project:$upgrade_release"
+broken_tag="broken-upgrade"
+broken_image="$project:$broken_tag"
 fixture_dir="$(mktemp -d)"
 database_url="postgresql://tallybadger:smoke@db:5432/tallybadger"
 release="pr-1"
@@ -32,7 +36,7 @@ cleanup() {
   done
   docker rm -f -v "$project-app" "$project-failure" "$project-db" >/dev/null 2>&1 || true
   docker network rm "$project" >/dev/null 2>&1 || true
-  docker image rm "$image" >/dev/null 2>&1 || true
+  docker image rm "$image" "$upgrade_image" "$broken_image" >/dev/null 2>&1 || true
   rm -rf "$fixture_dir"
 }
 trap cleanup EXIT
@@ -44,6 +48,7 @@ for deploy_project in "${deploy_projects[@]}"; do
 done
 
 docker build --build-arg "TALLYBADGER_RELEASE=$release" -t "$image" .
+docker build --build-arg "TALLYBADGER_RELEASE=$upgrade_release" -t "$upgrade_image" .
 docker run --rm --entrypoint sh "$image" -ec '
   if command -v node; then exit 1; fi
   scanimage --version
@@ -204,6 +209,54 @@ for kind in prod uat; do
   grep -Fxq "Newest snapshot: $(basename "$snapshot")" <<< "$status_after_backup"
 done
 
+prod_dir="$fixture_dir/$project-prod"
+prod_backup_dir="$prod_dir/backups"
+prod_password="$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")"
+shopt -s nullglob
+before_upgrade_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
+shopt -u nullglob
+
+upgrade_output="$("$prod_dir/tallybadger.sh" upgrade "$upgrade_release")"
+printf '%s\n' "$upgrade_output"
+pre_upgrade_snapshot_name="$(sed -n 's/^Saved snapshot: //p' <<< "$upgrade_output" | head -n 1)"
+test -n "$pre_upgrade_snapshot_name"
+pre_upgrade_snapshot="$prod_backup_dir/$pre_upgrade_snapshot_name"
+test -f "$pre_upgrade_snapshot"
+tar -xzOf "$pre_upgrade_snapshot" metadata.json | jq -e '.export_type == "complete"'
+
+shopt -s nullglob
+after_upgrade_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
+shopt -u nullglob
+test "${#after_upgrade_snapshots[@]}" -eq "$(( ${#before_upgrade_snapshots[@]} + 1 ))"
+
+test "$(stat -c '%a' "$prod_env")" = 600
+grep -Fxq "TALLYBADGER_IMAGE=$upgrade_image" "$prod_env"
+test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" = "$prod_password"
+
+status_after_upgrade="$("$prod_dir/tallybadger.sh" status)"
+printf '%s\n' "$status_after_upgrade"
+grep -Fxq "Release: $upgrade_release" <<< "$status_after_upgrade"
+grep -Fxq 'Instance: Deploy smoke prod' <<< "$status_after_upgrade"
+grep -Fxq 'Health: ok' <<< "$status_after_upgrade"
+grep -Fxq "Newest snapshot: $pre_upgrade_snapshot_name" <<< "$status_after_upgrade"
+curl -fsS "http://127.0.0.1:${prod_port}/health" | jq -e --arg release "$upgrade_release" '
+  .status == "ok" and .release == $release
+  and .instance_name == "Deploy smoke prod" and .instance_kind == "prod"
+'
+curl -fsS "http://127.0.0.1:${prod_port}/accounts" | jq -e 'type == "array"'
+
+if "$prod_dir/tallybadger.sh" upgrade "$broken_tag" > "$fixture_dir/failed-upgrade.out" 2> "$fixture_dir/failed-upgrade.err"; then
+  echo "upgrade unexpectedly succeeded for a missing/unstartable image tag." >&2
+  exit 1
+fi
+failed_snapshot_name="$(sed -n 's/^Saved snapshot: //p' "$fixture_dir/failed-upgrade.out" | head -n 1)"
+test -n "$failed_snapshot_name"
+failed_snapshot="$prod_backup_dir/$failed_snapshot_name"
+test -f "$failed_snapshot"
+tar -xzOf "$failed_snapshot" metadata.json | jq -e '.export_type == "complete"'
+grep -Fq "Upgrade to $broken_image failed" "$fixture_dir/failed-upgrade.err"
+grep -Fq "$failed_snapshot" "$fixture_dir/failed-upgrade.err"
+
 uat_dir="$fixture_dir/$project-uat"
 deploy_compose "$uat_dir" stop app
 if "$uat_dir/tallybadger.sh" status > "$fixture_dir/stopped-status"; then
@@ -211,4 +264,10 @@ if "$uat_dir/tallybadger.sh" status > "$fixture_dir/stopped-status"; then
   exit 1
 fi
 grep -Fxq 'Health: unavailable' "$fixture_dir/stopped-status"
-echo "Two deployed Instances passed install, backup, pruning, and status smoke tests."
+if "$uat_dir/tallybadger.sh" upgrade "$upgrade_release" > "$fixture_dir/aborted-upgrade.out" 2> "$fixture_dir/aborted-upgrade.err"; then
+  echo "upgrade unexpectedly succeeded when pre-upgrade snapshot could not be taken." >&2
+  exit 1
+fi
+grep -Fxq "TALLYBADGER_IMAGE=$image" "$uat_env"
+grep -Fq 'Pre-upgrade snapshot failed' "$fixture_dir/aborted-upgrade.err"
+echo "Two deployed Instances passed install, backup, pruning, upgrade, and status smoke tests."

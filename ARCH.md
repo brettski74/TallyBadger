@@ -34,7 +34,11 @@ The installer creates a database password in that file, starts all three
 services, and `status` reports the running Release, Instance name, health (from
 `/health`), and newest **Snapshot**. The `backup` service and `tallybadger.sh
 backup` both export `complete` Snapshots through `POST /backup/export` and prune
-expired ones on the host backup path. All three services restart unless stopped.
+expired ones on the host backup path. `tallybadger.sh upgrade <image-tag>` takes
+a `complete` Snapshot before updating `TALLYBADGER_IMAGE` and recreating `app`
+and `backup` (which runs pending migrations on startup); rollback runs the
+previous Release and erase-reloads that pre-upgrade Snapshot. All three services
+restart unless stopped.
 
 Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly. Only `prod` identifies a Prod instance; anything else is treated as UAT. The UI warns if it cannot confirm Instance identity through `/health`.
 

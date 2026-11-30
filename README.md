@@ -232,6 +232,68 @@ attachments and can be loaded into newer Releases.
       "http://<host>:<TALLYBADGER_PORT>/backup/import?restore_mode=erase-reload"
     ```
 
+### Upgrade and roll back
+
+To upgrade an Instance to a newer image tag, run `upgrade <image-tag>` from the
+Instance directory:
+
+```sh
+sh tallybadger.sh upgrade 20261130-0400
+sh tallybadger.sh status
+```
+
+- `upgrade` first takes a `complete` **Snapshot** from the running **Release**
+  into `TALLYBADGER_BACKUP_DIR` and prints its filename (`Saved snapshot: ...`).
+  If the Snapshot fails, the upgrade aborts without changing `.env` or
+  restarting containers.
+- It then updates `TALLYBADGER_IMAGE` in `.env` to the new tag (replacing the
+  tag on the configured image, or accepting a full image reference) and restarts
+  `app` and `backup`. The new `app` container applies any pending SQL migrations
+  on startup and must pass `/health`.
+- Use a timestamped **Release** tag (`YYYYMMDD-HHMM`) for a **Prod instance**; a
+  **UAT instance** can run any Release or `pr-<n>` tag. If a new Release also
+  changes `compose.yml` or `tallybadger.sh`, extract the new
+  `tallybadger-deploy.tar.gz` over the Instance directory without overwriting
+  `.env` before running `upgrade`.
+- If the new image fails to start, `upgrade` exits non-zero, reports the failure
+  along with the previous image, and leaves the pre-upgrade Snapshot in place.
+
+**Rolling back to the previous Release:**
+
+If an upgraded Release misbehaves or fails to start, roll back by running the
+previous Release on a clean database and erase-reloading the pre-upgrade
+**Snapshot**:
+
+1. Confirm the pre-upgrade Snapshot file exists and is non-empty in
+   `TALLYBADGER_BACKUP_DIR` (for example,
+   `./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz`).
+2. Edit `.env` in the Instance directory and set `TALLYBADGER_IMAGE` back to the
+   previous Release tag.
+3. Recreate the Postgres volume so any schema changes from the newer Release are
+   removed, then start the previous Release (`install` reuses the saved database
+   password in `.env`):
+
+   ```sh
+   docker compose down -v
+   sh tallybadger.sh install
+   ```
+
+4. Erase-reload the pre-upgrade Snapshot into the running previous Release (from
+   the **Configuration** tab in the UI with `erase-reload`, or via `curl`):
+
+   ```sh
+   curl -fsS -X POST \
+     --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
+     -H "Content-Type: application/gzip" \
+     "http://<host>:<TALLYBADGER_PORT>/backup/import?restore_mode=erase-reload"
+   ```
+
+5. Confirm the Instance is healthy on the previous Release:
+
+   ```sh
+   sh tallybadger.sh status
+   ```
+
 ### Cut a Release
 
 After the latest push CI run for `main` passes, the repository owner opens
