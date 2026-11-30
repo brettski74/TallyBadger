@@ -3,8 +3,6 @@ name: PR image
 on:
   pull_request:
     types: [opened, reopened, synchronize, closed]
-  pull_request_target:
-    types: [opened, reopened, synchronize, closed]
 
 permissions: {}
 
@@ -13,34 +11,10 @@ env:
   TAG: pr-${{ github.event.pull_request.number }}
 
 jobs:
-  route:
-    if: >-
-      github.event_name == 'pull_request_target' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      active: ${{ github.event_name == 'pull_request_target' || steps.bootstrap.outputs.result == 'true' }}
-    steps:
-      - uses: actions/github-script@v8
-        id: bootstrap
-        if: github.event_name == 'pull_request'
-        with:
-          script: |
-            try {
-              await github.rest.repos.getContent({
-                ...context.repo, path: '.github/workflows/pr-image.yml'
-              });
-              return false;
-            } catch (error) {
-              if (error.status === 404) return true;
-              throw error;
-            }
-
   build:
-    if: needs.route.outputs.active == 'true' && github.event.action != 'closed'
-    needs: route
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.action != 'closed'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -49,7 +23,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
       - name: Build image without registry credentials
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -71,9 +44,9 @@ jobs:
   registry:
     if: >-
       !cancelled() &&
-      needs.route.outputs.active == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action == 'closed' || needs.build.result == 'success')
-    needs: [route, build]
+    needs: build
     runs-on: ubuntu-24.04
     concurrency:
       group: pr-image-${{ github.event.pull_request.number }}
