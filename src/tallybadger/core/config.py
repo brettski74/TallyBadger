@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ScanBackendKind = Literal["stub", "hplip"]
@@ -27,7 +27,12 @@ class Settings(BaseSettings):
     sql_dir: Path | None = None
     release: str = "dev"
     instance_name: str = "TallyBadger"
-    instance_kind: Literal["prod", "uat"] = "prod"
+    instance_kind: Literal["prod", "uat"] = "uat"
+
+    @field_validator("instance_kind", mode="before")
+    @classmethod
+    def _resolve_instance_kind(cls, value: object) -> Literal["prod", "uat"]:
+        return "prod" if value == "prod" else "uat"
 
     @model_validator(mode="after")
     def _default_database_url(self) -> "Settings":

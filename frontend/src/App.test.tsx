@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import App from "./App";
@@ -12,7 +12,7 @@ function mockFetchImplementation(handlers: Array<(input: RequestInfo | URL, init
   let call = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (input.toString().endsWith("/health")) {
-      return new Response("not mocked", { status: 404 });
+      return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
     }
     const handler = handlers[Math.min(call, handlers.length - 1)];
     call += 1;
@@ -24,7 +24,7 @@ describe("App", () => {
   it.each([
     { kind: "uat", release: "pr-295", name: "Kitchen UAT" },
     { kind: "prod", release: "20261130-0637", name: "Kitchen Prod" },
-  ])("shows the release and only labels a UAT instance ($kind)", async ({ kind, release, name }) => {
+  ])("shows the release and pins the warning above every tab only on UAT ($kind)", async ({ kind, release, name }) => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = input.toString();
       if (url.endsWith("/health")) {
@@ -40,12 +40,41 @@ describe("App", () => {
 
     expect(await screen.findByText(`Release ${release}`)).toBeInTheDocument();
     if (kind === "uat") {
-      expect(screen.getByText(`UAT: ${name}`)).toBeInTheDocument();
+      const warning = screen.getByText(`UAT instance: ${name}, not your real books`);
+      expect(warning).toHaveAttribute("role", "alert");
+      expect(warning.nextElementSibling).toBe(screen.getByRole("banner"));
+
+      const user = userEvent.setup();
+      const tabs = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("button");
+      for (const tab of tabs) {
+        await user.click(tab);
+        expect(warning).toBeVisible();
+      }
     } else {
-      expect(screen.queryByText(/^UAT:/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/^UAT instance:/)).not.toBeInTheDocument();
       expect(screen.queryByText(name)).not.toBeInTheDocument();
     }
   });
+
+  it.each(["http error", "network error", "incomplete identity"])(
+    "warns when /health cannot confirm the Instance (%s)",
+    async (failure) => {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        if (input.toString().endsWith("/health")) {
+          if (failure === "network error") throw new TypeError("Failed to fetch");
+          if (failure === "incomplete identity") return Response.json({ status: "ok" });
+          return new Response("Service unavailable", { status: 503 });
+        }
+        return Response.json([]);
+      });
+
+      render(<App />);
+
+      const warning = await screen.findByRole("alert");
+      expect(warning).toHaveTextContent("Can't confirm which instance this is");
+      expect(warning.nextElementSibling).toBe(screen.getByRole("banner"));
+    },
+  );
 
   it("renders account list from API", async () => {
     mockFetchImplementation([

@@ -195,8 +195,8 @@ docker compose up --build
 - Postgres: `localhost:5432`, user/db/password `tallybadger` (change for real deployments). Timezone is aligned in three places: the container clock (`TZ` and mounted `/etc/localtime`), persisted defaults on the `tallybadger` database and role (init script on first volume create; reapplied on every `make db-migrate` / `apply_sql_migrations`), and `SET TIME ZONE` on each app connection. Override with `TALLYBADGER_TIMEZONE`, `TALLYBADGER_IMPORT_TZ`, or `TZ` (see `tallybadger.core.timezone`).
 
 The image defaults to `dev`. Set `--build-arg TALLYBADGER_RELEASE=<tag>` at image build time for a PR build (`pr-<n>`) or a Release (`YYYYMMDD-HHMM`).
-Pass `TALLYBADGER_INSTANCE_NAME` (default `TallyBadger`) and `TALLYBADGER_INSTANCE_KIND` (`prod` by default, or `uat`) from the Instance's `.env` into the app container.
-`GET /health` reports `release`, `instance_name`, and `instance_kind` alongside `status` and `app`. The UI shows the release and adds a named badge only for a UAT instance.
+Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly to `prod` or `uat` in the Instance's `.env` and pass it into the app container with `TALLYBADGER_INSTANCE_NAME` (default `TallyBadger`). Only the exact value `prod` marks a Prod instance; an unset or unrecognized kind is treated as UAT.
+`GET /health` reports `release`, `instance_name`, and `instance_kind` alongside `status` and `app`. The UI shows the release and a full-width warning for a UAT instance. If it cannot confirm the Instance's identity, it shows a warning instead.
 
 **LAN only: there is no application-level authentication. Never expose the app or database to the internet.**
 

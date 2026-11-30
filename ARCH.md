@@ -33,6 +33,8 @@ database password in that file, starts both services, and gets the running
 release, Instance name, and health from the app's `/health` endpoint for
 `status`. Both services restart unless stopped.
 
+Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly. Only `prod` identifies a Prod instance; anything else is treated as UAT. The UI warns if it cannot confirm Instance identity through `/health`.
+
 ## Trust boundaries
 
 - **Clients → API:** Only the app port is published. There is **no application-level authentication**; anyone who can reach the app can read or modify the books. Keep the port on a trusted LAN, never expose it to the internet, and do not treat CORS as access control. All HTTP input is still untrusted until validated (Pydantic models, explicit checks).
