@@ -7,11 +7,44 @@ env_file="$bundle_dir/.env"
 compose() (
     unset COMPOSE_PROJECT_NAME TALLYBADGER_IMAGE TALLYBADGER_PORT TALLYBADGER_DB_VOLUME
     unset TALLYBADGER_DB_PASSWORD TALLYBADGER_INSTANCE_NAME TALLYBADGER_INSTANCE_KIND TZ
+    unset TALLYBADGER_BACKUP_DIR TALLYBADGER_BACKUP_RETENTION_DAYS TALLYBADGER_BACKUP_TIME
     docker compose --project-directory "$bundle_dir" --env-file "$env_file" -f "$bundle_dir/compose.yml" "$@"
 )
 
 has_setting() {
     grep -Eq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" "$env_file"
+}
+
+read_setting() {
+    awk -v key="$1" '
+        /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/ {
+            line = $0
+            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
+            name = line
+            sub(/[[:space:]]*=.*$/, "", name)
+            if (name == key) {
+                sub(/^[^=]*=[[:space:]]*/, "", line)
+                sub(/[[:space:]]*$/, "", line)
+                if ((line ~ /^".*"$/) || (line ~ /^\047.*\047$/)) {
+                    line = substr(line, 2, length(line) - 2)
+                }
+                val = line
+            }
+        }
+        END { if (val != "") print val }
+    ' "$env_file"
+}
+
+ensure_backup_dir() {
+    backup_dir=$(read_setting TALLYBADGER_BACKUP_DIR)
+    if [ -z "$backup_dir" ]; then
+        backup_dir="./backups"
+    fi
+    case "$backup_dir" in
+        /*) ;;
+        *) backup_dir="$bundle_dir/$backup_dir" ;;
+    esac
+    mkdir -p "$backup_dir"
 }
 
 install() {
@@ -30,10 +63,16 @@ install() {
     if ! has_setting TALLYBADGER_INSTANCE_KIND; then
         printf '\nTALLYBADGER_INSTANCE_KIND=uat\n' >> "$env_file"
     fi
+    ensure_backup_dir
     compose up -d --wait --wait-timeout 120
 }
 
+backup() {
+    compose exec -T backup tallybadger-backup once
+}
+
 status() {
+    latest=$(compose exec -T backup tallybadger-backup latest 2>/dev/null || echo none)
     if ! compose exec -T app python -c '
 import json
 import urllib.request
@@ -44,14 +83,15 @@ print("Release:", health["release"])
 print("Instance:", health["instance_name"])
 print("Health:", health["status"])
 '; then
-        printf 'Release: unknown\nInstance: unknown\nHealth: unavailable\n'
+        printf 'Release: unknown\nInstance: unknown\nHealth: unavailable\nNewest snapshot: %s\n' "$latest"
         return 1
     fi
+    printf 'Newest snapshot: %s\n' "$latest"
 }
 
 case "$#:${1-}" in
-    1:install|1:status) ;;
-    *) echo "Usage: $0 {install|status}" >&2; exit 2 ;;
+    1:install|1:backup|1:status) ;;
+    *) echo "Usage: $0 {install|backup|status}" >&2; exit 2 ;;
 esac
 
 if [ ! -f "$env_file" ]; then

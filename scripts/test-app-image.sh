@@ -100,6 +100,8 @@ with socket() as prod, socket() as uat:
 PY
 )
 
+custom_uat_backups="$fixture_dir/custom-uat-backups"
+
 for kind in prod uat; do
   directory="$fixture_dir/$project-$kind"
   port_var="${kind}_port"
@@ -112,8 +114,12 @@ for kind in prod uat; do
     -e "s/^TALLYBADGER_INSTANCE_KIND=.*/TALLYBADGER_INSTANCE_KIND=$kind/" \
     -e "s/^TALLYBADGER_DB_VOLUME=.*/TALLYBADGER_DB_VOLUME=smokedata/" \
     "$directory/.env.example" > "$directory/.env"
-  if [[ "$kind" == uat ]]; then
+  if [[ "$kind" == prod ]]; then
+    sed -i '/^TALLYBADGER_BACKUP_DIR=/d' "$directory/.env"
+  else
     sed -i '/^TALLYBADGER_INSTANCE_KIND=/d' "$directory/.env"
+    sed -i "s|^TALLYBADGER_BACKUP_DIR=.*|TALLYBADGER_BACKUP_DIR=$custom_uat_backups|" "$directory/.env"
+    sed -i 's/^TALLYBADGER_BACKUP_RETENTION_DAYS=.*/TALLYBADGER_BACKUP_RETENTION_DAYS=7/' "$directory/.env"
   fi
 
   "$directory/tallybadger.sh" install
@@ -123,11 +129,14 @@ for kind in prod uat; do
 
   db_id="$(deploy_compose "$directory" ps -q db)"
   app_id="$(deploy_compose "$directory" ps -q app)"
+  backup_id="$(deploy_compose "$directory" ps -q backup)"
+  test -n "$backup_id"
   test -z "$(docker port "$db_id")"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_id")" = "$project-${kind}_smokedata"
-  for container in "$db_id" "$app_id"; do
+  for container in "$db_id" "$app_id" "$backup_id"; do
     test "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" = unless-stopped
   done
+  docker logs "$backup_id" 2>&1 | grep -Fq 'Backup service started:'
 done
 
 prod_env="$fixture_dir/$project-prod/.env"
@@ -140,15 +149,42 @@ test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")" = "$uat_password"
 for kind in prod uat; do
   directory="$fixture_dir/$project-$kind"
   port_var="${kind}_port"
+  if [[ "$kind" == prod ]]; then
+    backup_dir="$directory/backups"
+  else
+    backup_dir="$custom_uat_backups"
+  fi
+
   status_output="$("$directory/tallybadger.sh" status)"
   printf '%s\n' "$status_output"
   grep -Fxq "Release: $release" <<< "$status_output"
   grep -Fxq "Instance: Deploy smoke $kind" <<< "$status_output"
   grep -Fxq 'Health: ok' <<< "$status_output"
+  grep -Fxq 'Newest snapshot: none' <<< "$status_output"
   curl -fsS "http://127.0.0.1:${!port_var}/health" | jq -e --arg kind "$kind" '
     .status == "ok" and .instance_name == ("Deploy smoke " + $kind) and .instance_kind == $kind
   '
   curl -fsS "http://127.0.0.1:${!port_var}/accounts" | jq -e 'type == "array"'
+
+  expired_snapshot="$backup_dir/tallybadger-complete-20200101-020000.tar.gz"
+  unrelated_file="$backup_dir/keep-me.txt"
+  printf 'expired' > "$expired_snapshot"
+  printf 'keep' > "$unrelated_file"
+  touch -d '45 days ago' "$expired_snapshot" "$unrelated_file"
+
+  "$directory/tallybadger.sh" backup
+  test ! -e "$expired_snapshot"
+  test -f "$unrelated_file"
+
+  shopt -s nullglob
+  snapshots=("$backup_dir"/tallybadger-complete-*.tar.gz)
+  shopt -u nullglob
+  test "${#snapshots[@]}" -eq 1
+  snapshot="${snapshots[0]}"
+  tar -xzOf "$snapshot" metadata.json | jq -e '.export_type == "complete"'
+
+  status_after_backup="$("$directory/tallybadger.sh" status)"
+  grep -Fxq "Newest snapshot: $(basename "$snapshot")" <<< "$status_after_backup"
 done
 
 uat_dir="$fixture_dir/$project-uat"
@@ -158,4 +194,4 @@ if "$uat_dir/tallybadger.sh" status > "$fixture_dir/stopped-status"; then
   exit 1
 fi
 grep -Fxq 'Health: unavailable' "$fixture_dir/stopped-status"
-echo "Two deployed Instances passed install and status smoke tests."
+echo "Two deployed Instances passed install, backup, pruning, and status smoke tests."

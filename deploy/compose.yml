@@ -41,6 +41,23 @@ services:
       retries: 10
       start_period: 30s
 
+  backup:
+    image: ${TALLYBADGER_IMAGE:?Set TALLYBADGER_IMAGE in .env}
+    restart: unless-stopped
+    command: ["tallybadger-backup", "daemon"]
+    environment:
+      TALLYBADGER_BACKUP_API_URL: http://app:8080
+      TALLYBADGER_BACKUP_DIR: /backups
+      TALLYBADGER_BACKUP_RETENTION_DAYS: ${TALLYBADGER_BACKUP_RETENTION_DAYS:-30}
+      TALLYBADGER_BACKUP_TIME: ${TALLYBADGER_BACKUP_TIME:-02:00}
+      TZ: ${TZ:-}
+    volumes:
+      - ${TALLYBADGER_BACKUP_DIR:-./backups}:/backups
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
 volumes:
   pgdata:
     name: ${COMPOSE_PROJECT_NAME}_${TALLYBADGER_DB_VOLUME:?Set TALLYBADGER_DB_VOLUME in .env}
