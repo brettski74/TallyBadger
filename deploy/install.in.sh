@@ -1,0 +1,220 @@
+fail() {
+    printf 'TallyBadger installer: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    printf '%s\n' 'Usage: sh install.sh [--kind uat|prod] [--name NAME] [--dir DIR]' \
+        '  [--base-port PORT] [--image TAG] [--backup-dir DIR] [--backup-time HH:MM]' \
+        '  [--backup-retention-days DAYS] [--timezone TZ] [--yes]'
+}
+
+ask() {
+    if [ "$yes" = true ]; then
+        printf '%s\n' "$2"
+        return
+    fi
+    printf '%s [%s]: ' "$1" "$2" >&2
+    IFS= read -r answer || fail 'Input ended; use --yes for a non-interactive install.'
+    printf '%s\n' "${answer:-$2}"
+}
+
+slugify() {
+    LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//'
+}
+
+detect_host_timezone() {
+    if [ -r /etc/timezone ]; then
+        tz=$(tr -d '[:space:]' < /etc/timezone)
+        if [ -n "$tz" ]; then
+            printf '%s\n' "$tz"
+            return
+        fi
+    fi
+    target=$(readlink /etc/localtime 2>/dev/null || true)
+    case "$target" in
+        *zoneinfo/*) printf '%s\n' "${target#*zoneinfo/}" ;;
+        *) printf 'UTC\n' ;;
+    esac
+}
+
+claimed_base() {
+    [ -r "$1/.env" ] || return 0
+    awk '
+        /^[ \t]*(export[ \t]+)?COMPOSE_PROJECT_NAME[ \t]*=/ { instance = 1 }
+        /^[ \t]*(export[ \t]+)?TALLYBADGER_BASE_PORT[ \t]*=/ {
+            sub(/^[^=]+=[ \t]*/, "")
+            sub(/[ \t]+#.*/, "")
+            gsub(/[\047" \t\r]/, "")
+            base = $0
+        }
+        END { if (instance && base ~ /^[0-9]+$/) print base }
+    ' "$1/.env"
+}
+
+occupied_ports() {
+    sockets=$(ss -H -tuan) || fail 'Could not read host ports with ss (iproute2).'
+    printf '%s\n' "$sockets" | awk '{ sub(/^.*:/, "", $5); if ($5 ~ /^[0-9]+$/) print $5 }'
+    published=$(docker ps --format '{{.Ports}}') || fail 'Could not query Docker published ports.'
+    printf '%s\n' "$published" | awk '
+        { while (match($0, /:[0-9]+->/)) {
+            print substr($0, RSTART + 1, RLENGTH - 3)
+            $0 = substr($0, RSTART + RLENGTH)
+        } }
+    '
+    docker_dirs=$(docker ps -a --filter label=com.docker.compose.project.working_dir \
+        --format '{{.Label "com.docker.compose.project.working_dir"}}') || fail 'Could not query Docker Instances.'
+    {
+        printf '%s\n' "$docker_dirs"
+        if [ -f "$registry" ]; then
+            cat "$registry"
+        fi
+        printf '%s\n' "$HOME"/tallybadger-* "$(dirname -- "$dir")"/*
+    } | while IFS= read -r candidate; do
+        if [ -n "$candidate" ]; then
+            claimed_base "$candidate"
+        fi
+    done | awk '{ for (offset = 0; offset < 10; offset++) print $1 + offset }'
+}
+
+choose_base() {
+    printf '%s\n' "$ports" | awk -v requested="$1" '
+        /^[0-9]+$/ { occupied[$1] = 1 }
+        END {
+            for (base = (requested ? requested : 9090); base <= 65526; base += 10) {
+                for (i = 0; i < 10 && !(base + i in occupied); i++) {}
+                if (i == 10) { print base; exit }
+                if (requested) exit
+            }
+        }
+    '
+}
+
+dotenv() {
+    case "$2" in
+        *"'"*|*'
+'*) fail "$1 cannot contain single quotes or newlines." ;;
+        *[!a-zA-Z0-9_./:@+-]*) printf "%s='%s'\n" "$1" "$2" ;;
+        *) printf '%s=%s\n' "$1" "$2" ;;
+    esac
+}
+
+yes=false
+kind= name= dir= base= image= backup_dir= backup_time= retention= timezone=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --help|-h) usage; exit ;;
+        --yes) yes=true; shift; continue ;;
+        --kind|--name|--dir|--base-port|--image|--backup-dir|--backup-time|--backup-retention-days|--timezone)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 needs a value."
+            case "$2" in --*) fail "$1 needs a value." ;; esac
+            ;;
+        *) fail "Unknown option: $1 (see --help)." ;;
+    esac
+    case "$1" in
+        --kind) kind=$2 ;;
+        --name) name=$2 ;;
+        --dir) dir=$2 ;;
+        --base-port) base=$2 ;;
+        --image) image=$2 ;;
+        --backup-dir) backup_dir=$2 ;;
+        --backup-time) backup_time=$2 ;;
+        --backup-retention-days) retention=$2 ;;
+        --timezone) timezone=$2 ;;
+    esac
+    shift 2
+done
+
+kind=${kind:-$(ask 'Instance kind (uat or prod)' uat)}
+case "$kind" in
+    uat) default_name=UAT ;;
+    prod) default_name=Prod ;;
+    *) fail 'Instance kind must be uat or prod.' ;;
+esac
+name=${name:-$(ask 'Instance name' "$default_name")}
+slug=$(printf '%s' "$name" | slugify)
+default_dir="$HOME/tallybadger-${slug:-$kind}"
+available_dir=$default_dir
+suffix=2
+while [ -e "$available_dir" ] || [ -L "$available_dir" ]; do
+    available_dir="$default_dir-$suffix"
+    suffix=$((suffix + 1))
+done
+dir=${dir:-$(ask 'Instance directory' "$available_dir")}
+case "$dir" in
+    '~/'*) dir="$HOME/${dir#'~/'}" ;;
+    /*) ;;
+    *) dir="$PWD/$dir" ;;
+esac
+existing_directory() {
+    fail "$dir already exists. To update an existing Instance, run its tallybadger.sh upgrade <tag>."
+}
+[ ! -e "$dir" ] && [ ! -L "$dir" ] || existing_directory
+
+docker compose version >/dev/null || fail 'Docker with the Compose plugin is required.'
+registry="${XDG_STATE_HOME:-$HOME/.local/state}/tallybadger/instances"
+ports=$(occupied_ports) || exit 1
+if [ -z "$base" ]; then
+    first=$(choose_base '')
+    [ -n "$first" ] || fail 'No free 10-port block at or above 9090.'
+    base=$(ask 'Base port' "$first")
+fi
+case "$base" in
+    ''|0*|*[!0-9]*|??????*) fail 'TALLYBADGER_BASE_PORT must be an integer from 1 to 65526.' ;;
+esac
+[ "$base" -le 65526 ] || fail 'TALLYBADGER_BASE_PORT must be an integer from 1 to 65526.'
+[ -n "$(choose_base "$base")" ] || fail "Port block $base-$((base + 9)) is already in use or claimed."
+
+image=${image:-$(ask 'Image tag or reference' "$default_image")}
+tag=${image##*:}
+case "$image" in
+    ''|*[!A-Za-z0-9_./:-]*) fail 'Invalid image tag or reference.' ;;
+esac
+if [ "$kind" = prod ]; then
+    write_management_script | sh -s -- --check-release-tag "$image"
+fi
+if ! printf '%s\n' "$tag" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
+    fail 'Invalid image tag or reference.'
+fi
+case "$image" in
+    *:*) ;;
+    *) image="ghcr.io/brettski74/tallybadger:$image" ;;
+esac
+backup_dir=${backup_dir:-$(ask 'Backup directory' "$dir/backups")}
+backup_time=${backup_time:-$(ask 'Backup time' 03:00)}
+retention=${retention:-$(ask 'Backup retention (days)' 30)}
+timezone=${timezone:-$(ask 'Timezone' "$(detect_host_timezone)")}
+printf '%s\n' "$backup_time" | grep -Eq '^([01][0-9]|2[0-3]):[0-5][0-9]$' || fail 'Backup time must be HH:MM.'
+case "$retention" in
+    ''|*[!0-9]*) fail 'Backup retention must be a non-negative number of days.' ;;
+esac
+
+project_slug=$(basename -- "$dir" | slugify)
+settings=$(
+    dotenv COMPOSE_PROJECT_NAME "tb-${project_slug:-$kind}-$base" &&
+    dotenv TALLYBADGER_IMAGE "$image" &&
+    dotenv TALLYBADGER_BASE_PORT "$base" &&
+    dotenv TALLYBADGER_DB_VOLUME pgdata &&
+    dotenv TALLYBADGER_INSTANCE_KIND "$kind" &&
+    dotenv TALLYBADGER_INSTANCE_NAME "$name" &&
+    dotenv TALLYBADGER_BACKUP_DIR "$backup_dir" &&
+    dotenv TALLYBADGER_BACKUP_TIME "$backup_time" &&
+    dotenv TALLYBADGER_BACKUP_RETENTION_DAYS "$retention" &&
+    dotenv TZ "$timezone"
+) || exit 1
+
+mkdir -p -- "$(dirname -- "$dir")"
+mkdir -- "$dir" || {
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] || existing_directory
+    fail "Could not create $dir."
+}
+cd -- "$dir"
+dir=$(pwd -P)
+write_instance_files
+(umask 077; printf '%s\n' "$settings" > .env)
+mkdir -p -- "$(dirname -- "$registry")"
+printf '%s\n' "$dir" >> "$registry"
+./tallybadger.sh install
+printf '\nTallyBadger is healthy: http://localhost:%s (or use this host\047s LAN address).\n' "$base"
+printf 'In %s, run:\n' "$dir"
+printf '  ./tallybadger.sh %s\n' status backup 'upgrade <tag>' 'reset-uat [snapshot] (UAT only)'

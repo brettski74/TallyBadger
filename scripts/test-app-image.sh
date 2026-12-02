@@ -2,14 +2,14 @@
 set -euo pipefail
 
 project="tallybadger-smoke-$$"
-image="$project:app"
+release="20261130-0300"
+image="$project:$release"
 upgrade_release="20261130-0400"
 upgrade_image="$project:$upgrade_release"
-broken_tag="broken-upgrade"
+broken_tag="20261130-0500"
 broken_image="$project:$broken_tag"
 fixture_dir="$(mktemp -d)"
 database_url="postgresql://tallybadger:smoke@db:5432/tallybadger"
-release="pr-1"
 instance_name="Image smoke test"
 deploy_projects=("$project-prod" "$project-uat")
 
@@ -40,12 +40,6 @@ cleanup() {
   rm -rf "$fixture_dir"
 }
 trap cleanup EXIT
-
-for deploy_project in "${deploy_projects[@]}"; do
-  mkdir "$fixture_dir/$deploy_project"
-  cp deploy/{compose.yml,tallybadger.sh} "$fixture_dir/$deploy_project/"
-  cp deploy/.env.example "$fixture_dir/$deploy_project/.env.example"
-done
 
 docker build --build-arg "TALLYBADGER_RELEASE=$release" -t "$image" .
 docker build --build-arg "TALLYBADGER_RELEASE=$upgrade_release" -t "$upgrade_image" .
@@ -95,40 +89,22 @@ test "$exit_code" -ne 0
 docker logs "$project-failure" 2>&1 | grep -F 'invalid input syntax for type integer: "smoke migration failure"'
 echo "Deployed app image smoke test passed."
 
-read -r prod_port uat_port < <(python3 - <<'PY'
-from socket import socket
-
-with socket() as prod, socket() as uat:
-    prod.bind(("", 0))
-    uat.bind(("", 0))
-    print(prod.getsockname()[1], uat.getsockname()[1])
-PY
-)
-
+sh scripts/build-install.sh "$release" > "$fixture_dir/install.sh"
 custom_uat_backups="$fixture_dir/custom-uat-backups"
+unset TALLYBADGER_BASE_PORT
 
 for kind in prod uat; do
   directory="$fixture_dir/$project-$kind"
-  port_var="${kind}_port"
-  port="${!port_var}"
   name="Deploy smoke $kind"
-  sed -e "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$project-$kind/" \
-    -e "s/^TALLYBADGER_IMAGE=.*/TALLYBADGER_IMAGE=$image/" \
-    -e "s/^TALLYBADGER_PORT=.*/TALLYBADGER_PORT=$port/" \
-    -e "s/^TALLYBADGER_INSTANCE_NAME=.*/TALLYBADGER_INSTANCE_NAME=$name/" \
-    -e "s/^TALLYBADGER_INSTANCE_KIND=.*/TALLYBADGER_INSTANCE_KIND=$kind/" \
-    -e "s/^TALLYBADGER_DB_VOLUME=.*/TALLYBADGER_DB_VOLUME=smokedata/" \
-    "$directory/.env.example" > "$directory/.env"
-  if [[ "$kind" == prod ]]; then
-    sed -i '/^TALLYBADGER_BACKUP_DIR=/d' "$directory/.env"
-  else
-    sed -i '/^TALLYBADGER_INSTANCE_KIND=/d' "$directory/.env"
-    sed -i "s|^TALLYBADGER_BACKUP_DIR=.*|TALLYBADGER_BACKUP_DIR=$custom_uat_backups|" "$directory/.env"
-    sed -i 's/^TALLYBADGER_BACKUP_RETENTION_DAYS=.*/TALLYBADGER_BACKUP_RETENTION_DAYS=7/' "$directory/.env"
-    printf '\nTZ=America/Chicago\n' >> "$directory/.env"
+  settings=()
+  if [[ "$kind" == uat ]]; then
+    settings=(--backup-dir "$custom_uat_backups" --backup-retention-days 7 --timezone America/Chicago)
   fi
-
-  "$directory/tallybadger.sh" install
+  install_output="$(XDG_STATE_HOME="$fixture_dir/state" sh "$fixture_dir/install.sh" \
+    --kind "$kind" --name "$name" --dir "$directory" --image "$image" --yes "${settings[@]}")"
+  port="$(sed -n 's/^TALLYBADGER_BASE_PORT=//p' "$directory/.env")"
+  printf -v "${kind}_port" '%s' "$port"
+  grep -Fq "TallyBadger is healthy: http://localhost:$port " <<< "$install_output"
   test "$(stat -c '%a' "$directory/.env")" = 600
   grep -Eq '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$' "$directory/.env"
   grep -Fxq "TALLYBADGER_INSTANCE_KIND=$kind" "$directory/.env"
@@ -138,7 +114,7 @@ for kind in prod uat; do
   backup_id="$(deploy_compose "$directory" ps -q backup)"
   test -n "$backup_id"
   test -z "$(docker port "$db_id")"
-  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_id")" = "$project-${kind}_smokedata"
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_id")" = "tb-$project-$kind-${port}_pgdata"
   for container in "$db_id" "$app_id" "$backup_id"; do
     test "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" = unless-stopped
   done
@@ -155,6 +131,7 @@ assert offset is not None and offset.total_seconds() in (-21600, -18000), dt.iso
   fi
   docker logs "$backup_id" 2>&1 | grep -Fq 'Backup service started: daily at 03:00 local time'
 done
+test "$prod_port" != "$uat_port"
 
 grep -v '^TZ=' "$fixture_dir/$project-prod/.env" > "$fixture_dir/no-tz.env"
 env -u TZ docker compose --project-directory "$fixture_dir/$project-prod" \
@@ -169,8 +146,10 @@ prod_url="http://127.0.0.1:$prod_port"
 uat_url="http://127.0.0.1:$uat_port"
 test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" != "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
 uat_password="$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
+printf '\nTALLYBADGER_PUBLISH_DB=true\n' >> "$uat_env"
 "$fixture_dir/$project-uat/tallybadger.sh" install
 test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")" = "$uat_password"
+test "$(docker port "$(deploy_compose "$uat_dir" ps -q db)" 5432/tcp)" = "127.0.0.1:$((uat_port + 1))"
 
 create_account() {
   curl -fsS -H 'Content-Type: application/json' \
@@ -290,6 +269,20 @@ curl -fsS "http://127.0.0.1:${prod_port}/health" | jq -e --arg release "$upgrade
   and .instance_name == "Deploy smoke prod" and .instance_kind == "prod"
 '
 curl -fsS "http://127.0.0.1:${prod_port}/accounts" | jq -e 'type == "array"'
+
+cp "$prod_env" "$fixture_dir/prod-before-refusal.env"
+prod_app_id="$(deploy_compose "$prod_dir" ps -q app)"
+if "$prod_dir/tallybadger.sh" upgrade pr-1 > "$fixture_dir/refused-upgrade.out" 2> "$fixture_dir/refused-upgrade.err"; then
+  echo "Prod upgrade unexpectedly accepted a PR image tag." >&2
+  exit 1
+fi
+grep -Fxq 'Prod requires a Release image tag (YYYYMMDD-HHMM).' "$fixture_dir/refused-upgrade.err"
+cmp "$prod_env" "$fixture_dir/prod-before-refusal.env"
+test "$(deploy_compose "$prod_dir" ps -q app)" = "$prod_app_id"
+test "$("$prod_dir/tallybadger.sh" status)" = "$status_after_upgrade"
+after_refusal_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
+test "${#after_refusal_snapshots[@]}" -eq "${#after_upgrade_snapshots[@]}"
+echo "Prod refused a PR image tag without changing the Instance."
 
 if "$prod_dir/tallybadger.sh" upgrade "$broken_tag" > "$fixture_dir/failed-upgrade.out" 2> "$fixture_dir/failed-upgrade.err"; then
   echo "upgrade unexpectedly succeeded for a missing/unstartable image tag." >&2

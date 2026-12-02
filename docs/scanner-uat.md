@@ -54,7 +54,7 @@ file /tmp/tb-scan-smoke.jpg
 With the API running and env set as above:
 
 ```bash
-curl -sS -o /tmp/tb-scan-test.jpg -w '%{http_code}\n' -X POST http://127.0.0.1:8080/scanner/flatbed
+curl -sS -o /tmp/tb-scan-test.jpg -w '%{http_code}\n' -X POST http://127.0.0.1:9081/scanner/flatbed
 file /tmp/tb-scan-test.jpg
 ```
 

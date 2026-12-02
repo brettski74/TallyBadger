@@ -1,14 +1,45 @@
 #!/bin/sh
 set -eu
 
+require_release_image() {
+    case "$1" in
+        *@*|*[[:space:]]*) ;;
+        *) if printf '%s\n' "${1##*:}" | grep -Eq '^[0-9]{8}-[0-9]{4}$'; then
+               return 0
+           fi ;;
+    esac
+    echo "Prod requires a Release image tag (YYYYMMDD-HHMM)." >&2
+    return 1
+}
+
+if [ "$#" -eq 2 ] && [ "$1" = --check-release-tag ]; then
+    require_release_image "$2"
+    exit
+fi
+
 bundle_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 env_file="$bundle_dir/.env"
 
 compose() (
-    unset COMPOSE_PROJECT_NAME TALLYBADGER_IMAGE TALLYBADGER_PORT TALLYBADGER_DB_VOLUME
+    unset COMPOSE_PROJECT_NAME TALLYBADGER_IMAGE TALLYBADGER_BASE_PORT TALLYBADGER_DB_VOLUME
+    unset TALLYBADGER_PORT TALLYBADGER_FRONTEND_PORT TALLYBADGER_DB_PORT
     unset TALLYBADGER_DB_PASSWORD TALLYBADGER_INSTANCE_NAME TALLYBADGER_INSTANCE_KIND TZ
     unset TALLYBADGER_BACKUP_DIR TALLYBADGER_BACKUP_RETENTION_DAYS TALLYBADGER_BACKUP_TIME
-    docker compose --project-directory "$bundle_dir" --env-file "$env_file" -f "$bundle_dir/compose.yml" "$@"
+    if [ "$(read_setting TALLYBADGER_PUBLISH_DB)" = true ]; then
+        db_port=$((base + 1))
+        override=$(mktemp)
+        trap 'rm -f "$override"' EXIT
+        cat > "$override" <<EOF
+services:
+  db:
+    ports:
+      - "127.0.0.1:$db_port:5432"
+EOF
+        docker compose --project-directory "$bundle_dir" --env-file "$env_file" \
+            -f "$bundle_dir/compose.yml" -f "$override" "$@"
+    else
+        docker compose --project-directory "$bundle_dir" --env-file "$env_file" -f "$bundle_dir/compose.yml" "$@"
+    fi
 )
 
 has_setting() {
@@ -27,6 +58,8 @@ read_setting() {
                 sub(/[[:space:]]*$/, "", line)
                 if ((line ~ /^".*"$/) || (line ~ /^\047.*\047$/)) {
                     line = substr(line, 2, length(line) - 2)
+                } else {
+                    sub(/[[:space:]]+#.*$/, "", line)
                 }
                 val = line
             }
@@ -257,6 +290,9 @@ upgrade() {
     target=$1
     previous_image=$(read_setting TALLYBADGER_IMAGE)
     new_image=$(resolve_image "$target")
+    if [ "$(read_setting TALLYBADGER_INSTANCE_KIND)" = prod ]; then
+        require_release_image "$new_image" || return 1
+    fi
 
     ensure_backup_dir
     backup_dir=$(resolve_backup_dir)
@@ -306,6 +342,21 @@ esac
 
 if [ ! -f "$env_file" ]; then
     echo "Copy .env.example to .env in $bundle_dir and configure the Instance first." >&2
+    exit 1
+fi
+for legacy in TALLYBADGER_PORT TALLYBADGER_FRONTEND_PORT TALLYBADGER_DB_PORT; do
+    if has_setting "$legacy"; then
+        echo "Remove $legacy from $env_file and set TALLYBADGER_BASE_PORT instead." >&2
+        exit 1
+    fi
+done
+
+base=$(read_setting TALLYBADGER_BASE_PORT)
+case "$base" in
+    ''|0*|*[!0-9]*|??????*) echo "TALLYBADGER_BASE_PORT must be an integer from 1 to 65526." >&2; exit 1 ;;
+esac
+if [ "$base" -gt 65526 ]; then
+    echo "TALLYBADGER_BASE_PORT must be an integer from 1 to 65526." >&2
     exit 1
 fi
 

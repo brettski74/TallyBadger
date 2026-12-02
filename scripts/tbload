@@ -566,8 +566,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-p",
         "--port",
         type=int,
-        default=int(os.environ.get("TALLYBADGER_PORT", "8080")),
-        help="API port when base URL not set (default: $TALLYBADGER_PORT or 8080)",
+        default=int(os.environ.get("TALLYBADGER_BASE_PORT", "9080")) + 1,
+        help="API port when base URL not set (default: TALLYBADGER_BASE_PORT + 1, or 9081)",
     )
     parser.add_argument(
         "-q",

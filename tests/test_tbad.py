@@ -154,25 +154,24 @@ def test_command_up_returns_error_when_db_start_fails(tmp_path: Path, monkeypatc
 def test_load_config_uses_configured_ports(monkeypatch) -> None:
     monkeypatch.delenv("TBAD_API_CMD", raising=False)
     monkeypatch.delenv("TBAD_FRONTEND_CMD", raising=False)
-    monkeypatch.setenv("TALLYBADGER_PORT", "8091")
-    monkeypatch.setenv("TALLYBADGER_FRONTEND_PORT", "5191")
+    monkeypatch.setenv("TALLYBADGER_BASE_PORT", "9200")
 
     config = tbad.load_config()
 
-    assert config.api_cmd.endswith("--port 8091")
-    assert config.frontend_cmd.endswith("--port 5191")
+    assert config.api_cmd.endswith("--port 9201")
+    assert config.frontend_cmd.endswith("--port 9200")
 
 
 def test_load_config_reads_ports_from_dotenv(tmp_path: Path, monkeypatch) -> None:
-    for name in ("TBAD_API_CMD", "TBAD_FRONTEND_CMD", "TALLYBADGER_PORT", "TALLYBADGER_FRONTEND_PORT"):
+    for name in ("TBAD_API_CMD", "TBAD_FRONTEND_CMD", "TALLYBADGER_BASE_PORT"):
         monkeypatch.delenv(name, raising=False)
-    (tmp_path / ".env").write_text("TALLYBADGER_PORT=8092\nTALLYBADGER_FRONTEND_PORT=5192\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("TALLYBADGER_BASE_PORT=9210\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
     config = tbad.load_config()
 
-    assert config.api_cmd.endswith("--port 8092")
-    assert config.frontend_cmd.endswith("--port 5192")
+    assert config.api_cmd.endswith("--port 9211")
+    assert config.frontend_cmd.endswith("--port 9210")
 
 
 def test_stop_service_stops_child_processes(tmp_path: Path) -> None:

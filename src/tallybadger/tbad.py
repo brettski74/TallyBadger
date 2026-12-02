@@ -27,6 +27,7 @@ class TbadConfig:
 
 def load_config() -> TbadConfig:
     settings = Settings()
+    compose = shlex.join([sys.executable, "-m", "tallybadger.dev_compose"])
     return TbadConfig(
         run_dir=Path(os.environ.get("TBAD_RUN_DIR", "local/run")),
         log_dir=Path(os.environ.get("TBAD_LOG_DIR", "local/logs")),
@@ -39,10 +40,10 @@ def load_config() -> TbadConfig:
             "TBAD_FRONTEND_CMD",
             f"npm --prefix frontend run dev -- --host 127.0.0.1 --port {settings.frontend_port}",
         ),
-        db_up_cmd=os.environ.get("TBAD_DB_UP_CMD", "docker compose up -d db"),
-        db_down_cmd=os.environ.get("TBAD_DB_DOWN_CMD", "docker compose down"),
-        db_status_cmd=os.environ.get("TBAD_DB_STATUS_CMD", "docker compose ps db"),
-        db_logs_cmd=os.environ.get("TBAD_DB_LOGS_CMD", "docker compose logs db"),
+        db_up_cmd=os.environ.get("TBAD_DB_UP_CMD", f"{compose} up -d db"),
+        db_down_cmd=os.environ.get("TBAD_DB_DOWN_CMD", f"{compose} down"),
+        db_status_cmd=os.environ.get("TBAD_DB_STATUS_CMD", f"{compose} ps db"),
+        db_logs_cmd=os.environ.get("TBAD_DB_LOGS_CMD", f"{compose} logs db"),
     )
 
 
@@ -221,7 +222,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
-    config = load_config()
+    try:
+        config = load_config()
+    except ValueError as error:
+        parser.exit(2, f"{error}\n")
 
     if args.command == "up":
         raise SystemExit(command_up(config))

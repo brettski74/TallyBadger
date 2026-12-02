@@ -352,5 +352,5 @@ def test_tbload_pack_directory_to_zip_uses_user_input_label_in_errors(tmp_path: 
 
 
 def test_tbload_default_port_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TALLYBADGER_PORT", "8093")
+    monkeypatch.setenv("TALLYBADGER_BASE_PORT", "8092")
     assert tbload.parse_args([]).port == 8093
