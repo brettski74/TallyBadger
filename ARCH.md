@@ -25,7 +25,7 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 [`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
-The standalone `install.sh` embeds the [Compose file and management script](deploy/)
+The standalone `install.sh` copies the [Compose file and management script](deploy/) from the selected image
 and runs one **Instance** as **`app` + `db`
 + `backup`** (Postgres 16, plus a nightly snapshot runner built from the same
 app image). The app serves the UI and API on a single origin. Each Instance
@@ -36,7 +36,8 @@ services, and `status` reports the running Release, Instance name, health (from
 `/health`), and newest **Snapshot**. The `backup` service and `tallybadger.sh
 backup` both export `complete` Snapshots through `POST /backup/export` and prune
 expired ones on the host backup path. `tallybadger.sh upgrade <image-tag>` takes
-a `complete` Snapshot before updating `TALLYBADGER_IMAGE` and recreating `app`
+a `complete` Snapshot before refreshing the deployment files, updating
+`TALLYBADGER_IMAGE`, and recreating `app`
 and `backup` (which runs pending migrations on startup); rollback runs the
 previous Release and erase-reloads that pre-upgrade Snapshot. All three services
 restart unless stopped.
