@@ -170,8 +170,8 @@ tag=${image##*:}
 case "$image" in
     ''|*[!A-Za-z0-9_./:-]*) fail 'Invalid image tag or reference.' ;;
 esac
-if [ "$kind" = prod ] && ! printf '%s\n' "$tag" | grep -Eq '^[0-9]{8}-[0-9]{4}$'; then
-    fail 'Prod requires a Release image tag (YYYYMMDD-HHMM).'
+if [ "$kind" = prod ]; then
+    write_management_script | sh -s -- --check-release-tag "$image"
 fi
 if ! printf '%s\n' "$tag" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
     fail 'Invalid image tag or reference.'

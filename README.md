@@ -165,7 +165,8 @@ internet; use the host firewall to limit access to your trusted LAN.**
 ### Install from a Release
 
 On a Linux host with Docker, the Docker Compose plugin, and `ss` (iproute2),
-download and run the installer:
+download `install.sh`, then run `sh install.sh` so the installer can read your
+answers from the terminal:
 
 ```sh
 curl -fLO https://github.com/brettski74/TallyBadger/releases/latest/download/install.sh && sh install.sh
@@ -267,7 +268,7 @@ sh tallybadger.sh status
   tag on the configured image, or accepting a full image reference) and restarts
   `app` and `backup`. The new `app` container applies any pending SQL migrations
   on startup and must pass `/health`.
-- Use a timestamped **Release** tag (`YYYYMMDD-HHMM`) for a **Prod instance**; a
+- A **Prod instance** requires a timestamped **Release** tag (`YYYYMMDD-HHMM`); a
   **UAT instance** can run any Release or `pr-<n>` tag. If a new Release also
   changes `compose.yml` or `tallybadger.sh`, update those files from the
   Release tag's `deploy/` source without overwriting `.env` before running

@@ -1,6 +1,22 @@
 #!/bin/sh
 set -eu
 
+require_release_image() {
+    case "$1" in
+        *@*|*[[:space:]]*) ;;
+        *) if printf '%s\n' "${1##*:}" | grep -Eq '^[0-9]{8}-[0-9]{4}$'; then
+               return 0
+           fi ;;
+    esac
+    echo "Prod requires a Release image tag (YYYYMMDD-HHMM)." >&2
+    return 1
+}
+
+if [ "$#" -eq 2 ] && [ "$1" = --check-release-tag ]; then
+    require_release_image "$2"
+    exit
+fi
+
 bundle_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 env_file="$bundle_dir/.env"
 
@@ -274,6 +290,9 @@ upgrade() {
     target=$1
     previous_image=$(read_setting TALLYBADGER_IMAGE)
     new_image=$(resolve_image "$target")
+    if [ "$(read_setting TALLYBADGER_INSTANCE_KIND)" = prod ]; then
+        require_release_image "$new_image" || return 1
+    fi
 
     ensure_backup_dir
     backup_dir=$(resolve_backup_dir)

@@ -63,6 +63,24 @@ def test_install_prod_refuses_to_overwrite_existing_instance(installer, tmp_path
     assert env_path.read_text() == original
 
 
+@pytest.mark.parametrize("tag", ["pr-1", "ghcr.io/brettski74/tallybadger:pr-1"])
+def test_prod_upgrade_rejects_non_release_without_changing_instance(installer, tmp_path, tag):
+    result = installer("--kind", "prod", "--yes")
+    assert result.returncode == 0, result.stderr
+    directory = tmp_path / "tallybadger-prod"
+    env_path = directory / ".env"
+    original = env_path.read_text()
+
+    upgrade = subprocess.run(
+        [directory / "tallybadger.sh", "upgrade", tag], capture_output=True, text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+
+    assert upgrade.returncode != 0
+    assert "Prod requires a Release image tag (YYYYMMDD-HHMM)." in upgrade.stderr
+    assert env_path.read_text() == original
+
+
 @pytest.mark.parametrize("flag,message", [
     ("--bogus", "Unknown option"),
     ("--base-port", "needs a value"),

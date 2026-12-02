@@ -6,7 +6,7 @@ release="20261130-0300"
 image="$project:$release"
 upgrade_release="20261130-0400"
 upgrade_image="$project:$upgrade_release"
-broken_tag="broken-upgrade"
+broken_tag="20261130-0500"
 broken_image="$project:$broken_tag"
 fixture_dir="$(mktemp -d)"
 database_url="postgresql://tallybadger:smoke@db:5432/tallybadger"
@@ -269,6 +269,20 @@ curl -fsS "http://127.0.0.1:${prod_port}/health" | jq -e --arg release "$upgrade
   and .instance_name == "Deploy smoke prod" and .instance_kind == "prod"
 '
 curl -fsS "http://127.0.0.1:${prod_port}/accounts" | jq -e 'type == "array"'
+
+cp "$prod_env" "$fixture_dir/prod-before-refusal.env"
+prod_app_id="$(deploy_compose "$prod_dir" ps -q app)"
+if "$prod_dir/tallybadger.sh" upgrade pr-1 > "$fixture_dir/refused-upgrade.out" 2> "$fixture_dir/refused-upgrade.err"; then
+  echo "Prod upgrade unexpectedly accepted a PR image tag." >&2
+  exit 1
+fi
+grep -Fxq 'Prod requires a Release image tag (YYYYMMDD-HHMM).' "$fixture_dir/refused-upgrade.err"
+cmp "$prod_env" "$fixture_dir/prod-before-refusal.env"
+test "$(deploy_compose "$prod_dir" ps -q app)" = "$prod_app_id"
+test "$("$prod_dir/tallybadger.sh" status)" = "$status_after_upgrade"
+after_refusal_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
+test "${#after_refusal_snapshots[@]}" -eq "${#after_upgrade_snapshots[@]}"
+echo "Prod refused a PR image tag without changing the Instance."
 
 if "$prod_dir/tallybadger.sh" upgrade "$broken_tag" > "$fixture_dir/failed-upgrade.out" 2> "$fixture_dir/failed-upgrade.err"; then
   echo "upgrade unexpectedly succeeded for a missing/unstartable image tag." >&2
