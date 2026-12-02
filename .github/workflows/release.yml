@@ -32,14 +32,14 @@ jobs:
         run: python3 scripts/check_release_ci.py "$GITHUB_SHA"
       - name: Name the Release in UTC
         run: echo "RELEASE=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_ENV"
-      - name: Build Release image and deploy bundle
+      - name: Build Release image and installer
         run: |
           docker build \
             --build-arg "TALLYBADGER_RELEASE=$RELEASE" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$IMAGE:$RELEASE" .
-          git archive --format=tar.gz --output="$RUNNER_TEMP/tallybadger-deploy.tar.gz" "$GITHUB_SHA:deploy"
+          sh scripts/build-install.sh "$RELEASE" > "$RUNNER_TEMP/install.sh"
       - name: Tag and publish the Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,5 +49,5 @@ jobs:
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f "ref=refs/tags/$RELEASE" -f "sha=$GITHUB_SHA" --silent
           docker push "$IMAGE:$RELEASE"
-          gh release create "$RELEASE" "$RUNNER_TEMP/tallybadger-deploy.tar.gz" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE" --generate-notes
+          gh release create "$RELEASE" "$RUNNER_TEMP/install.sh" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE" --generate-notes --latest

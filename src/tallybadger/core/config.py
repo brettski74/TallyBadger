@@ -2,8 +2,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, EnvSettingsSource, SettingsConfigDict
 
 ScanBackendKind = Literal["stub", "hplip"]
 
@@ -13,13 +13,12 @@ class Settings(BaseSettings):
         env_prefix="TALLYBADGER_",
         env_file=".env",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
-    port: int = 8080
-    db_port: int = 5432
+    base_port: int = Field(default=9080, ge=1, le=65526)
     database_url: str = ""
     frontend_host: str = "127.0.0.1"
-    frontend_port: int = 5173
     cors_allowed_origins: list[str] = []
     scan_backend: ScanBackendKind = "stub"
     scanner_device_uri: str | None = None
@@ -28,6 +27,28 @@ class Settings(BaseSettings):
     release: str = "dev"
     instance_name: str = "TallyBadger"
     instance_kind: Literal["prod", "uat"] = "uat"
+
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings,
+    ):
+        for key in ("TALLYBADGER_PORT", "TALLYBADGER_FRONTEND_PORT", "TALLYBADGER_DB_PORT"):
+            for source in (env_settings, dotenv_settings):
+                if isinstance(source, EnvSettingsSource) and key.lower() in source.env_vars:
+                    raise ValueError(f"Remove {key} from the environment or .env and set TALLYBADGER_BASE_PORT instead.")
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
+    @property
+    def frontend_port(self) -> int:
+        return self.base_port
+
+    @property
+    def port(self) -> int:
+        return self.base_port + 1
+
+    @property
+    def db_port(self) -> int:
+        return self.base_port + 2
 
     @field_validator("instance_kind", mode="before")
     @classmethod

@@ -1,11 +1,16 @@
 name: ${COMPOSE_PROJECT_NAME:?Set COMPOSE_PROJECT_NAME in .env}
 
+x-port-settings:
+  - "${TALLYBADGER_PORT+${TB_USE_BASE_PORT_INSTEAD:?Remove TALLYBADGER_PORT and set TALLYBADGER_BASE_PORT instead}}"
+  - "${TALLYBADGER_FRONTEND_PORT+${TB_USE_BASE_PORT_INSTEAD:?Remove TALLYBADGER_FRONTEND_PORT and set TALLYBADGER_BASE_PORT instead}}"
+  - "${TALLYBADGER_DB_PORT+${TB_USE_BASE_PORT_INSTEAD:?Remove TALLYBADGER_DB_PORT and set TALLYBADGER_BASE_PORT instead}}"
+
 services:
   app:
     image: ${TALLYBADGER_IMAGE:?Set TALLYBADGER_IMAGE in .env}
     restart: unless-stopped
     ports:
-      - "${TALLYBADGER_PORT:?Set TALLYBADGER_PORT in .env}:8080"
+      - "${TALLYBADGER_BASE_PORT:?Set TALLYBADGER_BASE_PORT in .env}:8080"
     environment:
       - TALLYBADGER_DATABASE_URL=postgresql://tallybadger:${TALLYBADGER_DB_PASSWORD:?Run install first}@db:5432/tallybadger
       - TALLYBADGER_INSTANCE_NAME=${TALLYBADGER_INSTANCE_NAME:?Set TALLYBADGER_INSTANCE_NAME in .env}
@@ -52,7 +57,9 @@ services:
       - TALLYBADGER_BACKUP_TIME=${TALLYBADGER_BACKUP_TIME:-03:00}
       - TZ
     volumes:
-      - ${TALLYBADGER_BACKUP_DIR:-./backups}:/backups
+      - type: bind
+        source: ${TALLYBADGER_BACKUP_DIR:-./backups}
+        target: /backups
       - /etc/localtime:/etc/localtime:ro
     depends_on:
       app:

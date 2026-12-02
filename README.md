@@ -68,28 +68,36 @@ cd /path/to/TallyBadger
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-uvicorn tallybadger.main:app --reload --host 127.0.0.1 --port 8080
-
-# apply migrations
-tallybadger-migrate
-# or
-make db-migrate
+npm ci --prefix frontend
+make start
 ```
 
-- API: http://127.0.0.1:8080  
-- Interactive docs: http://127.0.0.1:8080/docs  
+- UI: http://127.0.0.1:9080
+- API and interactive docs: http://127.0.0.1:9081/docs
 
-Optional `.env` at the repo root (or environment variables, which win). Set the ports when the defaults clash with other apps on the machine; `make up`, `tbad`, Vite's dev proxy, `docker compose`, `tbload`/`tbsave` and CORS all follow them:
+Set `TALLYBADGER_BASE_PORT` in the repo-root `.env` or export it in the shell
+(which takes precedence). For example, `TALLYBADGER_BASE_PORT=9200 make start`
+serves Vite on 9200, the API on 9201 and Postgres on 9202.
 
 ```bash
-TALLYBADGER_PORT=8080           # API
-TALLYBADGER_FRONTEND_PORT=5173  # Vite dev server
-TALLYBADGER_DB_PORT=5432        # host port for the Compose Postgres
-# Defaults to postgresql://tallybadger:tallybadger@127.0.0.1:$TALLYBADGER_DB_PORT/tallybadger
-TALLYBADGER_DATABASE_URL=postgresql://tallybadger:tallybadger@127.0.0.1:5432/tallybadger
+TALLYBADGER_BASE_PORT=9080
+# Optional: override the default database URL, which uses BASE+2.
+# TALLYBADGER_DATABASE_URL=postgresql://tallybadger:tallybadger@127.0.0.1:9082/tallybadger
 ```
 
-URLs below assume the default ports.
+Both local development and deployed Instances reserve ten consecutive ports:
+
+| Host port | Local development (default BASE=9080) | Deployed Instance (first free block from 9090) |
+| --- | --- | --- |
+| BASE | Vite UI | UI and API |
+| BASE+1 | API | Postgres, unpublished by default |
+| BASE+2 | Postgres | Reserved |
+| BASE+3 through BASE+9 | Reserved | Reserved |
+
+Remove `TALLYBADGER_PORT`, `TALLYBADGER_FRONTEND_PORT`, and
+`TALLYBADGER_DB_PORT` from older `.env` files. Set `TALLYBADGER_BASE_PORT`
+instead. For standalone `tbsave` and `tbload`, export the dev base port in the
+shell, or pass the target explicitly with `--base-url` (recommended for a deployed Instance).
 
 Run tests — **single** backend report (`test-results/pytest.html` / `pytest.xml`; last command wins):
 
@@ -156,46 +164,32 @@ internet; use the host firewall to limit access to your trusted LAN.**
 
 ### Install from a Release
 
-On a Linux host with Docker and the Docker Compose plugin, download
-`tallybadger-deploy.tar.gz` from the chosen [GitHub Release](https://github.com/brettski74/TallyBadger/releases).
-Extract it into a dedicated directory for this Instance to get
-[`compose.yml`](deploy/compose.yml), [`.env.example`](deploy/.env.example), and
-[`tallybadger.sh`](deploy/tallybadger.sh). No repo checkout, Python, or Node is
-needed on the host. If GHCR requires authentication, run `docker login ghcr.io`
-with package read access before installing.
+On a Linux host with Docker, the Docker Compose plugin, and `ss` (iproute2),
+download and run the installer:
 
 ```sh
-tar -xzf tallybadger-deploy.tar.gz
-cp .env.example .env
-# Edit .env: replace <tag> in TALLYBADGER_IMAGE with the downloaded Release's tag.
-# Set the Instance options below before installing.
-sh tallybadger.sh install
-sh tallybadger.sh status
+curl -fLO https://github.com/brettski74/TallyBadger/releases/latest/download/install.sh && sh install.sh
 ```
 
-- **Image:** Set `TALLYBADGER_IMAGE` to the full image reference, including its
-  tag. Use a timestamped Release tag (`YYYYMMDD-HHMM`) for the Prod instance.
-- **Identity:** Set `TALLYBADGER_INSTANCE_NAME` to the display name and
-  `TALLYBADGER_INSTANCE_KIND` to exactly `prod` or `uat`. If omitted, install
-  writes `TallyBadger` and `uat`, respectively. Set `prod` explicitly for real books.
-- **Isolation:** Give each Instance its own directory, `COMPOSE_PROJECT_NAME`
-  and `TALLYBADGER_PORT`. Postgres data is stored in the named volume
-  `<project>_<TALLYBADGER_DB_VOLUME>`; don't change its name or project after
-  install unless you intend to use a different database.
-- **Time zone:** By default the containers use the host time zone. Set `TZ` to
-  an IANA name in `.env` if the Instance should use a different time zone.
-- **Backups:** Set `TALLYBADGER_BACKUP_DIR` to a host path (default
-  `./backups`, e.g. a NAS mount), `TALLYBADGER_BACKUP_RETENTION_DAYS` to how
-  many days of snapshots to keep (default `30`), and optionally
-  `TALLYBADGER_BACKUP_TIME` (`HH:MM`, 24-hour local time, default `03:00`).
+Press Enter at each prompt to install a UAT Instance with the downloaded
+Release. The installer picks a new directory and the first free 10-port block,
+then prints the URL and management commands after the Instance is healthy.
+To install for real books, select `prod` and a timestamped Release tag
+(`YYYYMMDD-HHMM`). To skip prompts, use e.g.
+`sh install.sh --kind prod --name Prod --dir /srv/tb-prod --base-port 9100 --yes`;
+run `sh install.sh --help` for all flags.
 
-Install generates and saves the database password in `.env` on the first run.
-Keep this file private and retain it with the Instance; re-running install
-reuses the saved password. Only the app port is published. Open
-`http://<host>:<TALLYBADGER_PORT>`, or use `status` to see the running Release,
-Instance name, HTTP health, and newest Snapshot. Docker restarts all three
-services (`app`, `db`, and `backup`) automatically unless they were deliberately
-stopped.
+No repo checkout, Python, or Node is needed. If GHCR requires authentication,
+run `docker login ghcr.io` with package read access before installing.
+
+The installer saves the generated database password and Instance settings in
+`.env`; keep it private. The directory, Compose project, named Postgres volume
+and default backup directory are separate for each Instance. For temporary
+database debugging only, add `TALLYBADGER_PUBLISH_DB=true` to the Instance's
+`.env` and run `sh tallybadger.sh install` from that directory to publish
+Postgres at `127.0.0.1:BASE+1`. Remove the setting and run that management command
+again to close the port. Docker restarts all three services automatically unless
+they were deliberately stopped.
 
 ### Backups and restoring a Snapshot
 
@@ -219,7 +213,7 @@ attachments and can be loaded into newer Releases.
 
 - **Restoring a Snapshot:** Load a `.tar.gz` Snapshot back into a running
   Instance through either:
-  - **UI:** Open `http://<host>:<TALLYBADGER_PORT>`, go to the **Configuration**
+  - **UI:** Open `http://<host>:<TALLYBADGER_BASE_PORT>`, go to the **Configuration**
     tab, choose the Snapshot `.tar.gz` file, pick a restore mode
     (`erase-reload` to replace the Instance's books with the Snapshot), and
     import.
@@ -229,7 +223,7 @@ attachments and can be loaded into newer Releases.
     curl -fsS -X POST \
       --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
       -H "Content-Type: application/gzip" \
-      "http://<host>:<TALLYBADGER_PORT>/backup/import?restore_mode=erase-reload"
+      "http://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
     ```
 
 ### Reset a UAT instance
@@ -275,9 +269,9 @@ sh tallybadger.sh status
   on startup and must pass `/health`.
 - Use a timestamped **Release** tag (`YYYYMMDD-HHMM`) for a **Prod instance**; a
   **UAT instance** can run any Release or `pr-<n>` tag. If a new Release also
-  changes `compose.yml` or `tallybadger.sh`, extract the new
-  `tallybadger-deploy.tar.gz` over the Instance directory without overwriting
-  `.env` before running `upgrade`.
+  changes `compose.yml` or `tallybadger.sh`, update those files from the
+  Release tag's `deploy/` source without overwriting `.env` before running
+  `upgrade`. The installer never overwrites an existing Instance directory.
 - If the new image fails to start, `upgrade` exits non-zero, reports the failure
   along with the previous image, and leaves the pre-upgrade Snapshot in place.
 
@@ -308,7 +302,7 @@ previous Release on a clean database and erase-reloading the pre-upgrade
    curl -fsS -X POST \
      --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
      -H "Content-Type: application/gzip" \
-     "http://<host>:<TALLYBADGER_PORT>/backup/import?restore_mode=erase-reload"
+     "http://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
    ```
 
 5. Confirm the Instance is healthy on the previous Release:
@@ -325,16 +319,18 @@ If `main` changes before publication or its latest CI is not green, the workflow
 refuses to publish. Once CI passes for the new head, run the workflow again.
 The Release's UTC timestamp (`YYYYMMDD-HHMM`) is the git tag, the GHCR image tag,
 and the release reported by TallyBadger. The published GitHub Release includes
-`tallybadger-deploy.tar.gz` under **Assets**.
+`install.sh` under **Assets**, with that Release's image tag as the default.
 
 ## Docker (local development)
 
 ```bash
-docker compose up --build
+PYTHONPATH=src .venv/bin/python -m tallybadger.dev_compose up --build
 ```
 
-- UI and API: http://127.0.0.1:8080. The app image runs pending SQL migrations before serving; a migration failure stops the container.
-- Postgres: `localhost:5432`, user/db/password `tallybadger` (change for real deployments). Timezone is aligned in three places: the container clock (`TZ` and mounted `/etc/localtime`), persisted defaults on the `tallybadger` database and role (init script on first volume create; reapplied on every `make db-migrate` / `apply_sql_migrations`), and `SET TIME ZONE` on each app connection. Override with `TALLYBADGER_TIMEZONE`, `TALLYBADGER_IMPORT_TZ`, or `TZ` (see `tallybadger.core.timezone`).
+- The Compose wrapper resolves `TALLYBADGER_BASE_PORT` and derives the host
+  mappings. Plain `docker compose` uses the default local block.
+- Built UI and API: http://127.0.0.1:9081 (BASE+1). The app image runs pending SQL migrations before serving; a migration failure stops the container.
+- Postgres: `localhost:9082` (BASE+2), user/db/password `tallybadger` (change for real deployments). Timezone is aligned in three places: the container clock (`TZ` and mounted `/etc/localtime`), persisted defaults on the `tallybadger` database and role (init script on first volume create; reapplied on every `make db-migrate` / `apply_sql_migrations`), and `SET TIME ZONE` on each app connection. Override with `TALLYBADGER_TIMEZONE`, `TALLYBADGER_IMPORT_TZ`, or `TZ` (see `tallybadger.core.timezone`).
 
 The image defaults to `dev`. Set `--build-arg TALLYBADGER_RELEASE=<tag>` at image build time for a PR build (`pr-<n>`) or a Release (`YYYYMMDD-HHMM`).
 Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly to `prod` or `uat` in the Instance's `.env` and pass it into the app container with `TALLYBADGER_INSTANCE_NAME` (default `TallyBadger`). Only the exact value `prod` marks a Prod instance; an unset or unrecognized kind is treated as UAT.
@@ -349,14 +345,14 @@ same-repository PR is updated, where `<n>` is the PR number. Fork PRs do not
 publish images. Use PR images only on a UAT instance, with its own Compose
 project, database volume, and host port.
 
-In that UAT instance's Compose file, set the app service's `image:` to the PR
-image (for example, `ghcr.io/brettski74/tallybadger:pr-42`) instead of
-`build:`, and keep `TALLYBADGER_INSTANCE_KIND=uat` in the app environment.
-If GHCR requires authentication, log in to `ghcr.io` with an account that has
-package read access. From the UAT instance directory, run:
+For a new UAT Instance, download the installer artifact linked in the PR,
+unzip it, and run `sh install.sh`. Its default image is `pr-<n>`. For an
+existing UAT Instance, run `sh tallybadger.sh upgrade pr-42` (substitute the PR
+number). To refresh that same tag after a PR update, pull it before restarting:
 
 ```sh
-docker compose up -d --pull always
+docker compose pull app backup
+sh tallybadger.sh install
 ```
 
 Pull again after the PR is updated. Check that `GET /health` reports release
@@ -377,8 +373,8 @@ make frontend-install
 make frontend-dev
 ```
 
-- UI: `http://127.0.0.1:5173`
-- Backend API: `http://127.0.0.1:8080`
+- UI: `http://127.0.0.1:9080`
+- Backend API: `http://127.0.0.1:9081`
 
 Use `VITE_API_BASE_URL` when the API host/port differs from local defaults.
 
@@ -430,13 +426,13 @@ Error responses use plain-English prefixes (integrity vs validation vs database 
 
 #### Local restore drill (reviewers / operators)
 
-Use a throwaway database (Compose default is fine). Example with API on `http://127.0.0.1:8080`:
+Use a throwaway database (Compose default is fine). Example with API on `http://127.0.0.1:9081`:
 
 1. **Seed or create data** you care about (use the UI, integration tests, or restore a snapshot).
-2. **Export:** `tbsave -o /tmp/tb-snap.tar.gz` or `curl -fsS -X POST -o /tmp/tb-snap.tar.gz "http://127.0.0.1:8080/backup/export?export_type=complete"` (or copy into `examples/tallybadger-complete-*.tar.gz` for local UAT).
+2. **Export:** `tbsave -o /tmp/tb-snap.tar.gz` or `curl -fsS -X POST -o /tmp/tb-snap.tar.gz "http://127.0.0.1:9081/backup/export?export_type=complete"` (or copy into `examples/tallybadger-complete-*.tar.gz` for local UAT).
 3. **Wipe schema (optional):** `make dbempty` recreates the DB volume and applies `sql/*.sql` only.
-4. **Import:** `tbload --mode erase-reload -i /tmp/tb-snap.tar.gz` or `curl -fsS -X POST --data-binary @/tmp/tb-snap.tar.gz -H "Content-Type: application/gzip" "http://127.0.0.1:8080/backup/import?restore_mode=erase-reload"` (see format spec for legacy ZIP `Content-Type`). Invalid modes such as `erase-spice-girls-music` are rejected. Mode prefixes (`a`, `o`, `e`, `erase-`) resolve to the single matching canonical value.
-5. **Sanity check:** `curl -fsS http://127.0.0.1:8080/health` and confirm accounts / journals in the UI match expectations.
+4. **Import:** `tbload --mode erase-reload -i /tmp/tb-snap.tar.gz` or `curl -fsS -X POST --data-binary @/tmp/tb-snap.tar.gz -H "Content-Type: application/gzip" "http://127.0.0.1:9081/backup/import?restore_mode=erase-reload"` (see format spec for legacy ZIP `Content-Type`). Invalid modes such as `erase-spice-girls-music` are rejected. Mode prefixes (`a`, `o`, `e`, `erase-`) resolve to the single matching canonical value.
+5. **Sanity check:** `curl -fsS http://127.0.0.1:9081/health` and confirm accounts / journals in the UI match expectations.
 
 **Local UAT bootstrap:** place a complete snapshot at `examples/tallybadger-complete-*.tar.gz` (gitignored; see **`examples/README.md`**), start the API, then run **`make dbclean`** (runs `tbload --mode erase-reload` on the newest match).
 

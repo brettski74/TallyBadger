@@ -193,5 +193,5 @@ def test_tbsave_extract_api_error_detail_from_fastapi_json() -> None:
 
 
 def test_tbsave_default_port_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TALLYBADGER_PORT", "8094")
+    monkeypatch.setenv("TALLYBADGER_BASE_PORT", "8093")
     assert tbsave.parse_args([]).port == 8094
