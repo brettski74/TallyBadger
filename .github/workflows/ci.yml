@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install backend dependencies
+        run: make venv install
+      - name: Run backend tests
+        run: make test
+      - name: Upload backend test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: |
+            test-results/pytest.xml
+            test-results/pytest.html
+
+  frontend:
+    name: Frontend tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+      - name: Set up Python for the HTML report
+        run: make venv
+      - name: Run frontend tests
+        run: make frontend-test
+      - name: Render frontend HTML report after a test failure
+        if: ${{ failure() && hashFiles('test-results/frontend-vitest.xml') != '' }}
+        run: .venv/bin/python scripts/junit_to_html.py --xml test-results/frontend-vitest.xml --html test-results/frontend-vitest.html --title "TallyBadger Frontend Tests"
+      - name: Upload frontend test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-test-reports
+          path: |
+            test-results/frontend-vitest.xml
+            test-results/frontend-vitest.html
+
+  app-image:
+    name: Deployed app image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test the app image with Postgres
+        run: bash scripts/test-app-image.sh

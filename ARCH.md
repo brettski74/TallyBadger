@@ -23,14 +23,39 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 ## Deployment and containers
 
-The **default local and small-host story** is **containerized**: [`Dockerfile`](Dockerfile) builds the API image; [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) together. Migrations run against the DB the same way in Compose as in bare-metal dev (see README “Docker” / `make` targets). **Kubernetes** and other orchestration are “same image + managed Postgres + secrets”—no in-repo manifests yet; see README for notes.
+[`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
-Treat the **API container** like any other network-facing process: configure `TALLYBADGER_DATABASE_URL`, CORS, and backups for the data volume or managed instance.
+The standalone `install.sh` copies the [Compose file and management script](deploy/) from the selected image
+and runs one **Instance** as **`app` + `db`
++ `backup`** (Postgres 16, plus a nightly snapshot runner built from the same
+app image). The app serves the UI and API on a single origin. Each Instance
+has its own Compose project/network, named Postgres volume, and host backup
+directory, with its base port and identity set in that Instance's `.env`.
+The installer creates a database password in that file, starts all three
+services, and `status` reports the running Release, Instance name, health (from
+`/health`), and newest **Snapshot**. The `backup` service and `tallybadger.sh
+backup` both export `complete` Snapshots through `POST /backup/export` and prune
+expired ones on the host backup path. `tallybadger.sh upgrade <image-tag>` takes
+a `complete` Snapshot before refreshing the deployment files, updating
+`TALLYBADGER_IMAGE`, and recreating `app`
+and `backup` (which runs pending migrations on startup); rollback runs the
+previous Release and erase-reloads that pre-upgrade Snapshot. All three services
+restart unless stopped.
+
+The installer writes `TALLYBADGER_INSTANCE_KIND` explicitly. Only `prod` identifies a Prod instance; anything else is treated as UAT. The UI warns if it cannot confirm Instance identity through `/health`.
+
+`TALLYBADGER_BASE_PORT` reserves ten consecutive host ports. For deployed
+Instances, the installer looks for free blocks at 9090, 9100, and up. BASE serves
+the UI and API, BASE+1 is reserved for Postgres, and BASE+2 through BASE+9 are
+reserved. Local development defaults to BASE=9080: BASE serves Vite, BASE+1
+serves the API, BASE+2 serves Postgres, and BASE+3 through BASE+9 are reserved.
+The development Compose wrapper derives the two container host mappings from
+the same base that Vite and `tbad` use.
 
 ## Trust boundaries
 
-- **Clients → API:** All HTTP input is untrusted until validated (Pydantic models, explicit checks). CORS allowed origins come from [`Settings`](src/tallybadger/core/config.py) (`TALLYBADGER_CORS_ALLOWED_ORIGINS` or sensible dev defaults). There is **no application-level auth** in the tree today; treat deployments accordingly.
-- **API → database:** Use parameterized queries and transactions; migrations are an operator-controlled, out-of-band change surface.
+- **Clients → API:** Only the app port is published. There is **no application-level authentication**; anyone who can reach the app can read or modify the books. Keep the port on a trusted LAN, never expose it to the internet, and do not treat CORS as access control. All HTTP input is still untrusted until validated (Pydantic models, explicit checks).
+- **API → database:** By default the deployed database has no published host port. For debugging, operators can opt in to a loopback-only binding on BASE+1. Services on the Instance's Compose network reach it directly over that network; the Docker host and operators with Docker access are trusted. Use parameterized queries and transactions; deployed schema changes enter through the SQL migrations packaged with the app image.
 - **Snapshot files:** Treat exports as **data at rest** that may move between environments. Integrity is described in the format spec (manifest + hashes). Import enforces **`format_version`** (see format doc) and **`schema_version`** compatibility: restores from an **older** applied migration into a **newer** database are allowed when the snapshot’s migration id is recorded on the target; restores from a **newer** snapshot than the target schema are rejected.
 
 ## Important data flows

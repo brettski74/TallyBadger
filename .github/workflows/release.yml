@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/brettski74/tallybadger
+
+jobs:
+  release:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require green CI for the selected main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_release_ci.py "$GITHUB_SHA"
+      - name: Name the Release in UTC
+        run: echo "RELEASE=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_ENV"
+      - name: Build Release image
+        run: |
+          docker build \
+            --build-arg "TALLYBADGER_RELEASE=$RELEASE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$RELEASE" .
+      - name: Tag and publish the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          python3 scripts/check_release_ci.py "$GITHUB_SHA"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$RELEASE" -f "sha=$GITHUB_SHA" --silent
+          docker push "$IMAGE:$RELEASE"
+          gh release create "$RELEASE" install.sh \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE" --generate-notes --latest
