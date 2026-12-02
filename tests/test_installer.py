@@ -10,13 +10,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def installer(tmp_path):
-    install = tmp_path / "install.sh"
-    with install.open("w") as output:
-        subprocess.run(
-            ["sh", ROOT / "scripts/build-install.sh", "20260101-1200"], stdout=output, check=True,
-        )
     for command, body in {
-        "docker": "exit 0",
+        "docker": """
+case "$1" in
+    create) echo fixture-container ;;
+    cp) cp "$TEST_REPO/deploy/${2##*/}" "$3" ;;
+esac
+""",
+        "curl": """
+case "$*" in
+    *https://api.github.com/repos/brettski74/TallyBadger/releases/latest)
+        test -n "$TEST_RELEASE_TAG" || exit 22
+        printf '{"tag_name": "%s"}\\n' "$TEST_RELEASE_TAG" ;;
+    *) exit 1 ;;
+esac
+""",
         "ss": "printf '%s\\n' 'tcp LISTEN 0 50 127.0.0.1:9099 0.0.0.0:*'",
     }.items():
         stub = tmp_path / command
@@ -24,12 +32,13 @@ def installer(tmp_path):
         stub.chmod(0o755)
     env = {
         **os.environ, "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "PATH": f"{tmp_path}:{os.environ['PATH']}", "TEST_REPO": str(ROOT),
     }
 
-    def run(*args, answers=""):
+    def run(*args, answers="", release_tag="20260101-1200"):
         return subprocess.run(
-            ["sh", install, *args], cwd=tmp_path, env=env, input=answers, text=True, capture_output=True,
+            ["sh", ROOT / "install.sh", *args], cwd=tmp_path,
+            env={**env, "TEST_RELEASE_TAG": release_tag}, input=answers, text=True, capture_output=True,
         )
 
     return run
@@ -40,10 +49,32 @@ def test_install_defaults_skip_used_and_claimed_blocks(installer, tmp_path):
         result = installer(answers="\n" * 9)
         assert result.returncode == 0, result.stderr
         assert f"http://localhost:{expected_port}" in result.stdout
+        assert "Image tag or reference [20260101-1200]" in result.stderr
         env = (tmp_path / directory / ".env").read_text()
         assert f"TALLYBADGER_BASE_PORT={expected_port}\n" in env
         assert "TALLYBADGER_INSTANCE_KIND=uat\n" in env
         assert "TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:20260101-1200\n" in env
+
+
+def test_install_asks_for_image_without_a_release(installer, tmp_path):
+    result = installer("--kind", "uat", "--name", "UAT", "--base-port", "9100",
+                       "--dir", "uat", answers="pr-320\n" + "\n" * 4, release_tag="")
+    assert result.returncode == 0, result.stderr
+    assert "Image tag or reference: " in result.stderr
+    env = (tmp_path / "uat" / ".env").read_text()
+    assert "TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:pr-320\n" in env
+
+
+def test_install_requires_explicit_image_with_yes_without_a_release(installer, tmp_path):
+    result = installer("--yes", release_tag="")
+    assert result.returncode != 0
+    assert "specify --image" in result.stderr
+    assert not (tmp_path / "tallybadger-uat").exists()
+
+    result = installer("--yes", "--image", "pr-320", release_tag="")
+    assert result.returncode == 0, result.stderr
+    env = (tmp_path / "tallybadger-uat" / ".env").read_text()
+    assert "TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:pr-320\n" in env
 
 
 def test_install_prod_refuses_to_overwrite_existing_instance(installer, tmp_path):

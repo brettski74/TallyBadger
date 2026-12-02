@@ -6,6 +6,8 @@ release="20261130-0300"
 image="$project:$release"
 upgrade_release="20261130-0400"
 upgrade_image="$project:$upgrade_release"
+uat_release="pr-320"
+uat_image="$project:$uat_release"
 broken_tag="20261130-0500"
 broken_image="$project:$broken_tag"
 fixture_dir="$(mktemp -d)"
@@ -36,13 +38,19 @@ cleanup() {
   done
   docker rm -f -v "$project-app" "$project-failure" "$project-db" >/dev/null 2>&1 || true
   docker network rm "$project" >/dev/null 2>&1 || true
-  docker image rm "$image" "$upgrade_image" "$broken_image" >/dev/null 2>&1 || true
+  docker image rm "$image" "$upgrade_image" "$uat_image" "$broken_image" >/dev/null 2>&1 || true
   rm -rf "$fixture_dir"
 }
 trap cleanup EXIT
 
 docker build --build-arg "TALLYBADGER_RELEASE=$release" -t "$image" .
-docker build --build-arg "TALLYBADGER_RELEASE=$upgrade_release" -t "$upgrade_image" .
+docker build --build-arg "TALLYBADGER_RELEASE=$uat_release" -t "$uat_image" .
+# Distinguish the new image's files from the original ones.
+docker build -t "$upgrade_image" - <<EOF
+FROM $image
+RUN printf '\\n# Upgrade smoke fixture\\n' | tee -a /opt/tallybadger/deploy/compose.yml >> /opt/tallybadger/deploy/tallybadger.sh
+ENV TALLYBADGER_RELEASE=$upgrade_release
+EOF
 docker run --rm --entrypoint sh "$image" -ec '
   if command -v node; then exit 1; fi
   scanimage --version
@@ -89,7 +97,13 @@ test "$exit_code" -ne 0
 docker logs "$project-failure" 2>&1 | grep -F 'invalid input syntax for type integer: "smoke migration failure"'
 echo "Deployed app image smoke test passed."
 
-sh scripts/build-install.sh "$release" > "$fixture_dir/install.sh"
+assert_deploy_files() {
+  local reference="$1" directory="$2" file
+  for file in compose.yml tallybadger.sh; do
+    docker run --rm --entrypoint cat "$reference" "/opt/tallybadger/deploy/$file" | cmp - "$directory/$file"
+  done
+}
+
 custom_uat_backups="$fixture_dir/custom-uat-backups"
 unset TALLYBADGER_BASE_PORT
 
@@ -97,11 +111,14 @@ for kind in prod uat; do
   directory="$fixture_dir/$project-$kind"
   name="Deploy smoke $kind"
   settings=()
+  selected_image="$image"
   if [[ "$kind" == uat ]]; then
+    selected_image="$uat_image"
     settings=(--backup-dir "$custom_uat_backups" --backup-retention-days 7 --timezone America/Chicago)
   fi
-  install_output="$(XDG_STATE_HOME="$fixture_dir/state" sh "$fixture_dir/install.sh" \
-    --kind "$kind" --name "$name" --dir "$directory" --image "$image" --yes "${settings[@]}")"
+  install_output="$(XDG_STATE_HOME="$fixture_dir/state" sh install.sh \
+    --kind "$kind" --name "$name" --dir "$directory" --image "$selected_image" --yes "${settings[@]}")"
+  assert_deploy_files "$selected_image" "$directory"
   port="$(sed -n 's/^TALLYBADGER_BASE_PORT=//p' "$directory/.env")"
   printf -v "${kind}_port" '%s' "$port"
   grep -Fq "TallyBadger is healthy: http://localhost:$port " <<< "$install_output"
@@ -170,7 +187,11 @@ for kind in prod uat; do
 
   status_output="$("$directory/tallybadger.sh" status)"
   printf '%s\n' "$status_output"
-  grep -Fxq "Release: $release" <<< "$status_output"
+  if [[ "$kind" == prod ]]; then
+    grep -Fxq "Release: $release" <<< "$status_output"
+  else
+    grep -Fxq "Release: $uat_release" <<< "$status_output"
+  fi
   grep -Fxq "Instance: Deploy smoke $kind" <<< "$status_output"
   grep -Fxq 'Health: ok' <<< "$status_output"
   grep -Fxq 'Newest snapshot: none' <<< "$status_output"
@@ -256,6 +277,7 @@ test "${#after_upgrade_snapshots[@]}" -eq "$(( ${#before_upgrade_snapshots[@]} +
 
 test "$(stat -c '%a' "$prod_env")" = 600
 grep -Fxq "TALLYBADGER_IMAGE=$upgrade_image" "$prod_env"
+assert_deploy_files "$upgrade_image" "$prod_dir"
 test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" = "$prod_password"
 
 status_after_upgrade="$("$prod_dir/tallybadger.sh" status)"
@@ -306,6 +328,6 @@ if "$uat_dir/tallybadger.sh" upgrade "$upgrade_release" > "$fixture_dir/aborted-
   echo "upgrade unexpectedly succeeded when pre-upgrade snapshot could not be taken." >&2
   exit 1
 fi
-grep -Fxq "TALLYBADGER_IMAGE=$image" "$uat_env"
+grep -Fxq "TALLYBADGER_IMAGE=$uat_image" "$uat_env"
 grep -Fq 'Pre-upgrade snapshot failed' "$fixture_dir/aborted-upgrade.err"
 echo "Two deployed Instances passed install, backup, pruning, UAT reset, upgrade, and status smoke tests."

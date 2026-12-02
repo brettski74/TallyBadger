@@ -162,26 +162,31 @@ Each check uploads the JUnit XML and HTML reports to the workflow run's
 reach the app port can access and modify the books. Never expose it to the
 internet; use the host firewall to limit access to your trusted LAN.**
 
-### Install from a Release
-
-On a Linux host with Docker, the Docker Compose plugin, and `ss` (iproute2),
-download `install.sh`, then run `sh install.sh` so the installer can read your
-answers from the terminal:
+### Install
 
 ```sh
 curl -fLO https://github.com/brettski74/TallyBadger/releases/latest/download/install.sh && sh install.sh
 ```
 
-Press Enter at each prompt to install a UAT Instance with the downloaded
-Release. The installer picks a new directory and the first free 10-port block,
-then prints the URL and management commands after the Instance is healthy.
+Before the first Release or to test a branch, download the same installer from
+`https://raw.githubusercontent.com/brettski74/TallyBadger/<branch>/install.sh`.
+
+### Configure an Instance
+
+The installer runs on Linux with Docker, the Docker Compose plugin, curl, and
+`ss` (iproute2). No repo checkout, Python, or Node is needed. If GHCR requires
+authentication, run `docker login ghcr.io` with package read access first.
+
+At the image prompt, accept the latest Release tag or choose another tag
+(for example, `pr-42` for UAT). If the latest Release cannot be found, enter a
+tag or pass `--image TAG` with `--yes`. The installer copies `compose.yml` and
+`tallybadger.sh` from the selected image, picks a new directory and the first
+free 10-port block, then prints the URL and management commands after the
+Instance is healthy.
 To install for real books, select `prod` and a timestamped Release tag
 (`YYYYMMDD-HHMM`). To skip prompts, use e.g.
 `sh install.sh --kind prod --name Prod --dir /srv/tb-prod --base-port 9100 --yes`;
 run `sh install.sh --help` for all flags.
-
-No repo checkout, Python, or Node is needed. If GHCR requires authentication,
-run `docker login ghcr.io` with package read access before installing.
 
 The installer saves the generated database password and Instance settings in
 `.env`; keep it private. The directory, Compose project, named Postgres volume
@@ -264,15 +269,14 @@ sh tallybadger.sh status
   into `TALLYBADGER_BACKUP_DIR` and prints its filename (`Saved snapshot: ...`).
   If the Snapshot fails, the upgrade aborts without changing `.env` or
   restarting containers.
-- It then updates `TALLYBADGER_IMAGE` in `.env` to the new tag (replacing the
-  tag on the configured image, or accepting a full image reference) and restarts
+- It then refreshes `compose.yml` and `tallybadger.sh` from the new image,
+  updates `TALLYBADGER_IMAGE` in `.env` to the new tag (replacing the tag on
+  the configured image, or accepting a full image reference), and restarts
   `app` and `backup`. The new `app` container applies any pending SQL migrations
   on startup and must pass `/health`.
 - A **Prod instance** requires a timestamped **Release** tag (`YYYYMMDD-HHMM`); a
-  **UAT instance** can run any Release or `pr-<n>` tag. If a new Release also
-  changes `compose.yml` or `tallybadger.sh`, update those files from the
-  Release tag's `deploy/` source without overwriting `.env` before running
-  `upgrade`. The installer never overwrites an existing Instance directory.
+  **UAT instance** can run any Release or `pr-<n>` tag that includes the
+  deployment files. The installer never overwrites an existing Instance directory.
 - If the new image fails to start, `upgrade` exits non-zero, reports the failure
   along with the previous image, and leaves the pre-upgrade Snapshot in place.
 
@@ -285,14 +289,22 @@ previous Release on a clean database and erase-reloading the pre-upgrade
 1. Confirm the pre-upgrade Snapshot file exists and is non-empty in
    `TALLYBADGER_BACKUP_DIR` (for example,
    `./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz`).
-2. Edit `.env` in the Instance directory and set `TALLYBADGER_IMAGE` back to the
-   previous Release tag.
-3. Recreate the Postgres volume so any schema changes from the newer Release are
-   removed, then start the previous Release (`install` reuses the saved database
-   password in `.env`):
+2. Stop the Instance and remove the Postgres volume so any schema changes from
+   the newer Release are removed:
 
    ```sh
    docker compose down -v
+   ```
+
+3. Set `TALLYBADGER_IMAGE` in `.env` back to the previous Release, then restore
+   its deployment files and start it (use the same full image reference as
+   in `.env`; `install` reuses the saved database password):
+
+   ```sh
+   container=$(docker create ghcr.io/brettski74/tallybadger:20261130-0300)
+   docker cp "$container:/opt/tallybadger/deploy/compose.yml" compose.yml
+   docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" tallybadger.sh
+   docker rm -v "$container"
    sh tallybadger.sh install
    ```
 
@@ -320,7 +332,7 @@ If `main` changes before publication or its latest CI is not green, the workflow
 refuses to publish. Once CI passes for the new head, run the workflow again.
 The Release's UTC timestamp (`YYYYMMDD-HHMM`) is the git tag, the GHCR image tag,
 and the release reported by TallyBadger. The published GitHub Release includes
-`install.sh` under **Assets**, with that Release's image tag as the default.
+`install.sh` under **Assets**, unchanged from the repository root.
 
 ## Docker (local development)
 
@@ -346,17 +358,11 @@ same-repository PR is updated, where `<n>` is the PR number. Fork PRs do not
 publish images. Use PR images only on a UAT instance, with its own Compose
 project, database volume, and host port.
 
-For a new UAT Instance, download the installer artifact linked in the PR,
-unzip it, and run `sh install.sh`. Its default image is `pr-<n>`. For an
-existing UAT Instance, run `sh tallybadger.sh upgrade pr-42` (substitute the PR
-number). To refresh that same tag after a PR update, pull it before restarting:
-
-```sh
-docker compose pull app backup
-sh tallybadger.sh install
-```
-
-Pull again after the PR is updated. Check that `GET /health` reports release
+For a new UAT Instance, use the installer linked in the PR and enter `pr-<n>`
+at the image prompt. For an existing UAT Instance, run
+`sh tallybadger.sh upgrade pr-42` (substitute the PR number). Run the same
+upgrade command after a PR update to pull the new image and refresh its
+deployment files. Check that `GET /health` reports release
 `pr-42` (or your PR's tag) and `instance_kind: uat`. Closing or merging the
 PR removes its tag from GHCR; switch the UAT instance to another image before
 you need to pull it again.

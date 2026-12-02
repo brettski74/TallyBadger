@@ -25,8 +25,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    outputs:
-      installer_url: ${{ steps.installer.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,14 +47,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - name: Build PR installer
-        run: sh scripts/build-install.sh "$TAG" > "$RUNNER_TEMP/install.sh"
-      - uses: actions/upload-artifact@v4
-        id: installer
-        with:
-          name: tallybadger-installer
-          path: ${{ runner.temp }}/install.sh
-          if-no-files-found: error
 
   registry:
     if: >-
@@ -103,7 +93,7 @@ jobs:
 
   installer-comment:
     if: needs.registry.outputs.published == 'true'
-    needs: [build, registry]
+    needs: registry
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
@@ -113,14 +103,17 @@ jobs:
       - name: Link the UAT installer on the PR
         env:
           GH_TOKEN: ${{ github.token }}
-          INSTALLER_URL: ${{ needs.build.outputs.installer_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.state, .head.sha] | @tsv')"
           [[ "$pr" == $'open\t'"$PR_HEAD" ]] || exit 0
           marker='<!-- tallybadger-pr-installer -->'
-          body="$(printf '%s\n%s\n' "$marker" "Download the [UAT installer for \`$TAG\`]($INSTALLER_URL), unzip it, and run \`sh install.sh\`.")"
+          case "$BASE_REF" in spec/*) branch="$BASE_REF" ;; *) branch=main ;; esac
+          raw_url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$branch/install.sh"
+          release_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/install.sh"
+          body="$(printf '%s\n%s\n' "$marker" "Download the UAT installer from [\`$branch\`]($raw_url) or the [latest Release]($release_url), run \`sh install.sh\`, and enter \`$TAG\` at the image prompt.")"
           comments="repos/$GITHUB_REPOSITORY/issues/comments"
           issue_comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
           id="$(gh api --paginate "$issue_comments" --jq \

@@ -12,11 +12,6 @@ require_release_image() {
     return 1
 }
 
-if [ "$#" -eq 2 ] && [ "$1" = --check-release-tag ]; then
-    require_release_image "$2"
-    exit
-fi
-
 bundle_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 env_file="$bundle_dir/.env"
 
@@ -134,7 +129,7 @@ set_setting() {
         rm -f "$tmp_env"
         return 1
     fi
-    chmod 600 "$tmp_env"
+    chmod 600 "$tmp_env" || return 1
     mv "$tmp_env" "$env_file"
 }
 
@@ -174,6 +169,27 @@ resolve_image() {
     esac
     printf '%s:%s\n' "$repo" "$target"
 }
+
+copy_deploy_files() (
+    reference=$1
+    destination=$2
+    case "$reference" in
+        *.*/*|*:*/*|localhost/*) docker pull -- "$reference" || exit 1 ;;
+        *) docker image inspect -- "$reference" >/dev/null 2>&1 || docker pull -- "$reference" || exit 1 ;;
+    esac
+    container=$(docker create --pull=never -- "$reference") || exit 1
+    trap 'docker rm -v "$container" >/dev/null' EXIT
+    docker cp "$container:/opt/tallybadger/deploy/compose.yml" "$destination/compose.yml" || exit 1
+    docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" "$destination/tallybadger.sh" || exit 1
+    chmod +x "$destination/tallybadger.sh"
+)
+
+refresh_deploy_files() (
+    stage=$(mktemp -d "$bundle_dir/.deploy.XXXXXX") || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    copy_deploy_files "$1" "$stage" || exit 1
+    mv -- "$stage/compose.yml" "$stage/tallybadger.sh" "$bundle_dir"
+)
 
 install() {
     chmod 600 "$env_file"
@@ -304,9 +320,9 @@ upgrade() {
     printf '%s\n' "$snapshot_output"
     snapshot_name=$(printf '%s\n' "$snapshot_output" | sed -n 's/^Saved snapshot: //p' | head -n 1)
 
-    set_setting TALLYBADGER_IMAGE "$new_image"
-
-    if ! compose up -d --wait --wait-timeout 120; then
+    if ! refresh_deploy_files "$new_image" ||
+        ! set_setting TALLYBADGER_IMAGE "$new_image" ||
+        ! compose up -d --wait --wait-timeout 120; then
         echo "Upgrade to $new_image failed (previous image: ${previous_image:-unknown})." >&2
         if [ -n "$snapshot_name" ]; then
             echo "Pre-upgrade snapshot is preserved at: $backup_dir/$snapshot_name" >&2

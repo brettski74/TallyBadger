@@ -1,3 +1,6 @@
+#!/bin/sh
+set -eu
+
 fail() {
     printf 'TallyBadger installer: %s\n' "$*" >&2
     exit 1
@@ -14,10 +17,34 @@ ask() {
         printf '%s\n' "$2"
         return
     fi
-    printf '%s [%s]: ' "$1" "$2" >&2
+    if [ -n "$2" ]; then
+        printf '%s [%s]: ' "$1" "$2" >&2
+    else
+        printf '%s: ' "$1" >&2
+    fi
     IFS= read -r answer || fail 'Input ended; use --yes for a non-interactive install.'
     printf '%s\n' "${answer:-$2}"
 }
+
+latest_release_tag() {
+    response=$(curl -fsSL --max-time 10 \
+        'https://api.github.com/repos/brettski74/TallyBadger/releases/latest' 2>/dev/null) || return 0
+    printf '%s\n' "$response" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+copy_deploy_files() (
+    reference=$1
+    destination=$2
+    case "$reference" in
+        *.*/*|*:*/*|localhost/*) docker pull -- "$reference" || exit 1 ;;
+        *) docker image inspect -- "$reference" >/dev/null 2>&1 || docker pull -- "$reference" || exit 1 ;;
+    esac
+    container=$(docker create --pull=never -- "$reference") || exit 1
+    trap 'docker rm -v "$container" >/dev/null' EXIT
+    docker cp "$container:/opt/tallybadger/deploy/compose.yml" "$destination/compose.yml" || exit 1
+    docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" "$destination/tallybadger.sh" || exit 1
+    chmod +x "$destination/tallybadger.sh"
+)
 
 slugify() {
     LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//'
@@ -165,13 +192,16 @@ esac
 [ "$base" -le 65526 ] || fail 'TALLYBADGER_BASE_PORT must be an integer from 1 to 65526.'
 [ -n "$(choose_base "$base")" ] || fail "Port block $base-$((base + 9)) is already in use or claimed."
 
-image=${image:-$(ask 'Image tag or reference' "$default_image")}
+if [ -z "$image" ]; then
+    image=$(ask 'Image tag or reference' "$(latest_release_tag)")
+fi
+[ -n "$image" ] || fail 'No image selected; specify --image TAG.'
 tag=${image##*:}
 case "$image" in
     ''|*[!A-Za-z0-9_./:-]*) fail 'Invalid image tag or reference.' ;;
 esac
-if [ "$kind" = prod ]; then
-    write_management_script | sh -s -- --check-release-tag "$image"
+if [ "$kind" = prod ] && ! printf '%s\n' "$tag" | grep -Eq '^[0-9]{8}-[0-9]{4}$'; then
+    fail 'Prod requires a Release image tag (YYYYMMDD-HHMM).'
 fi
 if ! printf '%s\n' "$tag" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
     fail 'Invalid image tag or reference.'
@@ -203,6 +233,10 @@ settings=$(
     dotenv TZ "$timezone"
 ) || exit 1
 
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+copy_deploy_files "$image" "$stage" || fail "Could not get Instance files from $image."
+
 mkdir -p -- "$(dirname -- "$dir")"
 mkdir -- "$dir" || {
     [ ! -e "$dir" ] && [ ! -L "$dir" ] || existing_directory
@@ -210,7 +244,7 @@ mkdir -- "$dir" || {
 }
 cd -- "$dir"
 dir=$(pwd -P)
-write_instance_files
+mv -- "$stage/compose.yml" "$stage/tallybadger.sh" .
 (umask 077; printf '%s\n' "$settings" > .env)
 mkdir -p -- "$(dirname -- "$registry")"
 printf '%s\n' "$dir" >> "$registry"
