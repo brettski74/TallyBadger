@@ -29,12 +29,18 @@ def served(monkeypatch):
     return calls
 
 
-def echo_client(app) -> TestClient:
-    @app.get("/test-echo")
-    def echo(request: Request) -> dict[str, str]:
-        return {"scheme": request.url.scheme, "client": request.client.host}
+@pytest.fixture
+def echo_client(new_client):
+    """``echo_client(app)``: a client for ``app`` with a ``/test-echo`` route that reports the scheme and client host."""
 
-    return TestClient(app)
+    def make(app) -> TestClient:
+        @app.get("/test-echo")
+        def echo(request: Request) -> dict[str, str]:
+            return {"scheme": request.url.scheme, "client": request.client.host}
+
+        return new_client(app, base_url="http://testserver")
+
+    return make
 
 
 def test_tls_defaults_to_native():
@@ -89,7 +95,7 @@ def test_off_serves_plain_http_for_uat(settings_env, served):
     assert served[0]["proxy_headers"] is False and "ssl_certfile" not in served[0]
 
 
-def test_proxy_trusts_forwarded_headers_from_one_hop(settings_env):
+def test_proxy_trusts_forwarded_headers_from_one_hop(settings_env, echo_client):
     settings_env(tls="proxy")
     client = echo_client(main.create_app())
 
@@ -102,7 +108,7 @@ def test_proxy_trusts_forwarded_headers_from_one_hop(settings_env):
 
 
 @pytest.mark.parametrize("mode", ["native", "off"])
-def test_other_modes_ignore_forwarded_headers(settings_env, mode):
+def test_other_modes_ignore_forwarded_headers(settings_env, mode, echo_client):
     settings_env(tls=mode)
     client = echo_client(main.create_app())
 

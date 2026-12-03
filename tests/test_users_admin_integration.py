@@ -30,17 +30,13 @@ def auth(integration_db_url: str) -> Iterator[AuthService]:
     app.dependency_overrides.pop(get_auth_service, None)
 
 
-def client() -> TestClient:
-    return TestClient(app, base_url="https://testserver")
-
-
 def login(c: TestClient, username: str, password: str):
     return c.post("/auth/login", json={"username": username, "password": password}, headers=ORIGIN)
 
 
 @pytest.fixture
-def admin(auth: AuthService) -> Iterator[TestClient]:
-    with client() as c:
+def admin(auth: AuthService, new_client) -> Iterator[TestClient]:
+    with new_client() as c:
         assert login(c, "admin", ADMIN_PASSWORD).status_code == 200
         yield c
 
@@ -49,12 +45,12 @@ def viewer(admin: TestClient) -> int:
     return next(r["id"] for r in admin.get("/roles").json() if r["name"] == "Viewer")
 
 
-def test_created_user_signs_in_with_the_temporary_password_and_must_change_it(admin: TestClient) -> None:
+def test_created_user_signs_in_with_the_temporary_password_and_must_change_it(admin: TestClient, new_client) -> None:
     r = admin.post("/users", headers=ORIGIN, json={"username": "Bea", "password": TEMPORARY,
                                                    "role_id": viewer(admin)})
     assert r.status_code == 201, r.text
     assert r.json()["username"] == "bea"
-    with client() as bea:
+    with new_client() as bea:
         assert login(bea, "bea", TEMPORARY).json()["must_change_password"] is True
         assert bea.get("/accounts").status_code == 403
         r = bea.post("/auth/password", headers=ORIGIN, json={
@@ -76,9 +72,9 @@ def test_users_are_listed_with_their_status_and_the_system_user_first(admin: Tes
     ]
 
 
-def test_disabling_a_user_ends_their_sessions_and_blocks_login(admin: TestClient, auth: AuthService) -> None:
+def test_disabling_a_user_ends_their_sessions_and_blocks_login(admin: TestClient, auth: AuthService, new_client) -> None:
     auth.create_user("bea", ADMIN_PASSWORD)
-    with client() as bea:
+    with new_client() as bea:
         login(bea, "bea", ADMIN_PASSWORD)
         r = admin.patch("/users/bea", headers=ORIGIN, json={"is_active": False})
         assert r.status_code == 200, r.text
@@ -87,11 +83,11 @@ def test_disabling_a_user_ends_their_sessions_and_blocks_login(admin: TestClient
         assert login(bea, "bea", ADMIN_PASSWORD).status_code == 401
 
 
-def test_a_disabled_user_can_be_enabled_again(admin: TestClient, auth: AuthService) -> None:
+def test_a_disabled_user_can_be_enabled_again(admin: TestClient, auth: AuthService, new_client) -> None:
     auth.create_user("bea", ADMIN_PASSWORD)
     admin.patch("/users/bea", headers=ORIGIN, json={"is_active": False})
     assert admin.patch("/users/bea", headers=ORIGIN, json={"is_active": True}).json()["is_active"] is True
-    with client() as bea:
+    with new_client() as bea:
         assert login(bea, "bea", ADMIN_PASSWORD).status_code == 200
 
 
@@ -101,9 +97,9 @@ def test_you_cannot_disable_yourself(admin: TestClient) -> None:
     assert admin.get("/auth/me").status_code == 200
 
 
-def test_admin_reset_ends_sessions_and_forces_a_change_at_next_login(admin: TestClient, auth: AuthService) -> None:
+def test_admin_reset_ends_sessions_and_forces_a_change_at_next_login(admin: TestClient, auth: AuthService, new_client) -> None:
     auth.create_user("bea", "bea's own passphrase")
-    with client() as bea:
+    with new_client() as bea:
         login(bea, "bea", "bea's own passphrase")
         r = admin.post("/users/bea/password", headers=ORIGIN, json={"password": TEMPORARY})
         assert r.status_code == 200, r.text

@@ -36,11 +36,11 @@ def admin(integration_db_url: str):
 
 
 @pytest.fixture
-def web(integration_db_url: str):
+def web(integration_db_url: str, new_client):
     app.dependency_overrides[get_auth_service] = lambda: AuthService(
         lambda: connect_database(integration_db_url)
     )
-    yield TestClient(app, base_url="https://testserver")
+    yield new_client()
     app.dependency_overrides.pop(get_auth_service, None)
 
 

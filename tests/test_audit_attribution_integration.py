@@ -170,10 +170,10 @@ def test_security_records_are_attributed(api_key_auth: AuthService, client_with_
 
 
 
-def test_api_key_created_through_a_session_is_attributed(api_key_auth: AuthService) -> None:
+def test_api_key_created_through_a_session_is_attributed(api_key_auth: AuthService, new_client) -> None:
     admin = next(r["id"] for r in api_key_auth.list_roles() if r["name"] == "Administrator")
     api_key_auth.create_user("alice", "correct horse battery staple", role_id=admin)
-    with TestClient(app, base_url="https://testserver", headers={"Origin": "https://testserver"}) as c:
+    with new_client(headers={"Origin": "https://testserver"}) as c:
         assert c.post("/auth/login", json={"username": "alice",
                                            "password": "correct horse battery staple"}).status_code == 200
         r = c.post("/api-keys", json={"name": "phone", "permissions": ["accounts:read"]})
