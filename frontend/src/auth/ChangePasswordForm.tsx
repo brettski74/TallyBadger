@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 
 import { changePassword, type Identity } from "../api/auth";
+import { PasswordFeedback } from "./PasswordFeedback";
 
 type Props = {
   onChanged: (user: Identity) => void;
@@ -39,10 +40,11 @@ export function ChangePasswordForm({ onChanged, onCancel }: Props) {
           onChange={(e) => setCurrent(e.target.value)} required />
       </label>
       <label>
-        New password (at least 12 characters)
+        New password
         <input type="password" autoComplete="new-password" value={next}
           onChange={(e) => setNext(e.target.value)} required />
       </label>
+      <PasswordFeedback password={next} />
       <label>
         Repeat new password
         <input type="password" autoComplete="new-password" value={repeat}

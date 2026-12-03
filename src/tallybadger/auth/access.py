@@ -2,7 +2,8 @@
 
 ``public`` needs nothing; ``signed_in`` needs a signed-in User whose password is
 not due for a change; ``signed_in_password_due`` also admits a User who must
-change their password (only /auth/me, /auth/password and /auth/logout use it).
+change their password (only /auth/me, /auth/password,
+/auth/password-check and /auth/logout use it).
 ``backup_export`` is ``signed_in`` that also accepts an API key carrying
 ``backup:export`` (the System API key, #328). An ``Authorization: Bearer`` request
 never reads or sets a Session cookie and skips the Origin check; it is refused on

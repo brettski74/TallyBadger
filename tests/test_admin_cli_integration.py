@@ -16,11 +16,14 @@ from tallybadger.main import app
 
 pytestmark = pytest.mark.integration
 
+RESET_SECURITY_SETTINGS = "DELETE FROM security_settings; INSERT INTO security_settings (id) VALUES (1)"
+
 
 @pytest.fixture
 def admin(integration_db_url: str):
     with connect(integration_db_url) as conn:
         conn.execute("DELETE FROM users WHERE username <> 'system'")
+        conn.execute(RESET_SECURITY_SETTINGS)
     env = {**os.environ, "TALLYBADGER_DATABASE_URL": integration_db_url}
 
     def run(*args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
@@ -47,21 +50,21 @@ def _login(web: TestClient, username: str, password: str):
 
 def test_create_admin_then_sign_in(admin, web) -> None:
     assert admin("users-exist").stdout == "no\n"
-    r = admin("create-admin", "--username", "Owner", stdin="owner passphrase\nowner passphrase\n")
+    r = admin("create-admin", "--username", "Owner", stdin="owner violet tractor\nowner violet tractor\n")
     assert r.returncode == 0, r.stderr
     assert "Created User owner" in r.stdout
     assert admin("users-exist").stdout == "yes\n"
-    assert _login(web, "owner", "owner passphrase").json()["must_change_password"] is False
+    assert _login(web, "owner", "owner violet tractor").json()["must_change_password"] is False
 
 
 def test_create_admin_defaults_to_admin(admin, web) -> None:
-    assert admin("create-admin", stdin="admin passphrase\nadmin passphrase\n").returncode == 0
-    assert _login(web, "admin", "admin passphrase").status_code == 200
+    assert admin("create-admin", stdin="admin violet tractor\nadmin violet tractor\n").returncode == 0
+    assert _login(web, "admin", "admin violet tractor").status_code == 200
 
 
 @pytest.mark.parametrize("stdin,message", [
     ("short\nshort\n", "Password must be at least 12 characters (got 5)."),
-    ("owner passphrase\nowner passphrasE\n", "The passwords do not match."),
+    ("owner violet tractor\nowner violet tractoR\n", "The passwords do not match."),
 ])
 def test_create_admin_rejects_bad_passwords_with_status_2(admin, stdin, message) -> None:
     r = admin("create-admin", stdin=stdin)
@@ -69,24 +72,46 @@ def test_create_admin_rejects_bad_passwords_with_status_2(admin, stdin, message)
     assert admin("users-exist").stdout == "no\n"
 
 
+def test_create_admin_rejects_a_password_built_from_the_username(admin) -> None:
+    r = admin("create-admin", "--username", "owner", stdin="owner owner owner owner\nowner owner owner owner\n")
+    assert r.returncode == 2
+    assert r.stderr.startswith("Password is too easy to guess")
+    assert admin("users-exist").stdout == "no\n"
+
+
+def test_create_admin_follows_the_security_settings(admin, integration_db_url: str) -> None:
+    with connect(integration_db_url) as conn:
+        conn.execute("UPDATE security_settings SET password_min_length = 24")
+    r = admin("create-admin", stdin="admin violet tractor\nadmin violet tractor\n")
+    assert (r.returncode, r.stderr.strip()) == (2, "Password must be at least 24 characters (got 20).")
+
+
+def test_reset_password_refuses_a_recent_password(admin) -> None:
+    admin("create-admin", stdin="admin violet tractor\nadmin violet tractor\n")
+    r = admin("reset-password", "admin", stdin="admin violet tractor\nadmin violet tractor\n")
+    assert (r.returncode, r.stderr.strip()) == (
+        2, "Password was used recently: choose one not among your last 3."
+    )
+
+
 @pytest.mark.parametrize("username,message", [
     ("system", "Username 'system' is reserved for the System user."),
     ("ab", "Invalid username 'ab': use 3-32 characters from a-z, 0-9, '.', '_' and '-'."),
 ])
 def test_create_admin_rejects_bad_usernames(admin, username, message) -> None:
-    r = admin("create-admin", "--username", username, stdin="owner passphrase\nowner passphrase\n")
+    r = admin("create-admin", "--username", username, stdin="owner violet tractor\nowner violet tractor\n")
     assert (r.returncode, r.stderr.strip()) == (1, message)
 
 
 def test_reset_password_forces_change_and_ends_sessions(admin, web) -> None:
-    admin("create-admin", stdin="admin passphrase\nadmin passphrase\n")
-    _login(web, "admin", "admin passphrase")
-    r = admin("reset-password", "admin", stdin="temporary pass 1\ntemporary pass 1\n")
+    admin("create-admin", stdin="admin violet tractor\nadmin violet tractor\n")
+    _login(web, "admin", "admin violet tractor")
+    r = admin("reset-password", "admin", stdin="temporary violet tractor 1\ntemporary violet tractor 1\n")
     assert r.returncode == 0, r.stderr
     assert web.get("/auth/me").status_code == 401
-    assert _login(web, "admin", "temporary pass 1").json()["must_change_password"] is True
+    assert _login(web, "admin", "temporary violet tractor 1").json()["must_change_password"] is True
 
 
 def test_reset_password_for_unknown_user(admin) -> None:
-    r = admin("reset-password", "nobody", stdin="temporary pass 1\ntemporary pass 1\n")
+    r = admin("reset-password", "nobody", stdin="temporary violet tractor 1\ntemporary violet tractor 1\n")
     assert (r.returncode, r.stderr.strip()) == (1, "No User named 'nobody'.")

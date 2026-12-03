@@ -15,12 +15,19 @@ from psycopg import Connection
 
 from tallybadger.auth.api_keys import ApiKeySecretError, parse_secret
 from tallybadger.auth.passwords import (
-    check_password_policy,
+    PasswordPolicyError,
     hash_password,
     needs_rehash,
     normalize_username,
     verify_password,
 )
+from tallybadger.auth.policy import INSTANCE_USER_INPUT, PasswordCheck, check_password
+from tallybadger.auth.security_settings import (
+    SecuritySettings,
+    load_security_settings,
+    save_security_settings,
+)
+from tallybadger.core.config import get_settings
 from tallybadger.auth.throttle import LoginThrottle, login_throttle
 from tallybadger.db import get_connection
 
@@ -29,8 +36,6 @@ logger = logging.getLogger("tallybadger.auth")
 SYSTEM_USERNAME = "system"
 SYSTEM_KEY_NAME = "System API key"
 SYSTEM_KEY_PERMISSIONS = ("backup:export",)
-IDLE_TIMEOUT = timedelta(hours=8)
-ABSOLUTE_TIMEOUT = timedelta(days=7)
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
 
 
@@ -92,11 +97,39 @@ class AuthService:
         self,
         connection_factory: Callable[[], AbstractContextManager[Connection]] = get_connection,
         clock: Callable[[], datetime] = utc_now,
+        instance_name: str | None = None,
         throttle: LoginThrottle | None = None,
     ) -> None:
         self._connect = connection_factory
         self._clock = clock
+        self._instance_name = instance_name
         self._throttle = throttle if throttle is not None else LoginThrottle(clock)
+
+    def security_settings(self) -> SecuritySettings:
+        with self._connect() as conn:
+            return load_security_settings(conn)
+
+    def update_security_settings(self, **changes) -> SecuritySettings:
+        """Apply and store Security settings; raises SecuritySettingsError and stores nothing when invalid."""
+        with self._connect() as conn:
+            settings = load_security_settings(conn).updated(**changes)
+            save_security_settings(conn, settings, self._clock())
+        logger.info("Security settings changed: %s", ", ".join(sorted(changes)) or "nothing")
+        return settings
+
+    def check_password(self, username: str, password: str, *, history: bool = True) -> PasswordCheck:
+        """The policy verdict and zxcvbn feedback for ``username`` choosing ``password``.
+
+        ``history=False`` skips the history rule, so checking another User's
+        password reveals nothing about the passwords they have used.
+        """
+        with self._connect() as conn:
+            settings = load_security_settings(conn)
+            user_id = None
+            if history:
+                user_id = _first(conn.execute("SELECT id FROM users WHERE username = %s",
+                                              (username.strip().lower(),)).fetchone())
+            return self._check(conn, settings, user_id, username, password)
 
     def users_exist(self) -> bool:
         """Whether any User other than the System user exists."""
@@ -112,9 +145,11 @@ class AuthService:
         name = normalize_username(username)
         if name == SYSTEM_USERNAME:
             raise UserExistsError(f"Username {SYSTEM_USERNAME!r} is reserved for the System user.")
-        check_password_policy(password)
         now = self._clock()
         with self._connect() as conn:
+            settings = load_security_settings(conn)
+            self._enforce(conn, settings, None, name, password)
+            password_hash = hash_password(password)
             row = conn.execute(
                 """
                 INSERT INTO users (username, password_hash, must_change_password,
@@ -123,8 +158,10 @@ class AuthService:
                 ON CONFLICT (username) DO NOTHING
                 RETURNING id
                 """,
-                (name, hash_password(password), must_change_password, now, now, now),
+                (name, password_hash, must_change_password, now, now, now),
             ).fetchone()
+            if row is not None:
+                self._remember(conn, settings, _first(row), password_hash, now)
         if row is None:
             raise UserExistsError(f"User {name!r} already exists.")
         logger.info("Created User %s%s", name, _by(by))
@@ -162,34 +199,18 @@ class AuthService:
 
     def set_password(self, username: str, password: str) -> None:
         """Set a password without forcing a change (dev bootstrap only)."""
-        check_password_policy(password)
         now = self._clock()
         with self._connect() as conn:
             user_id = self._user_id(conn, username)
-            conn.execute(
-                """
-                UPDATE users SET password_hash = %s, must_change_password = FALSE,
-                                 password_changed_at = %s, updated_at = %s
-                WHERE id = %s
-                """,
-                (hash_password(password), now, now, user_id),
-            )
+            self._write_password(conn, user_id, username, password, now, must_change=False)
 
     def reset_password(self, username: str, password: str, *, by: str | None = None) -> None:
         """Set a temporary password the User must change; ends all their Sessions."""
         _refuse_system_user(username)
-        check_password_policy(password)
         now = self._clock()
         with self._connect() as conn:
             user_id = self._user_id(conn, username)
-            conn.execute(
-                """
-                UPDATE users SET password_hash = %s, must_change_password = TRUE,
-                                 password_changed_at = %s, updated_at = %s
-                WHERE id = %s
-                """,
-                (hash_password(password), now, now, user_id),
-            )
+            self._write_password(conn, user_id, username, password, now, must_change=True)
             conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
         logger.info("Reset password for User %s%s", username.strip().lower(), _by(by))
 
@@ -208,9 +229,10 @@ class AuthService:
             raise LoginThrottled(wait)
         now = self._clock()
         with self._connect() as conn:
+            settings = load_security_settings(conn)
             conn.execute(
                 "DELETE FROM sessions WHERE last_seen_at <= %s OR created_at <= %s",
-                (now - IDLE_TIMEOUT, now - ABSOLUTE_TIMEOUT),
+                (now - settings.idle_timeout, now - settings.max_lifetime),
             )
             row = _dict(conn.execute(
                 """
@@ -254,7 +276,9 @@ class AuthService:
             ).fetchone(), ("id", "username", "must_change_password", "created_at", "last_seen_at"))
             if row is None:
                 return None
-            if now - row["last_seen_at"] > IDLE_TIMEOUT or now - row["created_at"] > ABSOLUTE_TIMEOUT:
+            settings = load_security_settings(conn)
+            if (now - row["last_seen_at"] > settings.idle_timeout
+                    or now - row["created_at"] > settings.max_lifetime):
                 conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash,))
                 return None
             if now - row["last_seen_at"] >= LAST_SEEN_RESOLUTION:
@@ -274,22 +298,69 @@ class AuthService:
                                (user.user_id,)).fetchone()
             if not verify_password(_first(row), current):
                 raise WrongPasswordError("Current password is incorrect.")
-            check_password_policy(new)
-            now = self._clock()
-            conn.execute(
-                """
-                UPDATE users SET password_hash = %s, must_change_password = FALSE,
-                                 password_changed_at = %s, updated_at = %s
-                WHERE id = %s
-                """,
-                (hash_password(new), now, now, user.user_id),
-            )
+            self._write_password(conn, user.user_id, user.username, new, self._clock(),
+                                 must_change=False)
             conn.execute(
                 "DELETE FROM sessions WHERE user_id = %s AND token_hash IS DISTINCT FROM %s",
                 (user.user_id, user.session_token_hash),
             )
         logger.info("User %s changed their password", user.username)
         return SignedInUser(user.user_id, user.username, False, user.session_token_hash)
+
+    def _write_password(self, conn: Connection, user_id: int, username: str, password: str,
+                        now: datetime, *, must_change: bool) -> None:
+        settings = load_security_settings(conn)
+        self._enforce(conn, settings, user_id, username, password)
+        password_hash = hash_password(password)
+        conn.execute(
+            """
+            UPDATE users SET password_hash = %s, must_change_password = %s,
+                             password_changed_at = %s, updated_at = %s
+            WHERE id = %s
+            """,
+            (password_hash, must_change, now, now, user_id),
+        )
+        self._remember(conn, settings, user_id, password_hash, now)
+
+    def _check(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
+               username: str, password: str) -> PasswordCheck:
+        history: list[str] = []
+        if user_id is not None and settings.password_history > 0:
+            history = [_first(r) for r in conn.execute(
+                """
+                SELECT password_hash FROM user_password_history WHERE user_id = %s
+                ORDER BY created_at DESC, id DESC LIMIT %s
+                """,
+                (user_id, settings.password_history),
+            ).fetchall()]
+        instance = self._instance_name if self._instance_name is not None else get_settings().instance_name
+        return check_password(
+            password, settings.policy,
+            user_inputs=[username.strip().lower(), instance, INSTANCE_USER_INPUT],
+            history_hashes=history,
+        )
+
+    def _enforce(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
+                 username: str, password: str) -> None:
+        result = self._check(conn, settings, user_id, username, password)
+        if not result.acceptable:
+            raise PasswordPolicyError(result.failure)
+
+    def _remember(self, conn: Connection, settings: SecuritySettings, user_id: int,
+                  password_hash: str, now: datetime) -> None:
+        """Add the new current password to the User's history and keep only the last N."""
+        conn.execute(
+            "INSERT INTO user_password_history (user_id, password_hash, created_at) VALUES (%s, %s, %s)",
+            (user_id, password_hash, now),
+        )
+        conn.execute(
+            """
+            DELETE FROM user_password_history WHERE user_id = %s AND id NOT IN (
+              SELECT id FROM user_password_history WHERE user_id = %s
+              ORDER BY created_at DESC, id DESC LIMIT %s)
+            """,
+            (user_id, user_id, settings.password_history),
+        )
 
     def user_for_api_key(self, secret: str) -> SignedInUser | None:
         """The User behind a live API key; None when malformed, unknown, revoked or expired."""

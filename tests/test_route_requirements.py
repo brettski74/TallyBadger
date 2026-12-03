@@ -31,6 +31,7 @@ EXPECTED = {
     ("POST", "/auth/login"): public,
     ("GET", "/auth/me"): signed_in_password_due,
     ("POST", "/auth/password"): signed_in_password_due,
+    ("POST", "/auth/password-check"): signed_in_password_due,
     ("POST", "/auth/logout"): signed_in_password_due,
     ("POST", "/backup/export"): backup_export,
 }
