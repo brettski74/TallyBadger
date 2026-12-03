@@ -179,6 +179,10 @@ The installer ends by creating the first admin User: it asks for a username
 (default `admin`, or `--admin-user NAME`) and a password of at least 12
 characters. With `--yes` it skips this; run `tbad create-admin` before signing in.
 Everyone must sign in; see [docs/authentication.md](docs/authentication.md).
+To invite a bookkeeper or accountant, open **Configuration → Users**, create
+their User with a temporary password, and give it to them; they choose their
+own password at first sign-in. The same page disables Users and resets
+passwords.
 
 ### Configure an Instance
 
