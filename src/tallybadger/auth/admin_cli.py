@@ -76,6 +76,16 @@ def _ensure_dev_user(auth: AuthService, username: str) -> None:
         auth.set_password(username, password)
 
 
+def _users_exist(auth: AuthService, username: str | None) -> bool:
+    if username is None:
+        return auth.users_exist()
+    try:
+        auth.get_user_id(username)
+    except UserNotFoundError:
+        return False
+    return True
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tallybadger-admin", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -83,7 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--username")
     reset = sub.add_parser("reset-password", help="Set a temporary password and end the User's Sessions")
     reset.add_argument("username")
-    sub.add_parser("users-exist", help="Print yes or no: does any User exist")
+    exist = sub.add_parser("users-exist", help="Print yes or no: does any User (or the User named) exist")
+    exist.add_argument("username", nargs="?")
     dev = sub.add_parser("ensure-dev-user", help=argparse.SUPPRESS)
     dev.add_argument("username")
     return parser
@@ -98,7 +109,7 @@ def main(argv: Sequence[str] | None = None, auth: AuthService | None = None) -> 
         elif args.command == "reset-password":
             _reset_password(auth, args.username)
         elif args.command == "users-exist":
-            print("yes" if auth.users_exist() else "no")
+            print("yes" if _users_exist(auth, args.username) else "no")
         else:
             _ensure_dev_user(auth, args.username)
     except (PasswordRejected, PasswordPolicyError) as exc:

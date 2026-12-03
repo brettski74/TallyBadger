@@ -109,7 +109,9 @@ def _fake_admin(tmp_path: Path, answer: str = "no") -> Path:
         "#!/bin/sh\n"
         f'echo "$*" >> "{tmp_path}/admin-args"\n'
         f'cat >> "{tmp_path}/admin-stdin"\n'
-        f"echo {answer}\n"
+        'if [ "$1" = users-exist ] && [ -n "$2" ]; then\n'
+        f'  grep -q ensure-dev-user "{tmp_path}/admin-args" && echo yes || echo no\n'
+        f"else echo {answer}; fi\n"
     )
     script.chmod(0o755)
     return script
@@ -143,12 +145,28 @@ def test_command_up_creates_the_dev_user_once(tmp_path: Path, monkeypatch) -> No
     assert tbad.command_up(config) == 0
     assert tbad.command_up(config) == 0
 
-    assert commands == ["db-up", "migrate", "db-up"]
-    assert (tmp_path / "admin-args").read_text() == "ensure-dev-user dev\n"
+    assert commands == ["db-up", "migrate", "db-up", "migrate"]
+    assert (tmp_path / "admin-args").read_text() == "ensure-dev-user dev\nusers-exist dev\n"
     password = (tmp_path / "admin-stdin").read_text().strip()
     assert len(password) >= 12
     assert config.credentials_file.read_text() == f"username: dev\npassword: {password}\n"
     assert config.credentials_file.stat().st_mode & 0o077 == 0
+
+
+def test_command_up_recreates_a_missing_dev_user_despite_old_credentials(tmp_path: Path, monkeypatch) -> None:
+    config = _config(tmp_path)
+    config.credentials_file.parent.mkdir(parents=True)
+    config.credentials_file.write_text("username: dev\npassword: stale\n", encoding="utf-8")
+    monkeypatch.setattr(
+        tbad, "run_command", lambda _cmd: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(tbad, "ensure_running", lambda *_args: None)
+
+    assert tbad.command_up(config) == 0
+
+    assert (tmp_path / "admin-args").read_text() == "users-exist dev\nensure-dev-user dev\n"
+    password = (tmp_path / "admin-stdin").read_text().strip()
+    assert config.credentials_file.read_text() == f"username: dev\npassword: {password}\n"
 
 
 def test_command_up_waits_for_the_database_before_creating_the_dev_user(

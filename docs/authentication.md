@@ -190,6 +190,6 @@ Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests must send an `
 | `tbad status` | Includes `Users: yes`/`no` |
 | `tbad rotate-service-key` | Replace the System API key and recreate `app` and `backup` |
 
-The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists; the transitional `tallybadger.sh` offers to run it when it finishes upgrading an Instance installed before #322. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
+The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists; the transitional `tallybadger.sh` offers to run it when it finishes upgrading an Instance installed before #322. Dev `tbad up` makes sure a `dev` User exists and writes its password to `local/dev-credentials`; when the database has lost `dev` (for example after a reset), it re-creates the User and refreshes the file.
 
 The image command behind these is `tallybadger-admin`.
