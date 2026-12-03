@@ -64,6 +64,7 @@ import { ChequePartyFilterMultiDropdown, type ChequePartyFilterId } from "./Cheq
 import { JournalFilterMultiDropdown } from "./JournalFilterMultiDropdown";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { useCan } from "../auth/permissions";
 
 interface ChequesSectionProps {
   accounts: Account[];
@@ -329,6 +330,9 @@ function formatChequeCurrency(amount: string | number): string {
 }
 
 export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
+  const can = useCan();
+  const canCreate = can("cheques:create");
+  const canUpdate = can("cheques:update");
   const [listStatus, setListStatus] = useState<ChequeListStatus>("open");
   const [selectedPartyIds, setSelectedPartyIds] = useState<ChequePartyFilterId[]>([]);
   const [selectedCreditAccountIds, setSelectedCreditAccountIds] = useState<number[]>([]);
@@ -1232,7 +1236,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
     canSubmitEdit,
     createSubmitting: formBusy || seriesPreviewLoading,
     editSubmitting: formBusy,
-    newShortcutActive: !createDialogOpen && !editDialogOpen && !viewDialogOpen,
+    newShortcutActive: canCreate && !createDialogOpen && !editDialogOpen && !viewDialogOpen,
     onCreateSave: () => {
       if (createDialogView === "preview") {
         createFormRef.current?.requestSubmit();
@@ -1590,6 +1594,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
             >
               <RefreshCcw size={18} strokeWidth={2} aria-hidden />
             </TableRowIconButton>
+            {canCreate && (
             <TableRowIconButton
               type="button"
               aria-label={newEntityAriaLabel("New cheque", isMac)}
@@ -1599,6 +1604,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
             >
               <FilePlus2 size={18} strokeWidth={2} aria-hidden />
             </TableRowIconButton>
+            )}
           </div>
         </div>
         <p className="muted">
@@ -1613,14 +1619,16 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
         )}
 
         <div className="cheque-register-filters journal-filters-line">
-          <TableRowIconButton
-            type="button"
-            aria-label="Save current filter as preset"
-            title="Save current filter as preset"
-            onClick={openSaveDialog}
-          >
-            <Save size={18} strokeWidth={2} aria-hidden />
-          </TableRowIconButton>
+          {can("filter-presets:create") && (
+            <TableRowIconButton
+              type="button"
+              aria-label="Save current filter as preset"
+              title="Save current filter as preset"
+              onClick={openSaveDialog}
+            >
+              <Save size={18} strokeWidth={2} aria-hidden />
+            </TableRowIconButton>
+          )}
           <label className="journal-filter-slot journal-filter-slot-select">
             <span className="journal-filter-inline-label">Filter preset</span>
             <select
@@ -1909,7 +1917,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
                             >
                               <Eye size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
-                            {ch.status === "void" && (
+                            {ch.status === "void" && canUpdate && (
                               <TableRowIconButton
                                 type="button"
                                 aria-label={`Re-open cheque #${ch.cheque_number}`}
@@ -1919,6 +1927,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
                                 <SquareCheck size={18} strokeWidth={2} aria-hidden />
                               </TableRowIconButton>
                             )}
+                            {canCreate && (
                             <TableRowIconButton
                               type="button"
                               aria-label={`Duplicate cheque #${ch.cheque_number}`}
@@ -1930,9 +1939,25 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
                             >
                               <BookCopy size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            )}
                           </>
                         ) : (
                           <>
+                            {!canUpdate && (
+                            <TableRowIconButton
+                              type="button"
+                              aria-label={`View cheque #${ch.cheque_number}`}
+                              title="View cheque"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openViewCheque(ch);
+                              }}
+                            >
+                              <Eye size={18} strokeWidth={2} aria-hidden />
+                            </TableRowIconButton>
+                            )}
+                            {canUpdate && (
+                            <>
                             <TableRowIconButton
                               type="button"
                               aria-label={`Edit cheque #${ch.cheque_number}`}
@@ -1952,6 +1977,9 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
                             >
                               <Ban size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            </>
+                            )}
+                            {canCreate && (
                             <TableRowIconButton
                               type="button"
                               aria-label={`Duplicate cheque #${ch.cheque_number}`}
@@ -1963,6 +1991,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
                             >
                               <BookCopy size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            )}
                           </>
                         )}
                       </div>
