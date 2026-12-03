@@ -190,7 +190,7 @@ def test_scan_attach_picks_party_on_largest_pl_line(ledger_service: LedgerServic
     assert att.original_filename == "20260602.beta-vendor.big-line-bill.jpg"
 
 
-def test_api_scan_attach_route(integration_db_url: str) -> None:
+def test_api_scan_attach_route(http_client: TestClient, integration_db_url: str) -> None:
     @contextmanager
     def connection_factory():
         with connect(integration_db_url, row_factory=dict_row) as conn:
@@ -213,9 +213,8 @@ def test_api_scan_attach_route(integration_db_url: str) -> None:
     )
     app.dependency_overrides[get_ledger_service] = lambda: LedgerService(connection_factory=connection_factory)
     app.dependency_overrides[get_scan_backend_dep] = lambda: StubScanBackend()
-    client = TestClient(app)
     try:
-        r = client.post(
+        r = http_client.post(
             f"/journal-entries/{entry.id}/attachments/scan",
             json={"summary": "June bill"},
         )
@@ -223,7 +222,7 @@ def test_api_scan_attach_route(integration_db_url: str) -> None:
         body = r.json()
         assert body["mime_type"] == "image/jpeg"
         assert body["original_filename"] == "20260601.vendor-co.june-bill.jpg"
-        flatbed = client.post("/scanner/flatbed")
+        flatbed = http_client.post("/scanner/flatbed")
         assert flatbed.status_code == 200
         assert flatbed.headers["content-type"].startswith("image/jpeg")
     finally:
@@ -329,7 +328,7 @@ def test_snapshot_exports_accrual_obligation_due_date(
     assert row["due_date"] == "2026-07-20"
 
 
-def test_api_scan_accrual_plan_route(integration_db_url: str) -> None:
+def test_api_scan_accrual_plan_route(http_client: TestClient, integration_db_url: str) -> None:
     @contextmanager
     def connection_factory():
         with connect(integration_db_url, row_factory=dict_row) as conn:
@@ -339,9 +338,8 @@ def test_api_scan_accrual_plan_route(integration_db_url: str) -> None:
     ids = _seed_expense_scan_chart(svc)
     app.dependency_overrides[get_ledger_service] = lambda: LedgerService(connection_factory=connection_factory)
     app.dependency_overrides[get_scan_backend_dep] = lambda: StubScanBackend()
-    client = TestClient(app)
     try:
-        r = client.post(
+        r = http_client.post(
             "/accrual-plans/scan",
             json={
                 "party_id": ids["party_id"],

@@ -21,7 +21,6 @@ from psycopg import connect
 from psycopg.rows import dict_row
 
 import tallybadger.core.config as core_config
-from tallybadger.main import app
 
 from psycopg import errors as pg_errors
 
@@ -783,6 +782,7 @@ def test_import_rejects_snapshot_newer_than_target_schema(
 
 
 def test_backup_export_and_import_api_round_trip(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -792,8 +792,7 @@ def test_backup_export_and_import_api_round_trip(
     try:
         _seed_minimal_ledger(ledger_service)
 
-        client = TestClient(app)
-        exp = client.post("/backup/export")
+        exp = http_client.post("/backup/export")
         assert exp.status_code == 200
         assert exp.headers["content-type"] == "application/gzip"
         archive_bytes = exp.content
@@ -801,7 +800,7 @@ def test_backup_export_and_import_api_round_trip(
 
         _truncate_all_data(integration_db_url)
 
-        imp = _post_import_raw(client, archive_bytes)
+        imp = _post_import_raw(http_client, archive_bytes)
         assert imp.status_code == 200
         assert imp.json() == {"status": "imported"}
 
@@ -815,14 +814,14 @@ def test_backup_export_and_import_api_round_trip(
 
 
 def test_backup_import_rejects_multipart(
+    http_client: TestClient,
     integration_db_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TALLYBADGER_DATABASE_URL", integration_db_url)
     core_config.get_settings.cache_clear()
     try:
-        client = TestClient(app)
-        imp = client.post(
+        imp = http_client.post(
             "/backup/import",
             files={"snapshot": ("snap.tar.gz", b"\x1f\x8b", "application/gzip")},
             data={"restore_mode": "abort"},
@@ -834,6 +833,7 @@ def test_backup_import_rejects_multipart(
 
 
 def test_backup_import_api_deprecation_warning_for_older_supported_format(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -850,9 +850,8 @@ def test_backup_import_api_deprecation_warning_for_older_supported_format(
 
         _truncate_all_data(integration_db_url)
 
-        client = TestClient(app)
         imp = _post_import_raw(
-            client,
+            http_client,
             legacy_zip,
             restore_mode="erase-reload",
             content_type="application/zip",
@@ -872,6 +871,7 @@ def test_backup_import_api_deprecation_warning_for_older_supported_format(
 
 
 def test_backup_import_api_no_deprecation_on_unsupported_format(
+    http_client: TestClient,
     integration_db_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -884,8 +884,7 @@ def test_backup_import_api_no_deprecation_on_unsupported_format(
             zip_bytes = export_complete_snapshot(conn)
         bad = _replace_metadata_only(zip_bytes, format_version="99.0.0")
 
-        client = TestClient(app)
-        imp = _post_import_raw(client, bad, content_type="application/zip")
+        imp = _post_import_raw(http_client, bad, content_type="application/zip")
         assert imp.status_code == 400
         assert "format_deprecation_warning" not in imp.json()
     finally:
@@ -904,6 +903,7 @@ def test_import_snapshot_returns_no_warning_for_current_format(
 
 
 def test_backup_import_api_reports_duplicate_key_in_detail(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -913,10 +913,9 @@ def test_backup_import_api_reports_duplicate_key_in_detail(
     core_config.get_settings.cache_clear()
     try:
         _seed_minimal_ledger(ledger_service)
-        client = TestClient(app)
         with connect(integration_db_url, row_factory=dict_row) as conn:
             zip_bytes = export_complete_snapshot(conn)
-        imp = _post_import_raw(client, zip_bytes, restore_mode="abort")
+        imp = _post_import_raw(http_client, zip_bytes, restore_mode="abort")
         assert imp.status_code == 409
         body = imp.json()
         assert "detail" in body
@@ -929,6 +928,7 @@ def test_backup_import_api_reports_duplicate_key_in_detail(
 
 
 def test_backup_export_query_and_import_restore_mode_form(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -937,18 +937,17 @@ def test_backup_export_query_and_import_restore_mode_form(
     core_config.get_settings.cache_clear()
     try:
         _seed_minimal_ledger(ledger_service)
-        client = TestClient(app)
         with connect(integration_db_url, row_factory=dict_row) as conn:
             cfg = export_snapshot(conn, "configuration")
-        exp = client.post("/backup/export?export_type=financial")
+        exp = http_client.post("/backup/export?export_type=financial")
         assert exp.status_code == 200
         fin_zip = exp.content
 
         _truncate_all_data(integration_db_url)
-        imp_cfg = _post_import_raw(client, cfg, restore_mode="abort")
+        imp_cfg = _post_import_raw(http_client, cfg, restore_mode="abort")
         assert imp_cfg.status_code == 200
 
-        imp_fin = _post_import_raw(client, fin_zip, restore_mode="abort")
+        imp_fin = _post_import_raw(http_client, fin_zip, restore_mode="abort")
         assert imp_fin.status_code == 200
         with connect(integration_db_url, row_factory=dict_row) as conn:
             assert snapshot_table_counts(conn)["journal_entries"] == 1
@@ -957,6 +956,7 @@ def test_backup_export_query_and_import_restore_mode_form(
 
 
 def test_backup_export_accepts_full_export_type_alias(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -965,8 +965,7 @@ def test_backup_export_accepts_full_export_type_alias(
     core_config.get_settings.cache_clear()
     try:
         _seed_minimal_ledger(ledger_service)
-        client = TestClient(app)
-        exp = client.post("/backup/export?export_type=full")
+        exp = http_client.post("/backup/export?export_type=full")
         assert exp.status_code == 200
         assert exp.headers["content-type"] == "application/gzip"
         meta = _archive_metadata(exp.content)
@@ -979,14 +978,14 @@ def test_backup_export_accepts_full_export_type_alias(
 
 
 def test_backup_export_rejects_unknown_export_type(
+    http_client: TestClient,
     integration_db_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TALLYBADGER_DATABASE_URL", integration_db_url)
     core_config.get_settings.cache_clear()
     try:
-        client = TestClient(app)
-        exp = client.post("/backup/export?export_type=fu")
+        exp = http_client.post("/backup/export?export_type=fu")
         assert exp.status_code == 400
         assert "unrecognized export_type" in exp.json()["detail"]
     finally:
@@ -1197,6 +1196,7 @@ def test_import_abort_rejects_conflicting_financial_rows(
 
 
 def test_backup_import_api_rejects_legacy_erase_reload_spelling(
+    http_client: TestClient,
     integration_db_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1206,8 +1206,7 @@ def test_backup_import_api_rejects_legacy_erase_reload_spelling(
         _truncate_all_data(integration_db_url)
         with connect(integration_db_url, row_factory=dict_row) as conn:
             zip_bytes = export_complete_snapshot(conn)
-        client = TestClient(app)
-        imp = client.post(
+        imp = http_client.post(
             "/backup/import?restore_mode=erase_reload",
             content=zip_bytes,
             headers={"Content-Type": "application/gzip"},
@@ -1219,6 +1218,7 @@ def test_backup_import_api_rejects_legacy_erase_reload_spelling(
 
 
 def test_backup_import_api_rejects_invalid_restore_mode(
+    http_client: TestClient,
     integration_db_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1228,8 +1228,7 @@ def test_backup_import_api_rejects_invalid_restore_mode(
         _truncate_all_data(integration_db_url)
         with connect(integration_db_url, row_factory=dict_row) as conn:
             zip_bytes = export_complete_snapshot(conn)
-        client = TestClient(app)
-        imp = client.post(
+        imp = http_client.post(
             "/backup/import?restore_mode=erase-spice-girls-music",
             content=zip_bytes,
             headers={"Content-Type": "application/gzip"},
@@ -1722,6 +1721,7 @@ def test_financial_export_excludes_cheque_register_filter_presets(
 
 
 def test_backup_export_streams_chunked_body(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -1731,8 +1731,7 @@ def test_backup_export_streams_chunked_body(
     core_config.get_settings.cache_clear()
     try:
         _seed_minimal_ledger(ledger_service)
-        client = TestClient(app)
-        with client.stream("POST", "/backup/export") as exp:
+        with http_client.stream("POST", "/backup/export") as exp:
             assert exp.status_code == 200
             assert exp.headers["content-type"] == "application/gzip"
             chunks = list(exp.iter_bytes())
@@ -1744,6 +1743,7 @@ def test_backup_export_streams_chunked_body(
 
 
 def test_backup_import_raw_body_targz_round_trip(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -1753,13 +1753,12 @@ def test_backup_import_raw_body_targz_round_trip(
     core_config.get_settings.cache_clear()
     try:
         _seed_minimal_ledger(ledger_service)
-        client = TestClient(app)
-        with client.stream("POST", "/backup/export") as exp:
+        with http_client.stream("POST", "/backup/export") as exp:
             archive = b"".join(exp.iter_bytes())
 
         _truncate_all_data(integration_db_url)
 
-        imp = client.post(
+        imp = http_client.post(
             "/backup/import?restore_mode=abort",
             content=archive,
             headers={"Content-Type": "application/gzip"},
@@ -1775,6 +1774,7 @@ def test_backup_import_raw_body_targz_round_trip(
 
 
 def test_backup_import_raw_body_zip_legacy(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -1790,8 +1790,7 @@ def test_backup_import_raw_body_zip_legacy(
 
         _truncate_all_data(integration_db_url)
 
-        client = TestClient(app)
-        imp = client.post(
+        imp = http_client.post(
             "/backup/import?restore_mode=erase-reload",
             content=legacy_zip,
             headers={"Content-Type": "application/octet-stream"},
@@ -1808,6 +1807,7 @@ def test_backup_import_raw_body_zip_legacy(
 
 
 def test_backup_import_raw_body_integrity_failure_rolls_back(
+    http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
@@ -1826,8 +1826,7 @@ def test_backup_import_raw_body_integrity_failure_rolls_back(
         with connect(integration_db_url, row_factory=dict_row) as conn:
             before = snapshot_table_counts(conn)
 
-        client = TestClient(app)
-        imp = client.post(
+        imp = http_client.post(
             "/backup/import",
             content=tampered,
             headers={"Content-Type": "application/gzip"},

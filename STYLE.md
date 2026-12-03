@@ -62,7 +62,7 @@ Local data comes from **snapshot restore**, not a checked-in SQL seed. Two layer
 ## Testing
 
 - Every **feature** or **bug fix** includes **at least one new automated test**; add more when behaviour warrants it.
-- **Backend** ([`src/tallybadger/`](src/tallybadger/), [`tests/`](tests/)): use **pytest** (`TestClient` for HTTP, plain functions for domain). Use the **`integration`** marker when a live **PostgreSQL** instance is required (`make test` / `make test-integration`).
+- **Backend** ([`src/tallybadger/`](src/tallybadger/), [`tests/`](tests/)): use **pytest** (plain functions for domain; for HTTP, the shared **`http_client`** fixture in [`tests/conftest.py`](tests/conftest.py), never a per-file `TestClient`; point the app at the test database or a stub with `app.dependency_overrides`). Use the **`integration`** marker when a live **PostgreSQL** instance is required (`make test` / `make test-integration`).
 - **Frontend:** non-trivial UI changes should include **automated tests** (Vitest; add e2e/smoke when that stack exists). Until UI surface is large, API tests may carry more weight—see [ARCH.md](ARCH.md).
 - **Design for testability:** keep ledger and domain rules testable **without HTTP** where practical; inject config, DB, or session dependencies; avoid hidden globals that block assertions.
 - Wherever possible, design and implement tests before implementing application code changes.
