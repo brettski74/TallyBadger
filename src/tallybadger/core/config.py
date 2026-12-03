@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     def resolved_cors_allowed_origins(self) -> list[str]:
         if self.cors_allowed_origins:
             return self.cors_allowed_origins
+        if self.tls != "off":
+            return []
         return [
             f"http://{self.frontend_host}:{self.frontend_port}",
             f"http://localhost:{self.frontend_port}",

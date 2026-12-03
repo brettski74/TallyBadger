@@ -123,7 +123,9 @@ def _find_free_port() -> int:
 
 
 @pytest.fixture
-def tbload_api_base_url(integration_db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def tbload_api_base_url(
+    integration_db_url: str, monkeypatch: pytest.MonkeyPatch, signed_in_app: None,
+) -> Iterator[str]:
     if shutil.which("curl") is None:
         pytest.skip("curl not on PATH")
 

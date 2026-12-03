@@ -5,13 +5,15 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from tallybadger import __version__, tls
 from tallybadger.api.routes import (
+    auth,
     backup,
     cel_rule_sets,
     cheque_register_filter_presets,
@@ -25,6 +27,12 @@ from tallybadger.api.routes import (
     ledger,
     reports,
     scanner,
+)
+from tallybadger.auth.access import (
+    REQUIRE_PUBLIC,
+    REQUIRE_SIGNED_IN,
+    AccessRefused,
+    SignInRequired,
 )
 from tallybadger.core.config import get_settings
 from tallybadger.core.forwarded import ForwardedByOneProxy
@@ -41,6 +49,9 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
         title="TallyBadger",
         description="Double-entry accounting API for small rental portfolios.",
         version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
 
     settings = get_settings()
@@ -54,24 +65,43 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.include_router(backup.router)
-    app.include_router(cheques.router)
-    app.include_router(cheque_register_filter_presets.router)
-    app.include_router(date_range.router)
-    app.include_router(health.router)
-    app.include_router(import_rules_cel.router)
-    app.include_router(cel_rule_sets.router)
-    app.include_router(import_templates.router)
-    app.include_router(import_csv.router)
-    app.include_router(journal_entry_filter_presets.router)
-    app.include_router(ledger.router)
-    app.include_router(reports.router)
-    app.include_router(scanner.router)
+    app.include_router(auth.router)
+    app.include_router(backup.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(cheques.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(cheque_register_filter_presets.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(date_range.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(health.router, dependencies=REQUIRE_PUBLIC)
+    app.include_router(import_rules_cel.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(cel_rule_sets.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(import_templates.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(import_csv.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(journal_entry_filter_presets.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(ledger.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(reports.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(scanner.router, dependencies=REQUIRE_SIGNED_IN)
+
+    @app.exception_handler(SignInRequired)
+    def _sign_in_required(_: Request, exc: SignInRequired) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "Sign in required.", "users_exist": exc.users_exist}, status_code=401,
+        )
+
+    @app.exception_handler(AccessRefused)
+    def _access_refused(_: Request, exc: AccessRefused) -> JSONResponse:
+        return JSONResponse({"detail": exc.detail}, status_code=403)
+
+    @app.get("/openapi.json", include_in_schema=False, dependencies=REQUIRE_SIGNED_IN)
+    def openapi() -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/docs", include_in_schema=False, dependencies=REQUIRE_SIGNED_IN)
+    def docs():
+        return get_swagger_ui_html(openapi_url="/openapi.json", title="TallyBadger API")
 
     if ui_dir is not None and (ui_dir / "index.html").is_file():
         index = ui_dir / "index.html"
 
-        @app.get("/", include_in_schema=False)
+        @app.get("/", include_in_schema=False, dependencies=REQUIRE_PUBLIC)
         def ui_index() -> FileResponse:
             return FileResponse(index, media_type="text/html")
 
@@ -79,7 +109,7 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
         if assets.is_dir():
             app.mount("/assets", StaticFiles(directory=assets), name="ui-assets")
     else:
-        app.get("/")(root)
+        app.get("/", dependencies=REQUIRE_PUBLIC)(root)
 
     return app
 

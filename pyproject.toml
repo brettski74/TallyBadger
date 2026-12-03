@@ -19,6 +19,7 @@ dependencies = [
   "python-datemath>=3.0",
   "fpdf2>=2.8",
   "cryptography>=42",
+  "argon2-cffi>=23.1",
 ]
 
 [project.optional-dependencies]
