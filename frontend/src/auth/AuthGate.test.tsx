@@ -80,6 +80,18 @@ describe("AuthGate", () => {
     });
   });
 
+  it("tells a throttled User how long to wait before signing in again", async () => {
+    serve({
+      "GET /auth/me": { status: 401, body: { detail: "Sign in required.", users_exist: true } },
+      "POST /auth/login": { status: 429, body: { detail: "Too many failed sign-ins. Try again in 2 minutes." } },
+    });
+    render(<AuthGate><Books /></AuthGate>);
+    await screen.findByLabelText("Username");
+    signInAs("alice", "correct horse battery");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many failed sign-ins. Try again in 2 minutes.");
+    expect(screen.queryByText(/Books at/)).not.toBeInTheDocument();
+  });
+
   it("sends a 401 from any API call to sign-in, keeping the page", async () => {
     window.history.replaceState(null, "", "/#reports");
     serve({ "GET /auth/me": { status: 200, body: ALICE }, "GET /accounts": { status: 401, body: {} } });

@@ -179,3 +179,12 @@ def test_a_signed_in_user_still_exports_with_a_cookie(auth: AuthService) -> None
                       headers=ORIGIN).status_code == 200
         assert c.post(EXPORT, headers=ORIGIN).status_code == 200
         assert c.post(EXPORT).status_code == 403
+
+
+def test_bearer_requests_are_never_throttled(auth: AuthService) -> None:
+    key = new_secret()
+    auth.ensure_system_key(key.secret)
+    with client() as c:
+        for _ in range(10):
+            assert c.post(EXPORT, headers=bearer(new_secret().secret)).status_code == 401
+        assert c.post(EXPORT, headers=bearer(key.secret)).status_code == 200
