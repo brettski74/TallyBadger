@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
+from tallybadger.auth.access import needs
 from tallybadger.ledger.journal_entry_filter_preset_service import (
     JournalEntryFilterPresetConflictError,
     JournalEntryFilterPresetNotFoundError,
@@ -25,7 +26,7 @@ def get_journal_entry_filter_preset_service() -> JournalEntryFilterPresetService
 
 
 @router.get(
-    "/journal-entry-filter-presets",
+    "/journal-entry-filter-presets", dependencies=needs("filter-presets:read"),
     response_model=list[JournalEntryFilterPresetOut],
 )
 def list_journal_entry_filter_presets(
@@ -38,7 +39,7 @@ def list_journal_entry_filter_presets(
 
 
 @router.post(
-    "/journal-entry-filter-presets",
+    "/journal-entry-filter-presets", dependencies=needs("filter-presets:create"),
     response_model=JournalEntryFilterPresetOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -64,7 +65,7 @@ def create_journal_entry_filter_preset(
 
 
 @router.get(
-    "/journal-entry-filter-presets/{preset_id}",
+    "/journal-entry-filter-presets/{preset_id}", dependencies=needs("filter-presets:read"),
     response_model=JournalEntryFilterPresetOut,
 )
 def get_journal_entry_filter_preset(
@@ -84,7 +85,7 @@ def get_journal_entry_filter_preset(
 
 
 @router.put(
-    "/journal-entry-filter-presets/{preset_id}",
+    "/journal-entry-filter-presets/{preset_id}", dependencies=needs("filter-presets:update"),
     response_model=JournalEntryFilterPresetOut,
 )
 def replace_journal_entry_filter_preset(
@@ -119,7 +120,7 @@ def replace_journal_entry_filter_preset(
 
 
 @router.patch(
-    "/journal-entry-filter-presets/{preset_id}",
+    "/journal-entry-filter-presets/{preset_id}", dependencies=needs("filter-presets:update"),
     response_model=JournalEntryFilterPresetOut,
 )
 def patch_journal_entry_filter_preset(
@@ -154,7 +155,7 @@ def patch_journal_entry_filter_preset(
 
 
 @router.delete(
-    "/journal-entry-filter-presets/{preset_id}",
+    "/journal-entry-filter-presets/{preset_id}", dependencies=needs("filter-presets:delete"),
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_journal_entry_filter_preset(

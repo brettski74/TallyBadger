@@ -2,13 +2,13 @@
 
 ``public`` needs nothing; ``signed_in`` needs a signed-in User whose password is
 not due for a change; ``signed_in_password_due`` also admits a User who must
-change their password (only /auth/me, /auth/password,
-/auth/password-check and /auth/logout use it).
-``backup_export`` is ``signed_in`` that also accepts an API key carrying
-``backup:export`` (the System API key, #328). An ``Authorization: Bearer`` request
-never reads or sets a Session cookie and skips the Origin check; it is refused on
-every route whose Requirement names no Permission the key carries.
-Role Permissions for Users arrive with Roles (#331).
+change their password (only /auth/me, /auth/password, /auth/password-check
+and /auth/logout use it).
+``requires(*permissions)`` needs a signed-in User whose Role grants every named
+Permission (#331), or an API key whose effective Permissions (the key's own
+Permissions intersected with its User's Role) do. An ``Authorization: Bearer``
+request never reads or sets a Session cookie and skips the Origin check; it is
+refused on every route that names no Permission.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, Request
 
+from tallybadger.auth.permissions import ALL_PERMISSIONS
 from tallybadger.auth.service import AuthService, SignedInUser, get_auth_service
 from tallybadger.core.config import get_settings
 
@@ -58,45 +59,62 @@ class Public(Requirement):
         return None
 
 
-class SignedIn(Requirement):
-    def __init__(self, *, allow_password_due: bool, api_key_permission: str | None = None) -> None:
-        self.allow_password_due = allow_password_due
-        self.api_key_permission = api_key_permission
-        self.name = "signed-in (password due allowed)" if allow_password_due else "signed-in"
-        if api_key_permission:
-            self.name += f" or API key with {api_key_permission}"
-
-    def __call__(
-        self, request: Request, auth: AuthService = Depends(get_auth_service)
-    ) -> SignedInUser:
-        scheme, _, secret = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() == "bearer":
-            return self._api_key_user(request, auth, secret)
+def authenticate(request: Request, auth: AuthService = Depends(get_auth_service)) -> SignedInUser:
+    """The User behind the request's API key or Session cookie; tests override this."""
+    scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer":
+        user = auth.user_for_api_key(secret.strip())
+        if user is None:
+            raise InvalidApiKey()
+    else:
         token = request.cookies.get(SESSION_COOKIE)
         user = auth.user_for_session(token) if token else None
         if user is None:
             raise SignInRequired(users_exist=auth.users_exist())
         if request.method in UNSAFE_METHODS:
             refuse_cross_origin(request, required=True)
+    request.state.user = user
+    return user
+
+
+class SignedIn(Requirement):
+    def __init__(self, *permissions: str, allow_password_due: bool = False) -> None:
+        self.permissions = permissions
+        self.allow_password_due = allow_password_due
+        if permissions:
+            self.name = " and ".join(permissions)
+        else:
+            self.name = "signed-in (password due allowed)" if allow_password_due else "signed-in"
+
+    def __call__(self, request: Request, user: SignedInUser = Depends(authenticate)) -> SignedInUser:
+        if user.api_key_permissions is not None and not self.permissions:
+            raise AccessRefused(
+                f"API key refused: {request.method} {request.url.path} needs a signed-in User."
+            )
         if user.must_change_password and not self.allow_password_due:
             raise AccessRefused(
                 "Password change required: choose a new password before continuing."
             )
-        request.state.user = user
+        missing = [p for p in self.permissions if p not in user.permissions]
+        if missing:
+            raise AccessRefused(f"Missing permission {', '.join(missing)}.")
         return user
 
-    def _api_key_user(self, request: Request, auth: AuthService, secret: str) -> SignedInUser:
-        user = auth.user_for_api_key(secret.strip())
-        if user is None:
-            raise InvalidApiKey()
-        if self.api_key_permission is None or self.api_key_permission not in (
-            user.api_key_permissions or frozenset()
-        ):
-            raise AccessRefused(
-                f"API key refused: {request.method} {request.url.path} needs a signed-in User."
-            )
-        request.state.user = user
-        return user
+
+_permission_requirements: dict[tuple[str, ...], SignedIn] = {}
+
+
+def requires(*permissions: str) -> SignedIn:
+    """The Requirement for a route that needs every one of ``permissions``."""
+    unknown = [p for p in permissions if p not in ALL_PERMISSIONS]
+    if not permissions or unknown:
+        raise ValueError(f"Not catalogued permissions: {unknown or permissions}")
+    return _permission_requirements.setdefault(permissions, SignedIn(*permissions))
+
+
+def needs(*permissions: str) -> list:
+    """``dependencies=`` for a route that needs every one of ``permissions``."""
+    return [Depends(requires(*permissions))]
 
 
 def refuse_cross_origin(request: Request, *, required: bool) -> None:
@@ -122,9 +140,8 @@ def refuse_cross_origin(request: Request, *, required: bool) -> None:
 
 
 public = Public()
-signed_in = SignedIn(allow_password_due=False)
+signed_in = SignedIn()
 signed_in_password_due = SignedIn(allow_password_due=True)
-backup_export = SignedIn(allow_password_due=False, api_key_permission="backup:export")
 
 REQUIRE_PUBLIC = [Depends(public)]
 REQUIRE_SIGNED_IN = [Depends(signed_in)]

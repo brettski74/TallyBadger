@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from starlette.responses import Response
 
+from tallybadger.auth.access import needs
 from tallybadger.api.account_statement_export import (
     account_statement_report_csv_bytes,
     account_statement_report_filename_stem,
@@ -92,7 +93,7 @@ def _resolve_balance_sheet_as_of(
     return as_of_date, None
 
 
-@router.get("/income-expense", response_model=IncomeExpenseReportOut)
+@router.get("/income-expense", dependencies=needs("reports:read"), response_model=IncomeExpenseReportOut)
 def get_income_expense_report(
     start_date: date | None = None,
     end_date: date | None = None,
@@ -121,7 +122,7 @@ def get_income_expense_report(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
-@router.get("/income-expense/export")
+@router.get("/income-expense/export", dependencies=needs("reports:read"))
 def export_income_expense_report(
     format: Annotated[ExportFormat, Query(description="Download format")],
     start_date: date | None = None,
@@ -162,7 +163,7 @@ def export_income_expense_report(
     return Response(content=body, media_type=media, headers=headers)
 
 
-@router.get("/balance-sheet", response_model=BalanceSheetReportOut)
+@router.get("/balance-sheet", dependencies=needs("reports:read"), response_model=BalanceSheetReportOut)
 def get_balance_sheet_report(
     as_of_date: date | None = Query(default=None),
     preset: BalanceSheetPresetParam | None = Query(default=None),
@@ -188,7 +189,7 @@ def get_balance_sheet_report(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
-@router.get("/balance-sheet/export")
+@router.get("/balance-sheet/export", dependencies=needs("reports:read"))
 def export_balance_sheet_report(
     format: Annotated[ExportFormat, Query(description="Download format")],
     as_of_date: date | None = Query(default=None),
@@ -237,7 +238,7 @@ def _require_account_statement_dates(
     return start_date, end_date
 
 
-@router.get("/account-statement", response_model=AccountStatementReportOut)
+@router.get("/account-statement", dependencies=needs("reports:read"), response_model=AccountStatementReportOut)
 def get_account_statement_report(
     account_id: Annotated[int, Query(description="Ledger account id for the statement")],
     start_date: date | None = None,
@@ -253,7 +254,7 @@ def get_account_statement_report(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
-@router.get("/account-statement/export")
+@router.get("/account-statement/export", dependencies=needs("reports:read"))
 def export_account_statement_report(
     format: Annotated[ExportFormat, Query(description="Download format")],
     account_id: Annotated[int, Query(description="Ledger account id for the statement")],

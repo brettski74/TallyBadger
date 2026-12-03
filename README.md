@@ -184,9 +184,13 @@ After 5 failed sign-ins for a username or from an address, each further try
 waits longer, doubling up to 15 minutes; restarting the app (`tbad restart`)
 clears the waits.
 To invite a bookkeeper or accountant, open **Configuration → Users**, create
-their User with a temporary password, and give it to them; they choose their
-own password at first sign-in. The same page disables Users and resets
-passwords.
+their User with a Role and a temporary password, and give it to them; they
+choose their own password at first sign-in. The same page changes Roles
+(which signs the User out), disables Users and resets passwords. Built-in
+Roles are **Administrator** (everything), **Bookkeeper** (everything except
+managing Users, Roles and Security settings, and importing Snapshots) and
+**Viewer** (read only); **Configuration → Roles** creates your own by ticking
+Permissions. See [Roles and Permissions](docs/authentication.md#roles-and-permissions).
 
 ### Password policy
 

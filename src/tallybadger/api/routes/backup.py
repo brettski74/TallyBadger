@@ -12,7 +12,7 @@ from psycopg import errors as pg_errors
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
-from tallybadger.auth.access import REQUIRE_SIGNED_IN, backup_export
+from tallybadger.auth.access import needs
 from tallybadger.backup.errors import (
     IncompleteSnapshotError,
     SchemaVersionMismatchError,
@@ -229,7 +229,7 @@ def _iter_export_chunks(export_type: str) -> Iterator[bytes]:
         yield from iter_export_snapshot(conn, export_type)
 
 
-@router.post("/export", dependencies=[Depends(backup_export)])
+@router.post("/export", dependencies=needs("backup:export"))
 def export_snapshot(
     export_type: str = Query(
         "complete",
@@ -252,7 +252,7 @@ def export_snapshot(
     )
 
 
-@router.post("/import", status_code=status.HTTP_200_OK, dependencies=REQUIRE_SIGNED_IN)
+@router.post("/import", dependencies=needs("backup:import"), status_code=status.HTTP_200_OK)
 async def backup_import(request: Request) -> dict[str, str]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 

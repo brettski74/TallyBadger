@@ -1,6 +1,6 @@
 # Authentication
 
-People sign in with a username and password; the app then knows which **User** makes each request. Programs such as the nightly backup use an **API key** instead (below). Roles, User API keys and audit attribution build on this later (spec [#322](https://github.com/brettski74/TallyBadger/issues/322)); for now every signed-in User can do everything.
+People sign in with a username and password; the app then knows which **User** makes each request. Programs such as the nightly backup use an **API key** instead (below). Each User has one **Role**, a named set of **Permissions** that decides what they may do (below). User API keys and audit attribution build on this later (spec [#322](https://github.com/brettski74/TallyBadger/issues/322)).
 
 ## Users
 
@@ -32,22 +32,74 @@ Without a live Session every other route answers 401 `{"detail": "Sign in requir
 
 ## Users admin
 
-**Configuration → Users** lets any signed-in User invite and manage other Users without the shell (Roles will put it behind `users:manage`). It lists every User with their status: Active, Must change password, Disabled, or System user (read-only).
+**Configuration → Users** lets a User with `users:manage` invite and manage other Users without the shell. It lists every User with their status (Active, Must change password, Disabled, or System user, read-only) and their Role, which can be changed in place.
 
 | Route | Effect |
 | --- | --- |
-| `GET /users` | Every User (`username`, `is_system`, `is_active`, `must_change_password`, `password_changed_at`, `created_at`, `updated_at`), the System user first |
-| `POST /users` | `{"username", "password"}` creates a User with that temporary password and `must_change_password`; 201 |
-| `PATCH /users/{username}` | `{"is_active": false}` disables the User and ends all their Sessions; `true` enables them again. You can't disable yourself (409) |
+| `GET /users` | Every User (`username`, `is_system`, `is_active`, `must_change_password`, `password_changed_at`, `created_at`, `updated_at`, `role_id`, `role`), the System user first |
+| `POST /users` | `{"username", "password", "role_id"}` creates a User with that Role, that temporary password and `must_change_password`; 201 |
+| `PATCH /users/{username}` | `{"is_active": false}` disables the User and ends all their Sessions; `true` enables them again. You can't disable yourself (409). `{"role_id"}` gives them another Role and ends all their Sessions (re-assigning the same Role changes nothing) |
 | `POST /users/{username}/password` | `{"password"}` sets a new temporary password, ends all the User's Sessions and requires a change at next sign-in |
 
-Users are never deleted, so their name stays on what they did. A disabled User can't sign in. The System user can't be edited or disabled (409 `The System user can't be edited or disabled.`). An unknown username answers 404, a taken one 409, and a bad username or password 422 with the reason. The log records each creation, disable, enable and reset with who did it, never the password. Temporary passwords follow the [password policy](#password-policy), with live feedback in the dialog.
+Users are never deleted, so their name stays on what they did. A disabled User can't sign in. The System user can't be edited or disabled (409 `The System user can't be edited or disabled.`). An unknown username answers 404, a taken one 409, and a bad username or password 422 with the reason. An unknown `role_id` answers 422 `No Role with id 7.`, and the System Role 422 `The System Role belongs to the System user and can't be assigned to bea.`. The log records each creation, disable, enable, reset and Role change with who did it, never the password. Temporary passwords follow the [password policy](#password-policy), with live feedback in the dialog.
 
 ## Route access
 
-Each route declares exactly one requirement as a FastAPI dependency (`tallybadger.auth.access`): `public` (`/health`, `/auth/login`, the static UI), `signed_in`, or `backup_export` (`POST /backup/export`: a signed-in User or an API key with `backup:export`). `tests/test_route_requirements.py` walks every route and fails when one has none, or more than one.
+Each route declares exactly one requirement as a FastAPI dependency (`tallybadger.auth.access`): `public` (`/health`, `/auth/login`, the static UI), signed-in only (`/date-range/resolve`, `/auth/me`, `/auth/password`, `/auth/password-check`, `/auth/logout`, and the API docs at `/docs` and `/openapi.json`), or `needs("<resource>:<action>")` for one Permission. The scanner's `…/scan` endpoints need `scanner:use` and their resource's `create` together. `tests/test_route_requirements.py` walks every route and fails when one has no requirement, more than one, or a different Permission from the catalogue table below.
+
+A signed-in User or API key without the route's Permission gets 403 `{"detail": "Missing permission journal-entries:delete."}`; the UI shows that message.
 
 A User whose password was reset (`must_change_password`) may only use `/auth/me`, `/auth/password`, `/auth/password-check` and `/auth/logout`; other routes answer 403 until they choose a new password.
+
+## Roles and Permissions
+
+A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybadger.auth.permissions`) and listed at `GET /permissions` (`[{"name", "resource", "action"}]`, `roles:manage`):
+
+| Resource | Actions | Notes |
+| --- | --- | --- |
+| `accounts` | read, create, update | includes account ledger lines |
+| `parties` | read, create, update | includes subtype suggestions |
+| `journal-entries` | read, create, update, delete | settlement preview = read; deleting a review message = update |
+| `attachments` | read, create, delete | journal entry attachments |
+| `accrual-plans` | read, create, update, delete | preview = create |
+| `obligations` | read, update | status changes |
+| `settlements` | create | |
+| `cheques` | read, create, update | series and series preview = create; filter options = read |
+| `imports` | execute | CSV execute |
+| `import-batches` | read, delete | delete = unload |
+| `import-templates` | read, create, update, delete | |
+| `cel-rule-sets` | read, create, update, delete | CEL evaluate = read |
+| `filter-presets` | read, create, update, delete | journal entry and cheque register presets |
+| `ledger-settings` | read, update | |
+| `reports` | read | all reports and exports |
+| `scanner` | use | flatbed, and the `…/scan` endpoints with their resource's create |
+| `backup` | export, import | |
+| `users` | manage | Users and password resets |
+| `roles` | manage | Roles and the catalogue |
+| `api-keys` | create | no routes yet |
+| `security-settings` | read, update | |
+
+Each User has exactly one Role. Four are built in, seeded by migration `038_roles_and_permissions`, and can't be edited or deleted (409 `Built-in Role Viewer can't be edited or deleted.`):
+
+| Role | Permissions |
+| --- | --- |
+| Administrator | all |
+| Bookkeeper | all except `users:manage`, `roles:manage`, `security-settings:update` and `backup:import` |
+| Viewer | every `:read` |
+| System | `backup:export` only; held by the System user, and assignable to nobody else (also enforced by a database trigger) |
+
+Users who existed before Roles became Administrators; `tbad create-admin` and the dev `dev` User are Administrators too. A Role's Permissions are read on every request, so editing a Role applies to its Users at once, and an API key can use only Permissions that both it and its User's Role carry.
+
+**Configuration → Roles** lists every Role with its Permissions and Users. Built-in Roles open read-only; custom Roles are created and edited by ticking Permissions from the full list, and deleted when no User holds them.
+
+| Route (all `roles:manage`) | Effect |
+| --- | --- |
+| `GET /roles` | Every Role (`id`, `name`, `is_builtin`, `permissions` in catalogue order, `users`, `created_at`, `updated_at`), built-in first |
+| `POST /roles` | `{"name", "permissions"}` creates a custom Role; 201 |
+| `PATCH /roles/{id}` | `{"name"?, "permissions"?}` renames it and/or replaces its Permissions |
+| `DELETE /roles/{id}` | Deletes it; 204. While Users hold it, 409 `Role Accountant is still assigned to Users bea, cara.` |
+
+A Role name is 1–64 characters and unique (409 `Role Viewer already exists.`); an unknown Permission answers 422 `Unknown permission accounts:fly.`. The log records each Role created, updated and deleted, and each User's Role change, with who did it.
 
 ## Password policy
 
@@ -68,7 +120,7 @@ The defaults, `identity-thief` × `3y`, need 9.47×10¹¹ guesses. The UI calls 
 
 ## Security settings
 
-A single `security_settings` row, shown under **Configuration → Security settings** and served at `GET`/`PATCH /security-settings` (any signed-in User until Roles add `security-settings:read` and `security-settings:update`). `PATCH` takes any subset of the fields; an invalid value answers 422 and changes nothing.
+A single `security_settings` row, shown under **Configuration → Security settings** and served at `GET`/`PATCH /security-settings` (`security-settings:read` to read, `security-settings:update` to change). `PATCH` takes any subset of the fields; an invalid value answers 422 and changes nothing.
 
 | Setting | Default | Allowed |
 | --- | --- | --- |
@@ -87,11 +139,11 @@ A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<ra
 
 - An unknown, malformed, revoked or expired key, or one whose User is inactive, answers 401 `{"detail": "Invalid API key: unknown, revoked or expired."}`.
 - A Bearer request never reads or sets the Session cookie, never creates a Session and skips the cross-site check below. API keys cannot sign in at `/auth/login`.
-- A key may call only routes whose requirement names a Permission it carries; every other route answers 403 `API key refused: <method> <path> needs a signed-in User.`. Until Roles arrive (#331) the only such route is `POST /backup/export` (`backup:export`).
+- A key may call only routes that name a Permission, and only when both the key and its User's Role carry it (otherwise 403 `Missing permission <name>.`). Signed-in-only routes such as `/auth/me` answer 403 `API key refused: <method> <path> needs a signed-in User.`.
 
 ### The System API key
 
-The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
+The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only and is further limited by the System Role, so it can call only `POST /backup/export`. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
 
 `tbad rotate-service-key` writes a new secret and recreates `app` and `backup`; the old secret stops working at once.
 

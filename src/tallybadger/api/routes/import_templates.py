@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 
+from tallybadger.auth.access import needs
 from tallybadger.import_templates.models import ImportTemplateColumn
 from tallybadger.import_templates.service import (
     ImportTemplateConflictError,
@@ -88,7 +89,7 @@ class ImportTemplatePatchPayload(BaseModel):
         return self
 
 
-@router.get("/import-templates", response_model=list[ImportTemplateSummaryOut])
+@router.get("/import-templates", dependencies=needs("import-templates:read"), response_model=list[ImportTemplateSummaryOut])
 def list_import_templates(
     service: Annotated[ImportTemplateService, Depends(get_import_template_service)],
 ) -> list[ImportTemplateSummaryOut]:
@@ -96,7 +97,7 @@ def list_import_templates(
     return [ImportTemplateSummaryOut(id=x.id, name=x.name, updated_at=x.updated_at) for x in items]
 
 
-@router.post("/import-templates", response_model=ImportTemplateOut, status_code=status.HTTP_201_CREATED)
+@router.post("/import-templates", dependencies=needs("import-templates:create"), response_model=ImportTemplateOut, status_code=status.HTTP_201_CREATED)
 def create_import_template(
     payload: ImportTemplateCreatePayload,
     service: Annotated[ImportTemplateService, Depends(get_import_template_service)],
@@ -125,7 +126,7 @@ def create_import_template(
     return _to_out(row)
 
 
-@router.get("/import-templates/{template_id}", response_model=ImportTemplateOut)
+@router.get("/import-templates/{template_id}", dependencies=needs("import-templates:read"), response_model=ImportTemplateOut)
 def get_import_template(
     template_id: int,
     service: Annotated[ImportTemplateService, Depends(get_import_template_service)],
@@ -137,7 +138,7 @@ def get_import_template(
     return _to_out(row)
 
 
-@router.patch("/import-templates/{template_id}", response_model=ImportTemplateOut)
+@router.patch("/import-templates/{template_id}", dependencies=needs("import-templates:update"), response_model=ImportTemplateOut)
 def patch_import_template(
     template_id: int,
     payload: ImportTemplatePatchPayload,
@@ -187,7 +188,7 @@ def patch_import_template(
     return _to_out(row)
 
 
-@router.delete("/import-templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/import-templates/{template_id}", dependencies=needs("import-templates:delete"), status_code=status.HTTP_204_NO_CONTENT)
 def delete_import_template(
     template_id: int,
     service: Annotated[ImportTemplateService, Depends(get_import_template_service)],

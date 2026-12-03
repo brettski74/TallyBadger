@@ -8,12 +8,18 @@ import math
 import secrets
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
 from tallybadger.auth.api_keys import ApiKeySecretError, parse_secret
+from tallybadger.auth.permissions import (
+    ADMINISTRATOR,
+    ALL_PERMISSIONS,
+    SYSTEM_ROLE,
+    check_permissions,
+)
 from tallybadger.auth.passwords import (
     PasswordPolicyError,
     hash_password,
@@ -63,6 +69,30 @@ class WrongPasswordError(ValueError):
     """The current password given is wrong."""
 
 
+class RoleNotFoundError(LookupError):
+    """No Role with that id."""
+
+
+class RoleExistsError(ValueError):
+    """A Role with that name already exists."""
+
+
+class RoleNameError(ValueError):
+    """A Role name that is blank or too long."""
+
+
+class BuiltInRoleError(ValueError):
+    """Built-in Roles can't be edited or deleted."""
+
+
+class RoleInUseError(ValueError):
+    """The Role is still assigned to Users."""
+
+
+class SystemRoleError(ValueError):
+    """The System Role belongs to the System user only."""
+
+
 class LoginThrottled(Exception):
     """Too many failed sign-ins for this username or from this IP; try again later."""
 
@@ -80,14 +110,17 @@ class SignedInUser:
     must_change_password: bool
     session_token_hash: bytes | None = None
     api_key_permissions: frozenset[str] | None = None
-    """Set when the request carried an API key instead of a Session cookie."""
+    """The key's own Permissions; set when the request carried an API key instead of a Session cookie."""
+    role: str | None = None
+    permissions: frozenset[str] = frozenset()
+    """What the request may do: the Role's Permissions, intersected with the key's for an API key."""
 
     def identity(self) -> dict:
-        """The /auth/me and /auth/login response; Roles arrive in #331."""
+        """The /auth/me and /auth/login response."""
         return {
             "username": self.username,
-            "role": None,
-            "permissions": [],
+            "role": self.role,
+            "permissions": [p for p in ALL_PERMISSIONS if p in self.permissions],
             "must_change_password": self.must_change_password,
         }
 
@@ -140,38 +173,124 @@ class AuthService:
         return bool(_first(row))
 
     def create_user(
-        self, username: str, password: str, *, must_change_password: bool = False, by: str | None = None,
+        self, username: str, password: str, *, must_change_password: bool = False,
+        role_id: int | None = None, by: str | None = None,
     ) -> str:
+        """Create a User with the Role ``role_id``, or Administrator when None (``create-admin``)."""
         name = normalize_username(username)
         if name == SYSTEM_USERNAME:
             raise UserExistsError(f"Username {SYSTEM_USERNAME!r} is reserved for the System user.")
         now = self._clock()
         with self._connect() as conn:
+            role = self._assignable_role(conn, name, role_id)
             settings = load_security_settings(conn)
             self._enforce(conn, settings, None, name, password)
             password_hash = hash_password(password)
             row = conn.execute(
                 """
-                INSERT INTO users (username, password_hash, must_change_password,
+                INSERT INTO users (username, password_hash, must_change_password, role_id,
                                    password_changed_at, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (username) DO NOTHING
                 RETURNING id
                 """,
-                (name, password_hash, must_change_password, now, now, now),
+                (name, password_hash, must_change_password, role["id"], now, now, now),
             ).fetchone()
             if row is not None:
                 self._remember(conn, settings, _first(row), password_hash, now)
         if row is None:
             raise UserExistsError(f"User {name!r} already exists.")
-        logger.info("Created User %s%s", name, _by(by))
+        logger.info("Created User %s with Role %s%s", name, role["name"], _by(by))
         return name
+
+    def set_role(self, username: str, role_id: int, *, by: str | None = None) -> None:
+        """Give a User another Role; a change ends all their Sessions."""
+        _refuse_system_user(username)
+        name = username.strip().lower()
+        with self._connect() as conn:
+            user_id = self._user_id(conn, username)
+            role = self._assignable_role(conn, name, role_id)
+            old = _first(conn.execute(
+                "SELECT r.name AS role_name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = %s",
+                (user_id,),
+            ).fetchone())
+            if old == role["name"]:
+                return
+            conn.execute("UPDATE users SET role_id = %s, updated_at = %s WHERE id = %s",
+                         (role["id"], self._clock(), user_id))
+            conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+        logger.info("Changed Role of User %s from %s to %s%s", name, old, role["name"], _by(by))
+
+    def list_roles(self) -> list[dict]:
+        """Every Role with its Permissions (catalogue order) and the usernames holding it."""
+        with self._connect() as conn:
+            rows = conn.execute(f"SELECT {_ROLE_COLUMNS_SQL} FROM roles r ORDER BY NOT r.is_builtin, r.id").fetchall()
+        return [_role_row(row) for row in rows]
+
+    def get_role(self, role_id: int) -> dict:
+        with self._connect() as conn:
+            return self._role(conn, role_id)
+
+    def create_role(self, name: str, permissions: list[str], *, by: str | None = None) -> dict:
+        role_name = _role_name(name)
+        granted = check_permissions(permissions)
+        now = self._clock()
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO roles (name, created_at, updated_at) VALUES (%s, %s, %s)
+                ON CONFLICT (name) DO NOTHING RETURNING id
+                """,
+                (role_name, now, now),
+            ).fetchone()
+            if row is None:
+                raise RoleExistsError(f"Role {role_name} already exists.")
+            role_id = _first(row)
+            _grant(conn, role_id, granted)
+        logger.info("Created Role %s with %s%s", role_name, _describe_permissions(granted), _by(by))
+        return self.get_role(role_id)
+
+    def update_role(
+        self, role_id: int, *, name: str | None = None, permissions: list[str] | None = None,
+        by: str | None = None,
+    ) -> dict:
+        """Rename a custom Role and/or replace its Permissions; its Users' next requests see the change."""
+        new_name = _role_name(name) if name is not None else None
+        granted = check_permissions(permissions) if permissions is not None else None
+        with self._connect() as conn:
+            role = self._editable_role(conn, role_id)
+            if new_name is not None and new_name != role["name"]:
+                clash = conn.execute("SELECT 1 FROM roles WHERE name = %s AND id <> %s",
+                                     (new_name, role_id)).fetchone()
+                if clash is not None:
+                    raise RoleExistsError(f"Role {new_name} already exists.")
+                conn.execute("UPDATE roles SET name = %s WHERE id = %s", (new_name, role_id))
+            if granted is not None:
+                conn.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+                _grant(conn, role_id, granted)
+            conn.execute("UPDATE roles SET updated_at = %s WHERE id = %s", (self._clock(), role_id))
+            updated = self._role(conn, role_id)
+        renamed = f" (was {role['name']})" if updated["name"] != role["name"] else ""
+        logger.info("Updated Role %s%s to %s%s", updated["name"], renamed,
+                    _describe_permissions(updated["permissions"]), _by(by))
+        return updated
+
+    def delete_role(self, role_id: int, *, by: str | None = None) -> None:
+        with self._connect() as conn:
+            role = self._editable_role(conn, role_id)
+            if role["users"]:
+                raise RoleInUseError(
+                    f"Role {role['name']} is still assigned to Users {', '.join(role['users'])}."
+                )
+            conn.execute("DELETE FROM roles WHERE id = %s", (role_id,))
+        logger.info("Deleted Role %s%s", role["name"], _by(by))
 
     def list_users(self) -> list[dict]:
         """Every User, the System user first, then by username."""
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_USER_COLUMNS_SQL} FROM users ORDER BY username <> %s, username",
+                f"SELECT {_USER_COLUMNS_SQL} FROM users u JOIN roles r ON r.id = u.role_id "
+                "ORDER BY u.username <> %s, u.username",
                 (SYSTEM_USERNAME,),
             ).fetchall()
         return [_user_row(row) for row in rows]
@@ -179,7 +298,8 @@ class AuthService:
     def get_user(self, username: str) -> dict:
         with self._connect() as conn:
             row = conn.execute(
-                f"SELECT {_USER_COLUMNS_SQL} FROM users WHERE username = %s",
+                f"SELECT {_USER_COLUMNS_SQL} FROM users u JOIN roles r ON r.id = u.role_id "
+                "WHERE u.username = %s",
                 (username.strip().lower(),),
             ).fetchone()
         if row is None:
@@ -235,12 +355,14 @@ class AuthService:
                 (now - settings.idle_timeout, now - settings.max_lifetime),
             )
             row = _dict(conn.execute(
-                """
-                SELECT id, username, password_hash, must_change_password
-                FROM users WHERE username = %s AND is_active AND username <> %s
+                f"""
+                SELECT u.id, u.username, u.password_hash, u.must_change_password, {_ROLE_OF_USER_SQL}
+                FROM users u JOIN roles r ON r.id = u.role_id
+                WHERE u.username = %s AND u.is_active AND u.username <> %s
                 """,
                 (name, SYSTEM_USERNAME),
-            ).fetchone(), ("id", "username", "password_hash", "must_change_password"))
+            ).fetchone(), ("id", "username", "password_hash", "must_change_password", "role_name",
+                           "role_permissions"))
             if not verify_password(row["password_hash"] if row else None, password) or row is None:
                 logger.info("Failed sign-in for username %r from %s", name, ip)
                 self._throttle.failed(name, ip)
@@ -259,7 +381,8 @@ class AuthService:
         self._throttle.succeeded(name)
         logger.info("User %s signed in from %s", row["username"], ip)
         return token, SignedInUser(row["id"], row["username"], row["must_change_password"],
-                                   _token_hash(token))
+                                   _token_hash(token), role=row["role_name"],
+                                   permissions=frozenset(row["role_permissions"]))
 
     def user_for_session(self, token: str) -> SignedInUser | None:
         """The User behind a live Session token; None when unknown or expired."""
@@ -267,13 +390,15 @@ class AuthService:
         now = self._clock()
         with self._connect() as conn:
             row = _dict(conn.execute(
-                """
-                SELECT u.id, u.username, u.must_change_password, s.created_at, s.last_seen_at
-                FROM sessions s JOIN users u ON u.id = s.user_id
+                f"""
+                SELECT u.id, u.username, u.must_change_password, s.created_at, s.last_seen_at,
+                       {_ROLE_OF_USER_SQL}
+                FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
                 WHERE s.token_hash = %s AND u.is_active
                 """,
                 (token_hash,),
-            ).fetchone(), ("id", "username", "must_change_password", "created_at", "last_seen_at"))
+            ).fetchone(), ("id", "username", "must_change_password", "created_at", "last_seen_at",
+                           "role_name", "role_permissions"))
             if row is None:
                 return None
             settings = load_security_settings(conn)
@@ -284,7 +409,8 @@ class AuthService:
             if now - row["last_seen_at"] >= LAST_SEEN_RESOLUTION:
                 conn.execute("UPDATE sessions SET last_seen_at = %s WHERE token_hash = %s",
                              (now, token_hash))
-        return SignedInUser(row["id"], row["username"], row["must_change_password"], token_hash)
+        return SignedInUser(row["id"], row["username"], row["must_change_password"], token_hash,
+                            role=row["role_name"], permissions=frozenset(row["role_permissions"]))
 
     def logout(self, user: SignedInUser) -> None:
         with self._connect() as conn:
@@ -305,7 +431,7 @@ class AuthService:
                 (user.user_id, user.session_token_hash),
             )
         logger.info("User %s changed their password", user.username)
-        return SignedInUser(user.user_id, user.username, False, user.session_token_hash)
+        return replace(user, must_change_password=False)
 
     def _write_password(self, conn: Connection, user_id: int, username: str, password: str,
                         now: datetime, *, must_change: bool) -> None:
@@ -371,22 +497,25 @@ class AuthService:
         now = self._clock()
         with self._connect() as conn:
             row = _dict(conn.execute(
-                """
+                f"""
                 SELECT k.id AS key_row, k.secret_hash, k.permissions, k.last_used_at,
-                       u.id, u.username
-                FROM api_keys k JOIN users u ON u.id = k.user_id
+                       u.id, u.username, {_ROLE_OF_USER_SQL}
+                FROM api_keys k JOIN users u ON u.id = k.user_id JOIN roles r ON r.id = u.role_id
                 WHERE k.key_id = %s AND k.revoked_at IS NULL
                   AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
                 """,
                 (key.key_id, now),
-            ).fetchone(), ("key_row", "secret_hash", "permissions", "last_used_at", "id", "username"))
+            ).fetchone(), ("key_row", "secret_hash", "permissions", "last_used_at", "id", "username",
+                           "role_name", "role_permissions"))
             if row is None or not key.matches(row["secret_hash"]):
                 return None
             if row["last_used_at"] is None or now - row["last_used_at"] >= LAST_SEEN_RESOLUTION:
                 conn.execute("UPDATE api_keys SET last_used_at = %s WHERE id = %s",
                              (now, row["key_row"]))
+        key_permissions = frozenset(row["permissions"])
         return SignedInUser(row["id"], row["username"], False,
-                            api_key_permissions=frozenset(row["permissions"]))
+                            api_key_permissions=key_permissions, role=row["role_name"],
+                            permissions=key_permissions & frozenset(row["role_permissions"]))
 
     def ensure_system_key(self, secret: str) -> None:
         """Make ``secret`` the one live System API key; revoke every other System key.
@@ -429,11 +558,76 @@ class AuthService:
             raise UserNotFoundError(f"No User named {name!r}.")
         return _first(row)
 
+    def _role(self, conn: Connection, role_id: int) -> dict:
+        row = conn.execute(f"SELECT {_ROLE_COLUMNS_SQL} FROM roles r WHERE r.id = %s", (role_id,)).fetchone()
+        if row is None:
+            raise RoleNotFoundError(f"No Role with id {role_id}.")
+        return _role_row(row)
+
+    def _editable_role(self, conn: Connection, role_id: int) -> dict:
+        role = self._role(conn, role_id)
+        if role["is_builtin"]:
+            raise BuiltInRoleError(f"Built-in Role {role['name']} can't be edited or deleted.")
+        return role
+
+    def _assignable_role(self, conn: Connection, username: str, role_id: int | None) -> dict:
+        if role_id is None:
+            row = conn.execute("SELECT id, name FROM roles WHERE name = %s", (ADMINISTRATOR,)).fetchone()
+        else:
+            row = conn.execute("SELECT id, name FROM roles WHERE id = %s", (role_id,)).fetchone()
+        role = _dict(row, ("id", "name"))
+        if role is None:
+            raise RoleNotFoundError(f"No Role with id {role_id}.")
+        if role["name"] == SYSTEM_ROLE:
+            raise SystemRoleError(
+                f"The System Role belongs to the System user and can't be assigned to {username}."
+            )
+        return role
+
 
 _USER_COLUMNS = (
     "username", "is_active", "must_change_password", "password_changed_at", "created_at", "updated_at",
+    "role_id", "role",
 )
-_USER_COLUMNS_SQL = ", ".join(_USER_COLUMNS)
+_USER_COLUMNS_SQL = (
+    "u.username, u.is_active, u.must_change_password, u.password_changed_at, u.created_at, "
+    "u.updated_at, u.role_id, r.name AS role"
+)
+_ROLE_OF_USER_SQL = (
+    "r.name AS role_name, "
+    "ARRAY(SELECT permission FROM role_permissions WHERE role_id = u.role_id) AS role_permissions"
+)
+_ROLE_COLUMNS = ("id", "name", "is_builtin", "permissions", "users", "created_at", "updated_at")
+_ROLE_COLUMNS_SQL = (
+    "r.id, r.name, r.is_builtin, "
+    "ARRAY(SELECT permission FROM role_permissions WHERE role_id = r.id) AS permissions, "
+    "ARRAY(SELECT username FROM users WHERE role_id = r.id ORDER BY username) AS users, "
+    "r.created_at, r.updated_at"
+)
+ROLE_NAME_MAX = 64
+
+
+def _role_row(row) -> dict:
+    role = _dict(row, _ROLE_COLUMNS)
+    granted = set(role["permissions"])
+    return {**role, "permissions": [p for p in ALL_PERMISSIONS if p in granted]}
+
+
+def _role_name(name: str) -> str:
+    stripped = name.strip()
+    if not 1 <= len(stripped) <= ROLE_NAME_MAX:
+        raise RoleNameError(f"Role name must be 1-{ROLE_NAME_MAX} characters (got {len(stripped)}).")
+    return stripped
+
+
+def _grant(conn: Connection, role_id: int, permissions: list[str]) -> None:
+    for permission in permissions:
+        conn.execute("INSERT INTO role_permissions (role_id, permission) VALUES (%s, %s)",
+                     (role_id, permission))
+
+
+def _describe_permissions(permissions: list[str]) -> str:
+    return ", ".join(permissions) if permissions else "no permissions"
 
 
 def _user_row(row) -> dict:

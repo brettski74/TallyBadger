@@ -1,8 +1,9 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FilePlus2, KeyRound, RefreshCcw, SquareCheckBig, SquareX } from "lucide-react";
 
+import { listRoles, SYSTEM_ROLE, type Role } from "../api/roles";
 import { PasswordFeedback } from "../auth/PasswordFeedback";
-import { createUser, listUsers, resetUserPassword, setUserActive, type User } from "../api/users";
+import { createUser, listUsers, resetUserPassword, setUserActive, setUserRole, type User } from "../api/users";
 import { useAuth } from "../auth/AuthContext";
 import {
   closeActionTooltip,
@@ -26,11 +27,12 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Configuration → Users: invite people with a temporary password, disable them, or reset their password. */
+/** Configuration → Users: invite people with a Role and a temporary password, change their Role, disable them, or reset their password. */
 export function UsersSection() {
   const auth = useAuth();
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
   const [users, setUsers] = useState<User[]>([]);
+  const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -40,7 +42,9 @@ export function UsersSection() {
     setLoading(true);
     setListError(null);
     try {
-      setUsers(await listUsers());
+      const [userData, roleData] = await Promise.all([listUsers(), listRoles()]);
+      setUsers(userData);
+      setRoles(roleData.filter((r) => r.name !== SYSTEM_ROLE));
     } catch (err) {
       setListError(errorMessage(err));
     } finally {
@@ -83,9 +87,21 @@ export function UsersSection() {
     }
   }
 
-  async function submitDialog(mode: DialogMode, username: string, password: string) {
+  async function changeRole(user: User, roleId: number) {
+    setMessage(null);
+    setListError(null);
+    try {
+      const updated = await setUserRole(user.username, roleId);
+      replace(updated);
+      setMessage(`Changed ${user.username}'s Role to ${updated.role} and signed them out.`);
+    } catch (err) {
+      setListError(errorMessage(err));
+    }
+  }
+
+  async function submitDialog(mode: DialogMode, username: string, password: string, roleId: number) {
     if (mode.kind === "create") {
-      const created = await createUser(username, password);
+      const created = await createUser(username, password, roleId);
       setUsers((current) => [...current, created]);
       setMessage(
         `Created ${created.username}. Give them the temporary password; they choose their own at first sign-in.`,
@@ -142,6 +158,7 @@ export function UsersSection() {
             <tr>
               <th>Username</th>
               <th>Status</th>
+              <th>Role</th>
               <th>Password changed</th>
               <th>Actions</th>
             </tr>
@@ -149,7 +166,7 @@ export function UsersSection() {
           <tbody>
             {loading && users.length === 0 ? (
               <tr>
-                <td colSpan={4} className="muted">
+                <td colSpan={5} className="muted">
                   Loading…
                 </td>
               </tr>
@@ -158,6 +175,23 @@ export function UsersSection() {
                 <tr key={user.username} aria-label={`${user.username} ${statusLabel(user)}`}>
                   <td>{user.username}</td>
                   <td>{statusLabel(user)}</td>
+                  <td>
+                    {user.is_system ? (
+                      user.role
+                    ) : (
+                      <select
+                        aria-label={`Role for ${user.username}`}
+                        value={user.role_id}
+                        onChange={(e) => void changeRole(user, Number(e.target.value))}
+                      >
+                        {roles.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
                   <td>{user.password_changed_at ? new Date(user.password_changed_at).toLocaleString() : "—"}</td>
                   <td>
                     {!user.is_system && (
@@ -206,8 +240,9 @@ export function UsersSection() {
       {dialog && (
         <TemporaryPasswordDialog
           mode={dialog}
+          roles={roles}
           isMac={isMac}
-          onSubmit={(username, password) => submitDialog(dialog, username, password)}
+          onSubmit={(username, password, roleId) => submitDialog(dialog, username, password, roleId)}
           onClose={() => setDialog(null)}
         />
       )}
@@ -217,16 +252,20 @@ export function UsersSection() {
 
 type DialogProps = {
   mode: DialogMode;
+  roles: Role[];
   isMac: boolean;
-  onSubmit: (username: string, password: string) => Promise<void>;
+  onSubmit: (username: string, password: string, roleId: number) => Promise<void>;
   onClose: () => void;
 };
 
-function TemporaryPasswordDialog({ mode, isMac, onSubmit, onClose }: DialogProps) {
+function TemporaryPasswordDialog({ mode, roles, isMac, onSubmit, onClose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
+  const [roleId, setRoleId] = useState<number | null>(
+    (roles.find((r) => r.name === "Viewer") ?? roles[0])?.id ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const title = mode.kind === "create" ? "New User" : `Reset password for ${mode.username}`;
@@ -242,10 +281,14 @@ function TemporaryPasswordDialog({ mode, isMac, onSubmit, onClose }: DialogProps
       setError("The temporary passwords do not match.");
       return;
     }
+    if (mode.kind === "create" && roleId === null) {
+      setError("Choose a Role.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(username, password);
+      await onSubmit(username, password, roleId ?? 0);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -272,6 +315,18 @@ function TemporaryPasswordDialog({ mode, isMac, onSubmit, onClose }: DialogProps
                 required
                 autoFocus
               />
+            </label>
+          )}
+          {mode.kind === "create" && (
+            <label className="cheque-form-col">
+              Role
+              <select value={roleId ?? ""} onChange={(e) => setRoleId(Number(e.target.value))} required>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
           <label className="cheque-form-col">

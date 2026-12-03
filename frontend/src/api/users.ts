@@ -10,6 +10,8 @@ export type User = {
   password_changed_at: string | null;
   created_at: string;
   updated_at: string;
+  role_id: number;
+  role: string;
 };
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -25,13 +27,24 @@ export async function listUsers(): Promise<User[]> {
   return (await response.json()) as User[];
 }
 
-/** Create a User who must choose their own password at first sign-in. */
-export async function createUser(username: string, temporaryPassword: string): Promise<User> {
+/** Create a User with a Role, who must choose their own password at first sign-in. */
+export async function createUser(username: string, temporaryPassword: string, roleId: number): Promise<User> {
   return userOrThrow(
     await apiFetch(`${getApiBase()}/users`, {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ username, password: temporaryPassword }),
+      body: JSON.stringify({ username, password: temporaryPassword, role_id: roleId }),
+    }),
+  );
+}
+
+/** A Role change ends the User's Sessions. */
+export async function setUserRole(username: string, roleId: number): Promise<User> {
+  return userOrThrow(
+    await apiFetch(`${getApiBase()}/users/${encodeURIComponent(username)}`, {
+      method: "PATCH",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ role_id: roleId }),
     }),
   );
 }

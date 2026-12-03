@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from tallybadger.auth.access import needs
 from tallybadger.api.routes.ledger import get_ledger_service
 from tallybadger.import_rules.cel_engine import evaluate_cel
 from tallybadger.import_rules.cel_models import CelEvaluationResult, CelRuleSet
@@ -19,7 +20,7 @@ class ImportRulesCelEvaluateRequest(BaseModel):
     rule_set: CelRuleSet
 
 
-@router.post("/import-rules/cel/evaluate", response_model=CelEvaluationResult)
+@router.post("/import-rules/cel/evaluate", dependencies=needs("cel-rule-sets:read"), response_model=CelEvaluationResult)
 def evaluate_import_rules_cel(
     payload: ImportRulesCelEvaluateRequest,
     ledger_service: Annotated[LedgerService, Depends(get_ledger_service)],

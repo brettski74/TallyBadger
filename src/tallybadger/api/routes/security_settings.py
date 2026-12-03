@@ -1,7 +1,6 @@
 """Security settings (#334): the password policy and Session lifetimes.
 
-Any signed-in User may read and change them until Roles (#331) add
-``security-settings:read`` and ``security-settings:update``.
+Reading needs ``security-settings:read``; changing needs ``security-settings:update`` (#331).
 """
 
 from __future__ import annotations
@@ -9,8 +8,10 @@ from __future__ import annotations
 import math
 
 from fastapi import APIRouter, Depends, HTTPException
+
 from pydantic import BaseModel, ConfigDict
 
+from tallybadger.auth.access import needs
 from tallybadger.auth.security_settings import SecuritySettings, SecuritySettingsError
 from tallybadger.auth.service import AuthService, get_auth_service
 
@@ -45,12 +46,13 @@ def _out(settings: SecuritySettings) -> SecuritySettingsOut:
     )
 
 
-@router.get("/security-settings", response_model=SecuritySettingsOut)
+@router.get("/security-settings", response_model=SecuritySettingsOut, dependencies=needs("security-settings:read"))
 def get_security_settings(auth: AuthService = Depends(get_auth_service)) -> SecuritySettingsOut:
     return _out(auth.security_settings())
 
 
-@router.patch("/security-settings", response_model=SecuritySettingsOut)
+@router.patch("/security-settings", response_model=SecuritySettingsOut,
+              dependencies=needs("security-settings:update"))
 def update_security_settings(
     body: SecuritySettingsUpdate, auth: AuthService = Depends(get_auth_service)
 ) -> SecuritySettingsOut:
