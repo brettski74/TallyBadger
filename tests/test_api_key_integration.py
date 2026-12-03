@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 from psycopg import connect
+from psycopg.rows import dict_row
 
 from tallybadger.auth.api_keys import new_secret
 from tallybadger.auth.service import AuthService, get_auth_service
@@ -33,7 +34,7 @@ def db_url(integration_db_url: str) -> str:
 
 @pytest.fixture
 def auth(db_url: str) -> Iterator[AuthService]:
-    service = AuthService(lambda: connect_database(db_url))
+    service = AuthService(lambda: connect_database(db_url, row_factory=dict_row))
     app.dependency_overrides[get_auth_service] = lambda: service
     yield service
     app.dependency_overrides.pop(get_auth_service, None)

@@ -272,7 +272,8 @@ class AuthService:
         with self._connect() as conn:
             row = _dict(conn.execute(
                 """
-                SELECT k.id, k.secret_hash, k.permissions, k.last_used_at, u.id, u.username
+                SELECT k.id AS key_row, k.secret_hash, k.permissions, k.last_used_at,
+                       u.id, u.username
                 FROM api_keys k JOIN users u ON u.id = k.user_id
                 WHERE k.key_id = %s AND k.revoked_at IS NULL
                   AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
