@@ -107,6 +107,9 @@ PERMISSIONS = {
     ("POST", "/roles"): ("roles:manage",),
     ("PATCH", "/roles/{role_id}"): ("roles:manage",),
     ("DELETE", "/roles/{role_id}"): ("roles:manage",),
+    ("GET", "/api-keys"): ("api-keys:create",),
+    ("POST", "/api-keys"): ("api-keys:create",),
+    ("DELETE", "/api-keys/{key_id}"): ("api-keys:create",),
     ("GET", "/security-settings"): ("security-settings:read",),
     ("PATCH", "/security-settings"): ("security-settings:update",),
 }

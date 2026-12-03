@@ -45,3 +45,8 @@ def parse_secret(text: str) -> ApiKeySecret:
     if match is None:
         raise ApiKeySecretError(f"Not an API key: expected {SECRET_FORMAT}.")
     return ApiKeySecret(match.group(1), match.group(0))
+
+
+def effective_permissions(key_permissions, role_permissions) -> frozenset[str]:
+    """What an API key may do on a request: its own Permissions that its owner's current Role also grants."""
+    return frozenset(key_permissions) & frozenset(role_permissions)

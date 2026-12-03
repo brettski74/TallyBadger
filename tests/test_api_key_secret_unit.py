@@ -1,4 +1,4 @@
-"""API key secret format and parsing (#328)."""
+"""API key secret format and parsing (#328), and the key × Role intersection (#333)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import hashlib
 
 import pytest
 
-from tallybadger.auth.api_keys import ApiKeySecretError, new_secret, parse_secret
+from tallybadger.auth.api_keys import ApiKeySecretError, effective_permissions, new_secret, parse_secret
 
 KNOWN = "tb_0123456789abcdef_" + "A" * 42 + "Q"
 
@@ -41,3 +41,11 @@ def test_random_part_may_contain_underscores() -> None:
 def test_parse_rejects_anything_else(text: str) -> None:
     with pytest.raises(ApiKeySecretError, match="Not an API key"):
         parse_secret(text)
+
+
+def test_effective_permissions_are_the_key_and_role_intersection() -> None:
+    key = {"accounts:read", "journal-entries:create", "backup:export"}
+    role = {"accounts:read", "journal-entries:create", "journal-entries:read"}
+    assert effective_permissions(key, role) == frozenset({"accounts:read", "journal-entries:create"})
+    assert effective_permissions(key, set()) == frozenset()
+    assert effective_permissions(set(), role) == frozenset()

@@ -11,6 +11,7 @@ import { PartiesSection } from "./components/PartiesSection";
 import { ConfigurationSection } from "./components/ConfigurationSection";
 import { UsersSection } from "./components/UsersSection";
 import { RolesSection } from "./components/RolesSection";
+import { ApiKeysSection } from "./components/ApiKeysSection";
 import { SecuritySettingsSection } from "./components/SecuritySettingsSection";
 import { SettlementsSection } from "./components/SettlementsSection";
 import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
@@ -225,6 +226,7 @@ function App() {
             <ConfigurationSection accounts={accounts} />
             {can("users:manage") && <UsersSection />}
             {can("roles:manage") && <RolesSection />}
+            {can("users:manage", "api-keys:create") && <ApiKeysSection />}
             {can("security-settings:read") && <SecuritySettingsSection />}
           </>
         )}
