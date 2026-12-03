@@ -637,32 +637,8 @@ class AuthService:
 
         The Instance .env is the source of truth (ADR-0005), so this runs at startup.
         """
-        key = parse_secret(secret)
-        now = self._clock()
         with self._connect() as conn:
-            system_id = _first(conn.execute(
-                "SELECT id FROM users WHERE username = %s", (SYSTEM_USERNAME,)
-            ).fetchone())
-            revoked = conn.execute(
-                """
-                UPDATE api_keys SET revoked_at = %s
-                WHERE is_system AND revoked_at IS NULL AND key_id <> %s
-                """,
-                (now, key.key_id),
-            ).rowcount
-            conn.execute(
-                """
-                INSERT INTO api_keys (key_id, user_id, name, secret_hash, permissions, is_system)
-                VALUES (%s, %s, %s, %s, %s, TRUE)
-                ON CONFLICT (key_id) DO UPDATE SET
-                  user_id = EXCLUDED.user_id, name = EXCLUDED.name,
-                  secret_hash = EXCLUDED.secret_hash, permissions = EXCLUDED.permissions,
-                  is_system = TRUE, expires_at = NULL, revoked_at = NULL
-                """,
-                (key.key_id, system_id, SYSTEM_KEY_NAME, key.hash, list(SYSTEM_KEY_PERMISSIONS)),
-            )
-        if revoked:
-            logger.info("Revoked %d stale System API key(s)", revoked)
+            ensure_system_key(conn, secret, self._clock())
 
     def _user_id(self, conn: Connection, username: str) -> int:
         name = username.strip().lower()
@@ -796,3 +772,31 @@ def _dict(row, columns: tuple[str, ...]) -> dict | None:
 
 def get_auth_service() -> AuthService:
     return AuthService(throttle=login_throttle)
+
+
+def ensure_system_key(conn: Connection, secret: str, now: datetime) -> None:
+    """Make ``secret`` the one live System API key on ``conn``; revoke every other System key."""
+    key = parse_secret(secret)
+    system_id = _first(conn.execute(
+        "SELECT id FROM users WHERE username = %s", (SYSTEM_USERNAME,)
+    ).fetchone())
+    revoked = conn.execute(
+        """
+        UPDATE api_keys SET revoked_at = %s
+        WHERE is_system AND revoked_at IS NULL AND key_id <> %s
+        """,
+        (now, key.key_id),
+    ).rowcount
+    conn.execute(
+        """
+        INSERT INTO api_keys (key_id, user_id, name, secret_hash, permissions, is_system)
+        VALUES (%s, %s, %s, %s, %s, TRUE)
+        ON CONFLICT (key_id) DO UPDATE SET
+          user_id = EXCLUDED.user_id, name = EXCLUDED.name,
+          secret_hash = EXCLUDED.secret_hash, permissions = EXCLUDED.permissions,
+          is_system = TRUE, expires_at = NULL, revoked_at = NULL
+        """,
+        (key.key_id, system_id, SYSTEM_KEY_NAME, key.hash, list(SYSTEM_KEY_PERMISSIONS)),
+    )
+    if revoked:
+        logger.info("Revoked %d stale System API key(s)", revoked)

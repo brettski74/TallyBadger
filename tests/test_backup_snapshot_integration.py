@@ -77,6 +77,8 @@ from tallybadger.ledger.models import (
 )
 from tallybadger.ledger.service import LedgerService
 
+from conftest import clear_users
+
 pytestmark = pytest.mark.integration
 
 
@@ -108,6 +110,7 @@ def _truncate_all_data(integration_db_url: str) -> None:
                     RESTART IDENTITY CASCADE
                     """
                 )
+    clear_users(integration_db_url)
 
 
 def _ensure_ledger_settings(integration_db_url: str) -> None:
@@ -898,8 +901,9 @@ def test_import_snapshot_returns_no_warning_for_current_format(
     _ensure_ledger_settings(integration_db_url)
     with connect(integration_db_url, row_factory=dict_row) as conn:
         zip_bytes = export_complete_snapshot(conn)
-        warning = import_complete_snapshot(conn, zip_bytes, restore_mode="erase-reload")
-    assert warning is None
+        result = import_complete_snapshot(conn, zip_bytes, restore_mode="erase-reload")
+    assert result.format_deprecation_warning is None
+    assert result.warnings == ()
 
 
 def test_backup_import_api_reports_duplicate_key_in_detail(
