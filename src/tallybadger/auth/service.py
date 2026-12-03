@@ -115,6 +115,21 @@ class AuthService:
             if not active:
                 conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
 
+    def set_password(self, username: str, password: str) -> None:
+        """Set a password without forcing a change (dev bootstrap only)."""
+        check_password_policy(password)
+        now = self._clock()
+        with self._connect() as conn:
+            user_id = self._user_id(conn, username)
+            conn.execute(
+                """
+                UPDATE users SET password_hash = %s, must_change_password = FALSE,
+                                 password_changed_at = %s, updated_at = %s
+                WHERE id = %s
+                """,
+                (hash_password(password), now, now, user_id),
+            )
+
     def reset_password(self, username: str, password: str) -> None:
         """Set a temporary password the User must change; ends all their Sessions."""
         check_password_policy(password)
