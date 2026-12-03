@@ -23,7 +23,7 @@ env_file="$bundle_dir/.env"
 tbad_path="$HOME/.local/bin/tbad"
 
 usage() {
-    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed|create-admin [--username NAME]|reset-password <username>|rotate-service-key}" >&2
+    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot] [--with-users]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed|create-admin [--username NAME]|reset-password <username>|rotate-service-key}" >&2
     exit 2
 }
 
@@ -392,9 +392,16 @@ reset_uat() {
         *) printf 'reset-uat requires TALLYBADGER_INSTANCE_KIND=uat in .env (found: %s).\n' "${kind:-unset}" >&2; return 1 ;;
     esac
 
-    if [ "$#" -eq 1 ]; then
-        snapshot=$1
-    else
+    with_users=
+    snapshot=
+    for arg in "$@"; do
+        case "$arg" in
+            --with-users) with_users=--with-users ;;
+            -*) usage ;;
+            *) [ -z "$snapshot" ] || usage; snapshot=$arg ;;
+        esac
+    done
+    if [ -z "$snapshot" ]; then
         snapshot=$(latest_prod_snapshot) || return 1
     fi
     if [ ! -f "$snapshot" ] || [ ! -r "$snapshot" ]; then
@@ -402,43 +409,8 @@ reset_uat() {
         return 1
     fi
 
-    compose exec -T app python -c '
-import json
-import sys
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
-
-from tallybadger.tls import client_context, internal_url
-
-base_url = internal_url()
-try:
-    with urlopen(base_url + "/health", timeout=3, context=client_context()) as response:
-        kind = json.load(response).get("instance_kind")
-except (URLError, TimeoutError, ValueError) as exc:
-    sys.exit(f"Could not verify that the running instance is UAT: {exc}")
-
-if kind == "prod":
-    sys.exit("reset-uat refuses to reset a Prod instance.")
-if kind != "uat":
-    sys.exit(f"reset-uat requires a running UAT instance (reported kind: {kind!r}).")
-
-request = Request(
-    base_url + "/backup/import?restore_mode=erase-reload",
-    data=sys.stdin.buffer,
-    headers={"Content-Type": "application/octet-stream"},
-    method="POST",
-)
-try:
-    with urlopen(request, timeout=300, context=client_context()) as response:
-        warning = json.load(response).get("format_deprecation_warning")
-except HTTPError as exc:
-    detail = exc.read().decode("utf-8", errors="replace").strip()
-    sys.exit(f"Snapshot import failed (HTTP {exc.code}): {detail}")
-except (URLError, TimeoutError) as exc:
-    sys.exit(f"Snapshot import failed: {exc}")
-if warning:
-    print(warning, file=sys.stderr)
-' < "$snapshot" || return 1
+    # In-process in the app container: the import needs no HTTP credential (#336).
+    compose exec -T app python -m tallybadger.backup.reset_uat $with_users < "$snapshot" || return 1
     printf 'Reset UAT from %s\n' "$snapshot"
 }
 
@@ -540,7 +512,7 @@ install_cert() {
 }
 
 case "$#:${1-}" in
-    1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat) ;;
+    1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|[123]:reset-uat) ;;
     [123]:logs|[1234]:install-cert|1:create-admin|3:create-admin|2:reset-password|1:rotate-service-key) ;;
     *) usage ;;
 esac
