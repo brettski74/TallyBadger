@@ -50,3 +50,27 @@ _Avoid_: Privilege, scope, grant
 **API key**:
 A secret that lets a program act for one **User** without signing in. It is allowed only what both its own **Permissions** and its **User**'s **Role** allow.
 _Avoid_: Token, app password
+
+## Ledger
+
+**Bill**:
+A request for payment that a supplier of goods or services gives the owner, recorded as an amount the owner owes that supplier, with the document attached.
+_Avoid_: Payable, supplier invoice, expense claim
+
+**Invoice**:
+A request for payment that the owner issues to someone else, such as a tenant, recorded as an amount owed to the owner.
+_Avoid_: Bill, receivable, sales invoice
+
+## Capture
+
+**Capture app**:
+The Android app that photographs a **Bill** away from home and holds it until it can reach the owner's **Instance**.
+_Avoid_: Mobile app, phone app, Android client
+
+**Capture**:
+One **Bill** photographed in the **Capture app**, together with the details entered for it, from the moment it is taken until it is posted or discarded.
+_Avoid_: Scan, upload, submission
+
+**Capture review**:
+The queue of **Captures** an **Instance** could not post unattended, waiting for a **User** to post, merge or discard them.
+_Avoid_: Inbox, staging, pending queue

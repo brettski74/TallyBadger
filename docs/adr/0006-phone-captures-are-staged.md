@@ -1,0 +1,3 @@
+# Phone Captures are staged on the server; desktop scans are not
+
+The flatbed scanner flow (#213) deliberately has no staging table: the scanner sits next to the server, so a scan is confirmed and posted while the **User** watches. The **Capture app** works away from home and syncs unattended hours or days later, so every uploaded **Capture** is first stored on the **Instance** as its own record. It is posted automatically only when nothing about it is in doubt; otherwise it waits in **Capture review**. The record also makes retried uploads safe. The scanner flow is unchanged. Reusing it directly would mean either posting unreviewed guesses or losing Captures that can't be posted yet.
