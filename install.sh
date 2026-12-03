@@ -9,7 +9,7 @@ fail() {
 usage() {
     printf '%s\n' 'Usage: sh install.sh [--kind uat|prod] [--name NAME] [--dir DIR]' \
         '  [--base-port PORT] [--image TAG] [--backup-dir DIR] [--backup-time HH:MM]' \
-        '  [--backup-retention-days DAYS] [--timezone TZ] [--yes]'
+        '  [--backup-retention-days DAYS] [--timezone TZ] [--admin-user NAME] [--yes]'
 }
 
 ask() {
@@ -188,13 +188,37 @@ dotenv() {
     esac
 }
 
+read_secret() {
+    printf '%s: ' "$1" >&2
+    stty -echo 2>/dev/null || true
+    IFS= read -r secret || { stty echo 2>/dev/null || true; fail 'Input ended; use --yes and run tbad create-admin later.'; }
+    stty echo 2>/dev/null || true
+    printf '\n' >&2
+    printf '%s\n' "$secret"
+}
+
+# Repeats the password prompt until the app accepts it (tallybadger-admin exits 2 on a rejected password).
+create_first_admin() {
+    admin_user=${admin_user:-$(ask 'Admin username' admin)}
+    while :; do
+        first=$(read_secret "Password for $admin_user (at least 12 characters)")
+        second=$(read_secret 'Repeat it')
+        if printf '%s\n%s\n' "$first" "$second" | "$tbad_path" create-admin --username "$admin_user"; then
+            return
+        else
+            rc=$?
+        fi
+        [ "$rc" -eq 2 ] || fail "Could not create the admin User $admin_user; run tbad create-admin once it is fixed."
+    done
+}
+
 yes=false
-kind= name= dir= base= image= backup_dir= backup_time= retention= timezone=
+kind= name= dir= base= image= backup_dir= backup_time= retention= timezone= admin_user=
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --help|-h) usage; exit ;;
         --yes) yes=true; shift; continue ;;
-        --kind|--name|--dir|--base-port|--image|--backup-dir|--backup-time|--backup-retention-days|--timezone)
+        --kind|--name|--dir|--base-port|--image|--backup-dir|--backup-time|--backup-retention-days|--timezone|--admin-user)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 needs a value."
             case "$2" in --*) fail "$1 needs a value." ;; esac
             ;;
@@ -210,6 +234,7 @@ while [ "$#" -gt 0 ]; do
         --backup-time) backup_time=$2 ;;
         --backup-retention-days) retention=$2 ;;
         --timezone) timezone=$2 ;;
+        --admin-user) admin_user=$2 ;;
     esac
     shift 2
 done
@@ -317,11 +342,18 @@ mkdir -p -- "$(dirname -- "$registry")"
 printf '%s\n' "$dir" >> "$registry"
 install_tbad "$stage/tbad" "$dir" "$tbad_path" || fail "Could not write $tbad_path."
 "$tbad_path" install
+if [ "$yes" = false ]; then
+    create_first_admin
+fi
 printf '\nTallyBadger is healthy: https://localhost:%s (or use this host\047s LAN address).\n' "$base"
 printf 'It uses a self-signed certificate until you install one; browsers will warn until then.\n'
 printf 'Manage this Instance with tbad:\n'
 printf '  tbad %s\n' status 'up | down | restart' 'logs [-f] [app|db|backup]' backup 'upgrade <tag>' \
-    'reset-uat [snapshot] (UAT only)' 'install-cert <cert.pem> <key.pem> | --self-signed'
+    'reset-uat [snapshot] (UAT only)' 'install-cert <cert.pem> <key.pem> | --self-signed' \
+    'create-admin [--username NAME]' 'reset-password <username>'
+if [ "$yes" = true ]; then
+    printf '\nNo admin User yet: run tbad create-admin to create one, then sign in.\n'
+fi
 case ":$PATH:" in
     *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
     *) printf '%s\n' "Warning: ~/.local/bin is not on your PATH, so the tbad command won't be found." \

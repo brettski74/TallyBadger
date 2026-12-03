@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 import type { ChequeAssociation } from "./journalEntries";
@@ -36,7 +37,7 @@ export interface JournalEntryFilterPresetWriteInput {
 }
 
 export async function listJournalEntryFilterPresets(): Promise<JournalEntryFilterPreset[]> {
-  const response = await fetch(`${getApiBase()}/journal-entry-filter-presets`);
+  const response = await apiFetch(`${getApiBase()}/journal-entry-filter-presets`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -46,7 +47,7 @@ export async function listJournalEntryFilterPresets(): Promise<JournalEntryFilte
 export async function createJournalEntryFilterPreset(
   payload: JournalEntryFilterPresetWriteInput,
 ): Promise<JournalEntryFilterPreset> {
-  const response = await fetch(`${getApiBase()}/journal-entry-filter-presets`, {
+  const response = await apiFetch(`${getApiBase()}/journal-entry-filter-presets`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -65,7 +66,7 @@ export async function updateJournalEntryFilterPreset(
   presetId: number,
   payload: JournalEntryFilterPresetWriteInput,
 ): Promise<JournalEntryFilterPreset> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/journal-entry-filter-presets/${presetId}`,
     {
       method: "PUT",
@@ -80,7 +81,7 @@ export async function updateJournalEntryFilterPreset(
 }
 
 export async function deleteJournalEntryFilterPreset(presetId: number): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/journal-entry-filter-presets/${presetId}`,
     { method: "DELETE" },
   );

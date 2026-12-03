@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { messageFromErrorBody, parseDetailErrorsArray, readApiErrorMessage } from "./errors";
 
@@ -72,13 +73,13 @@ export interface SettlementPayload {
 }
 
 export async function getLedgerSettings(): Promise<LedgerSettings> {
-  const response = await fetch(`${getApiBase()}/ledger-settings`);
+  const response = await apiFetch(`${getApiBase()}/ledger-settings`);
   if (!response.ok) throw new Error(await readApiErrorMessage(response));
   return response.json();
 }
 
 export async function updateLedgerSettings(payload: Partial<LedgerSettings>): Promise<LedgerSettings> {
-  const response = await fetch(`${getApiBase()}/ledger-settings`, {
+  const response = await apiFetch(`${getApiBase()}/ledger-settings`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -104,13 +105,13 @@ export async function updateLedgerSettings(payload: Partial<LedgerSettings>): Pr
 }
 
 export async function listOpenObligations(partyId: number): Promise<Obligation[]> {
-  const response = await fetch(`${getApiBase()}/obligations/${partyId}`);
+  const response = await apiFetch(`${getApiBase()}/obligations/${partyId}`);
   if (!response.ok) throw new Error(await readApiErrorMessage(response));
   return response.json();
 }
 
 export async function createSettlement(payload: SettlementPayload) {
-  const response = await fetch(`${getApiBase()}/settlements`, {
+  const response = await apiFetch(`${getApiBase()}/settlements`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

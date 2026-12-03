@@ -127,6 +127,10 @@ PYTHONPATH=src .venv/bin/python -m tallybadger.tbad logs api
 PYTHONPATH=src .venv/bin/python -m tallybadger.tbad down
 ```
 
+The first `tbad up` creates a `dev` User with a random password and writes it to
+`local/dev-credentials` (git-ignored). Dev `tbad` also has `create-admin` and
+`reset-password <username>`.
+
 Run frontend tests:
 
 ```bash
@@ -171,6 +175,11 @@ curl -fLO https://github.com/brettski74/TallyBadger/releases/latest/download/ins
 Before the first Release or to test a branch, download the same installer from
 `https://raw.githubusercontent.com/brettski74/TallyBadger/<branch>/install.sh`.
 
+The installer ends by creating the first admin User: it asks for a username
+(default `admin`, or `--admin-user NAME`) and a password of at least 12
+characters. With `--yes` it skips this; run `tbad create-admin` before signing in.
+Everyone must sign in; see [docs/authentication.md](docs/authentication.md).
+
 ### Configure an Instance
 
 The installer runs on Linux with Docker, the Docker Compose plugin, curl, and
@@ -214,7 +223,9 @@ they were deliberately stopped.
 | `tbad up` | Start the Instance's services |
 | `tbad down` | Stop and remove its containers (the database volume and backups stay) |
 | `tbad restart` | Restart its services |
-| `tbad status` | Show the Release, Instance name, health, certificate expiry and SHA-256 fingerprint (warning within 30 days of expiry), service states and newest Snapshot |
+| `tbad status` | Show the Release, Instance name, health, certificate expiry and SHA-256 fingerprint (warning within 30 days of expiry), whether any User exists, service states and newest Snapshot |
+| `tbad create-admin [--username NAME]` | Create a User (prompts for the password twice) |
+| `tbad reset-password <username>` | Set a temporary password, end the User's Sessions and make them choose a new one at sign-in |
 | `tbad logs [-f] [app\|db\|backup]` | Show recent logs for all services or one |
 | `tbad install` | Re-apply `.env` and start the Instance |
 | `tbad backup` | Take a `complete` Snapshot now |

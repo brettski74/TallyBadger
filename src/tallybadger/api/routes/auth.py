@@ -1,0 +1,101 @@
+"""Sign in, sign out, who am I, and change my password (#327)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel
+
+from tallybadger.auth.access import (
+    SESSION_COOKIE,
+    public,
+    refuse_cross_origin,
+    signed_in_password_due,
+)
+from tallybadger.auth.passwords import PasswordPolicyError
+from tallybadger.auth.service import (
+    ABSOLUTE_TIMEOUT,
+    AuthService,
+    SignedInUser,
+    WrongPasswordError,
+    get_auth_service,
+)
+from tallybadger.core.config import get_settings
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class Identity(BaseModel):
+    username: str
+    role: str | None
+    permissions: list[str]
+    must_change_password: bool
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/login", response_model=Identity, dependencies=[Depends(public)])
+def login(
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    auth: AuthService = Depends(get_auth_service),
+) -> dict:
+    refuse_cross_origin(request, required=False)
+    result = auth.login(
+        body.username,
+        body.password,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    if result is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
+    token, user = result
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(ABSOLUTE_TIMEOUT.total_seconds()),
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=get_settings().tls != "off",
+    )
+    return user.identity()
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    response: Response,
+    user: SignedInUser = Depends(signed_in_password_due),
+    auth: AuthService = Depends(get_auth_service),
+) -> Response:
+    auth.logout(user)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
+@router.get("/me", response_model=Identity)
+def me(user: SignedInUser = Depends(signed_in_password_due)) -> dict:
+    return user.identity()
+
+
+@router.post("/password", response_model=Identity)
+def change_password(
+    body: PasswordChangeRequest,
+    user: SignedInUser = Depends(signed_in_password_due),
+    auth: AuthService = Depends(get_auth_service),
+) -> dict:
+    try:
+        return auth.change_own_password(user, body.current_password, body.new_password).identity()
+    except WrongPasswordError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    except PasswordPolicyError as exc:
+        raise HTTPException(422, str(exc)) from exc

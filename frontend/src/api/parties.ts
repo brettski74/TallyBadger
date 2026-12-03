@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -77,7 +78,7 @@ export async function listPartiesRegister(params: PartyListParams = {}): Promise
   }
   const query = search.toString();
   const url = query ? `${getApiBase()}/parties?${query}` : `${getApiBase()}/parties`;
-  const response = await fetch(url);
+  const response = await apiFetch(url);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -112,7 +113,7 @@ function normalizeParty(row: Record<string, unknown>): Party {
 }
 
 export async function listPartySubtypeSuggestions(): Promise<string[]> {
-  const response = await fetch(`${getApiBase()}/parties/subtype-suggestions`);
+  const response = await apiFetch(`${getApiBase()}/parties/subtype-suggestions`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -124,7 +125,7 @@ export async function listPartySubtypeSuggestions(): Promise<string[]> {
 }
 
 export async function createParty(payload: PartyCreateInput): Promise<Party> {
-  const response = await fetch(`${getApiBase()}/parties`, {
+  const response = await apiFetch(`${getApiBase()}/parties`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -139,7 +140,7 @@ export async function createParty(payload: PartyCreateInput): Promise<Party> {
 }
 
 export async function updateParty(partyId: number, payload: PartyUpdateInput): Promise<Party> {
-  const response = await fetch(`${getApiBase()}/parties/${partyId}`, {
+  const response = await apiFetch(`${getApiBase()}/parties/${partyId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { ApiHttpError, readApiErrorMessage } from "./errors";
 
@@ -112,19 +113,19 @@ function messageFromExecuteErrorBody(body: unknown, status: number): string {
 }
 
 export async function listImportTemplates(): Promise<ImportTemplateSummary[]> {
-  const response = await fetch(`${getApiBase()}/import-templates`);
+  const response = await apiFetch(`${getApiBase()}/import-templates`);
   await throwIfNotOk(response);
   return response.json();
 }
 
 export async function getImportTemplate(templateId: number): Promise<ImportTemplate> {
-  const response = await fetch(`${getApiBase()}/import-templates/${templateId}`);
+  const response = await apiFetch(`${getApiBase()}/import-templates/${templateId}`);
   await throwIfNotOk(response);
   return response.json();
 }
 
 export async function createImportTemplate(payload: SaveImportTemplatePayload): Promise<ImportTemplate> {
-  const response = await fetch(`${getApiBase()}/import-templates`, {
+  const response = await apiFetch(`${getApiBase()}/import-templates`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -139,7 +140,7 @@ export async function patchImportTemplate(
   templateId: number,
   payload: Partial<SaveImportTemplatePayload>,
 ): Promise<ImportTemplate> {
-  const response = await fetch(`${getApiBase()}/import-templates/${templateId}`, {
+  const response = await apiFetch(`${getApiBase()}/import-templates/${templateId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -154,7 +155,7 @@ export async function executeCsvImport(payload: CsvImportExecutePayload): Promis
   const base = getApiBase();
   let response: Response;
   try {
-    response = await fetch(`${base}/imports/csv/execute`, {
+    response = await apiFetch(`${base}/imports/csv/execute`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

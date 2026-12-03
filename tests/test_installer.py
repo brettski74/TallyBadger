@@ -8,6 +8,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+ADMIN_ANSWERS = "\n" + "owner passphrase\n" * 2
+
+
 @pytest.fixture
 def stubs(tmp_path):
     bin_dir = tmp_path / "stubs"
@@ -25,6 +28,12 @@ case "$1" in
         esac ;;
     compose)
         case "$*" in
+            *"tallybadger-admin users-exist"*) echo "${TEST_USERS_EXIST:-no}" ;;
+            *"tallybadger-admin create-admin"*|*"tallybadger-admin reset-password"*)
+                IFS= read -r first; IFS= read -r second
+                printf '%s\n' "$first" >> "$TEST_DOCKER_LOG.passwords"
+                test "${#first}" -ge 12 && test "$first" = "$second" ||
+                    { echo 'Password must be at least 12 characters.' >&2; exit 2; } ;;
             *"tallybadger-backup once"*) echo 'Saved snapshot: tallybadger-complete-20260101-000000.tar.gz' ;;
             *"tallybadger.tls install"*)
                 test "${TEST_INSTALL_CERT_STATUS:-0}" = 0 ||
@@ -159,7 +168,7 @@ def test_shipped_tbad_without_an_instance_directory_refuses_to_run(owner):
 
 def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts):
     first = accounts("first")
-    result = first.install(answers="\n" * 9)
+    result = first.install(answers="\n" * 9 + ADMIN_ANSWERS)
     assert result.returncode == 0, result.stderr
     assert "https://localhost:9100" in result.stdout
     assert "Image tag or reference [20260101-1200]" in result.stderr
@@ -169,7 +178,7 @@ def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts)
     assert "TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:20260101-1200\n" in env
 
     second = accounts("second")
-    result = second.install(answers="\n" * 9, TEST_DOCKER_DIRS=str(first.home / "tallybadger-uat"))
+    result = second.install(answers="\n" * 9 + ADMIN_ANSWERS, TEST_DOCKER_DIRS=str(first.home / "tallybadger-uat"))
     assert result.returncode == 0, result.stderr
     assert "https://localhost:9110" in result.stdout
     assert "TALLYBADGER_BASE_PORT=9110\n" in (second.home / "tallybadger-uat" / ".env").read_text()
@@ -177,7 +186,7 @@ def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts)
 
 def test_install_asks_for_image_without_a_release(owner):
     result = owner.install("--kind", "uat", "--name", "UAT", "--base-port", "9100",
-                           "--dir", "uat", answers="pr-320\n" + "\n" * 4, release_tag="")
+                           "--dir", "uat", answers="pr-320\n" + "\n" * 4 + ADMIN_ANSWERS, release_tag="")
     assert result.returncode == 0, result.stderr
     assert "Image tag or reference: " in result.stderr
     env = (owner.home / "uat" / ".env").read_text()
@@ -431,3 +440,79 @@ def test_status_shows_certificate_expiry_and_fingerprint(owner):
     assert owner.install("--yes").returncode == 0
     status = owner.tbad("status")
     assert "Certificate expires: 2028-01-01 (in 400 days)\nCertificate SHA-256: AB:CD\n" in status.stdout
+
+
+FLAGS = ("--kind", "uat", "--name", "UAT", "--base-port", "9100", "--dir", "uat",
+         "--backup-dir", "backups", "--backup-time", "03:00", "--backup-retention-days", "30",
+         "--timezone", "UTC", "--image", "pr-2")
+
+
+def _admin_calls(account):
+    return [c for c in account.compose_calls() if "tallybadger-admin" in c and "users-exist" not in c]
+
+
+def test_install_creates_the_first_admin_and_asks_again_after_a_rejected_password(owner):
+    result = owner.install(*FLAGS, answers="\n" + "too short\n" * 2 + "owner passphrase\n" * 2)
+    assert result.returncode == 0, result.stderr
+    assert "Admin username [admin]: " in result.stderr
+    assert result.stderr.count("Password for admin (at least 12 characters): ") == 2
+    assert "Password must be at least 12 characters." in result.stderr
+    assert [c.split(" exec ")[1] for c in _admin_calls(owner)] == [
+        "-T app tallybadger-admin create-admin --username admin",
+    ] * 2
+    assert owner.docker_log.with_suffix(".log.passwords").read_text() == "too short\nowner passphrase\n"
+    assert "owner passphrase" not in result.stdout + result.stderr
+    assert "run tbad create-admin" not in result.stdout
+
+
+def test_install_admin_user_flag_presets_the_username(owner):
+    result = owner.install(*FLAGS, "--admin-user", "brett", answers="owner passphrase\n" * 2)
+    assert result.returncode == 0, result.stderr
+    assert "Admin username" not in result.stderr
+    assert _admin_calls(owner)[0].endswith("create-admin --username brett")
+
+
+def test_install_with_yes_skips_the_admin_and_says_how_to_create_one(owner):
+    result = owner.install("--yes")
+    assert result.returncode == 0, result.stderr
+    assert _admin_calls(owner) == []
+    assert "run tbad create-admin" in result.stdout
+
+
+@pytest.mark.parametrize("args,expected", [
+    (["create-admin"], "create-admin"),
+    (["create-admin", "--username", "brett"], "create-admin --username brett"),
+    (["reset-password", "brett"], "reset-password brett"),
+])
+def test_tbad_admin_commands_run_in_the_app_container(owner, args, expected):
+    assert owner.install("--yes").returncode == 0
+    owner.docker_log.write_text("")
+    run = subprocess.run([owner.tbad_path, *args], env=owner.env, text=True,
+                         capture_output=True, input="owner passphrase\n" * 2)
+    assert run.returncode == 0, run.stderr
+    assert owner.compose_calls()[0].endswith(f"exec -T app tallybadger-admin {expected}")
+
+
+@pytest.mark.parametrize("args", [["create-admin", "brett"], ["reset-password"], ["create-admin", "--force", "x"]])
+def test_tbad_admin_commands_reject_bad_arguments(owner, args):
+    assert owner.install("--yes").returncode == 0
+    run = owner.tbad(*args)
+    assert run.returncode == 2 and "Usage: tbad" in run.stderr
+    assert owner.compose_calls() == []
+
+
+@pytest.mark.parametrize("users,line", [("yes", "Users: yes"), ("no", "Users: none (run tbad create-admin)")])
+def test_status_reports_whether_any_user_exists(owner, users, line):
+    assert owner.install("--yes").returncode == 0
+    owner.env["TEST_USERS_EXIST"] = users
+    status = owner.tbad("status")
+    assert line in status.stdout.splitlines()
+
+
+@pytest.mark.parametrize("users,offered", [("no", True), ("yes", False)])
+def test_upgrade_says_to_create_an_admin_when_no_user_exists(owner, users, offered):
+    assert owner.install("--yes").returncode == 0
+    owner.env["TEST_USERS_EXIST"] = users
+    upgrade = owner.tbad("upgrade", "pr-2")
+    assert upgrade.returncode == 0, upgrade.stderr
+    assert ("No User exists yet: run tbad create-admin." in upgrade.stdout) is offered

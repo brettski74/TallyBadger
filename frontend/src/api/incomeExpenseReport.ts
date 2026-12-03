@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -53,7 +54,7 @@ function appendIncomeExpenseParams(q: URLSearchParams, p: FetchIncomeExpensePara
 export async function fetchIncomeExpenseReport(p: FetchIncomeExpenseParams): Promise<IncomeExpenseReport> {
   const q = new URLSearchParams();
   appendIncomeExpenseParams(q, p);
-  const r = await fetch(`${getApiBase()}/reports/income-expense?${q}`);
+  const r = await apiFetch(`${getApiBase()}/reports/income-expense?${q}`);
   if (!r.ok) {
     throw new Error(await readApiErrorMessage(r));
   }

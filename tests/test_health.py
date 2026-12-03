@@ -77,25 +77,33 @@ def test_built_ui_and_api_share_an_origin(tmp_path: Path) -> None:
     assert deployed.get("/unknown").status_code == 404
 
 
-def test_cors_preflight_for_frontend_origin(http_client: TestClient) -> None:
-    r = http_client.options(
-        "/accounts",
-        headers={
-            "Origin": "http://127.0.0.1:9080",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-    assert r.status_code == 200
-    assert r.headers["access-control-allow-origin"] == "http://127.0.0.1:9080"
+@pytest.fixture
+def settings_env(monkeypatch: pytest.MonkeyPatch):
+    def build(**env: str) -> TestClient:
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        get_settings.cache_clear()
+        return TestClient(create_app())
+
+    yield build
+    get_settings.cache_clear()
 
 
-def test_cors_preflight_for_ipv6_loopback_frontend_origin(http_client: TestClient) -> None:
-    r = http_client.options(
-        "/accounts",
-        headers={
-            "Origin": "http://[::1]:9080",
-            "Access-Control-Request-Method": "GET",
-        },
+@pytest.mark.parametrize("origin", ["http://127.0.0.1:9080", "http://[::1]:9080"])
+def test_dev_cors_preflight_allows_the_vite_origins(settings_env, origin: str) -> None:
+    client = settings_env(TALLYBADGER_TLS="off")
+    r = client.options(
+        "/accounts", headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
     )
     assert r.status_code == 200
-    assert r.headers["access-control-allow-origin"] == "http://[::1]:9080"
+    assert r.headers["access-control-allow-origin"] == origin
+
+
+@pytest.mark.parametrize("tls", ["native", "proxy"])
+def test_deployed_cors_allows_no_other_origins(settings_env, tls: str) -> None:
+    client = settings_env(TALLYBADGER_TLS=tls)
+    r = client.options(
+        "/accounts",
+        headers={"Origin": "http://127.0.0.1:9080", "Access-Control-Request-Method": "GET"},
+    )
+    assert "access-control-allow-origin" not in r.headers

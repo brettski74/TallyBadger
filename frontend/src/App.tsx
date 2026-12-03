@@ -15,6 +15,7 @@ import { CsvImportSection } from "./components/CsvImportSection";
 import { IncomeExpenseReportSection } from "./components/IncomeExpenseReportSection";
 import { BalanceSheetReportSection } from "./components/BalanceSheetReportSection";
 import { ChequesSection } from "./components/ChequesSection";
+import { UserMenu } from "./auth/UserMenu";
 
 type MainTab =
   | "accounts"
@@ -28,8 +29,22 @@ type MainTab =
   | "csv_import"
   | "reports";
 
+const MAIN_TABS: readonly MainTab[] = [
+  "accounts", "journal", "cheques", "parties", "accruals",
+  "configuration", "settlements", "import_rules", "csv_import", "reports",
+];
+
+/** The tab lives in the URL hash so a sign-in can return to it. */
+function tabFromLocation(): MainTab {
+  const hash = window.location.hash.replace(/^#/, "");
+  return (MAIN_TABS as readonly string[]).includes(hash) ? (hash as MainTab) : "accounts";
+}
+
 function App() {
-  const [tab, setTab] = useState<MainTab>("accounts");
+  const [tab, setTab] = useState<MainTab>(tabFromLocation);
+  useEffect(() => {
+    window.history.replaceState(null, "", `#${tab}`);
+  }, [tab]);
   const [journalEntriesPanelKey, setJournalEntriesPanelKey] = useState(0);
   const [journalInitialImportBasename, setJournalInitialImportBasename] = useState<
     string | undefined
@@ -119,6 +134,7 @@ function App() {
             {instance && instance !== "unavailable" && <p className="app-release">Release {instance.release}</p>}
           </div>
         </div>
+        <UserMenu />
         <nav className="app-nav" aria-label="Main">
           <button
             type="button"

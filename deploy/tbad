@@ -23,7 +23,7 @@ env_file="$bundle_dir/.env"
 tbad_path="$HOME/.local/bin/tbad"
 
 usage() {
-    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed}" >&2
+    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed|create-admin [--username NAME]|reset-password <username>}" >&2
     exit 2
 }
 
@@ -292,6 +292,47 @@ backup() {
     compose exec -T backup tallybadger-backup once
 }
 
+# Passwords are prompted for (hidden) when tbad runs on a terminal, else read as two lines on stdin.
+admin() {
+    if [ -t 0 ]; then
+        compose exec app tallybadger-admin "$@"
+    else
+        compose exec -T app tallybadger-admin "$@"
+    fi
+}
+
+create_admin() {
+    case "$#:${1-}" in
+        0:|2:--username) ;;
+        *) usage ;;
+    esac
+    admin create-admin "$@"
+}
+
+reset_password() {
+    admin reset-password "$1"
+}
+
+users_line() {
+    case "$(compose exec -T app tallybadger-admin users-exist 2>/dev/null || echo unknown)" in
+        yes) echo 'Users: yes' ;;
+        no) echo 'Users: none (run tbad create-admin)' ;;
+        *) echo 'Users: unknown' ;;
+    esac
+}
+
+offer_create_admin() {
+    [ "$(compose exec -T app tallybadger-admin users-exist 2>/dev/null || true)" = no ] || return 0
+    if [ -t 0 ]; then
+        printf 'No User exists yet. Create the first admin now? [Y/n] '
+        IFS= read -r answer || answer=n
+        case "$answer" in
+            ''|y|Y|yes) create_admin; return ;;
+        esac
+    fi
+    echo 'No User exists yet: run tbad create-admin.'
+}
+
 latest_prod_snapshot() (
     LC_ALL=C
     export LC_ALL
@@ -406,6 +447,7 @@ upgrade() {
         fi
         exit 1
     fi
+    offer_create_admin
 }
 
 status() {
@@ -432,6 +474,7 @@ print("Health:", health["status"])
     fi
     print_services
     printf 'Newest snapshot: %s\n' "$latest"
+    users_line
 }
 
 readable_file() {
@@ -472,7 +515,7 @@ install_cert() {
 
 case "$#:${1-}" in
     1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat) ;;
-    [123]:logs|[1234]:install-cert) ;;
+    [123]:logs|[1234]:install-cert|1:create-admin|3:create-admin|2:reset-password) ;;
     *) usage ;;
 esac
 
@@ -508,5 +551,7 @@ case "$cmd" in
     reset-uat) reset_uat "$@" ;;
     install-cert) install_cert "$@" ;;
     logs) logs "$@" ;;
+    create-admin) create_admin "$@" ;;
+    reset-password) reset_password "$@" ;;
     *) "$cmd" "$@" ;;
 esac

@@ -19,6 +19,7 @@ dependencies = [
   "python-datemath>=3.0",
   "fpdf2>=2.8",
   "cryptography>=42",
+  "argon2-cffi>=23.1",
 ]
 
 [project.optional-dependencies]
@@ -33,6 +34,7 @@ dev = [
 tallybadger-api = "tallybadger.main:run"
 tallybadger-migrate = "tallybadger.db_migrations:main"
 tallybadger-backup = "tallybadger.backup.runner:main"
+tallybadger-admin = "tallybadger.auth.admin_cli:main"
 tbad = "tallybadger.tbad:main"
 
 [tool.setuptools]

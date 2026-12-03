@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { ApiHttpError, messageFromErrorBody, readApiErrorMessage } from "./errors";
 
@@ -131,19 +132,19 @@ function normalizeStored(raw: CelRuleSetStored): CelRuleSetStored {
 }
 
 export async function listCelRuleSets(): Promise<CelRuleSetSummary[]> {
-  const response = await fetch(`${getApiBase()}/import-rules/cel/rule-sets`);
+  const response = await apiFetch(`${getApiBase()}/import-rules/cel/rule-sets`);
   await throwIfNotOk(response);
   return response.json();
 }
 
 export async function getCelRuleSet(ruleSetId: number): Promise<CelRuleSetStored> {
-  const response = await fetch(`${getApiBase()}/import-rules/cel/rule-sets/${ruleSetId}`);
+  const response = await apiFetch(`${getApiBase()}/import-rules/cel/rule-sets/${ruleSetId}`);
   await throwIfNotOk(response);
   return normalizeStored(await response.json());
 }
 
 export async function createCelRuleSet(payload: CreateCelRuleSetPayload): Promise<CelRuleSetStored> {
-  const response = await fetch(`${getApiBase()}/import-rules/cel/rule-sets`, {
+  const response = await apiFetch(`${getApiBase()}/import-rules/cel/rule-sets`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -156,7 +157,7 @@ export async function patchCelRuleSet(
   ruleSetId: number,
   payload: PatchCelRuleSetPayload,
 ): Promise<CelRuleSetStored> {
-  const response = await fetch(`${getApiBase()}/import-rules/cel/rule-sets/${ruleSetId}`, {
+  const response = await apiFetch(`${getApiBase()}/import-rules/cel/rule-sets/${ruleSetId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -166,7 +167,7 @@ export async function patchCelRuleSet(
 }
 
 export async function deleteCelRuleSet(ruleSetId: number): Promise<void> {
-  const response = await fetch(`${getApiBase()}/import-rules/cel/rule-sets/${ruleSetId}`, {
+  const response = await apiFetch(`${getApiBase()}/import-rules/cel/rule-sets/${ruleSetId}`, {
     method: "DELETE",
   });
   if (response.status === 204) {

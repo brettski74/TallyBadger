@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -42,7 +43,7 @@ export async function fetchAccountStatementReport(
 ): Promise<AccountStatementReport> {
   const q = new URLSearchParams();
   appendAccountStatementParams(q, p);
-  const r = await fetch(`${getApiBase()}/reports/account-statement?${q}`);
+  const r = await apiFetch(`${getApiBase()}/reports/account-statement?${q}`);
   if (!r.ok) {
     throw new Error(await readApiErrorMessage(r));
   }
