@@ -16,6 +16,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { useCan } from "../auth/permissions";
 
 interface ConfigurationSectionProps {
   accounts: Account[];
@@ -55,6 +56,9 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const settingsFormRef = useRef<HTMLFormElement>(null);
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
+  const can = useCan();
+  const canReadSettings = can("ledger-settings:read");
+  const canUpdateSettings = can("ledger-settings:update");
 
   function revertSettings() {
     setArId(arBaseline);
@@ -73,6 +77,7 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
   }
 
   useEffect(() => {
+    if (!canUpdateSettings) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       const saveChord =
         (e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
@@ -90,9 +95,10 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [arBaseline, apBaseline, urBaseline, prepaidBaseline, defaultCashBaseline, unallocDrBaseline, unallocCrBaseline, maxScannedPagesBaseline, scanDpiBaseline, scannerDeviceUriBaseline, pdfPageSizeBaseline]);
+  }, [arBaseline, apBaseline, urBaseline, prepaidBaseline, defaultCashBaseline, unallocDrBaseline, unallocCrBaseline, maxScannedPagesBaseline, scanDpiBaseline, scannerDeviceUriBaseline, pdfPageSizeBaseline, canUpdateSettings]);
 
   useEffect(() => {
+    if (!canReadSettings) return;
     async function loadSettings() {
       try {
         const settings = await getLedgerSettings();
@@ -143,7 +149,7 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
       }
     }
     void loadSettings();
-  }, []);
+  }, [canReadSettings]);
 
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
@@ -231,6 +237,8 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
   return (
     <section className="card journal-card-wide">
       <h2>Configuration</h2>
+      {canReadSettings && (
+      <>
       <p className="muted">
         Settlement workflow accounts (A/R, A/P, unearned revenue, prepaid expenses) and CSV import suspense
         buckets. Unallocated
@@ -370,6 +378,7 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
           <input type="number" min={1} value={scanDpi} onChange={(e) => setScanDpi(e.target.value)} />
         </label>
 
+        {canUpdateSettings && (
         <div className="form-actions-inline">
           <button
             type="submit"
@@ -390,6 +399,7 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
             Discard
           </button>
         </div>
+        )}
         {settingsErrors.map((message, index) => (
           <p key={`settings-error-${index}`} className="error-text" role="alert">
             {message}
@@ -401,7 +411,11 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
           </p>
         )}
       </form>
+      </>
+      )}
 
+      {(can("backup:export") || can("backup:import")) && (
+      <>
       <h3 className="config-subheading">Backup &amp; restore</h3>
       <p className="muted">
         Exports a versioned <strong>tar.gz</strong> of JSON table dumps (legacy <strong>.zip</strong> still
@@ -417,6 +431,7 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
         the download finishes or the server returns an error. Supported browsers stream the export directly to
         disk; others fall back to a conventional download.
       </p>
+      {can("backup:export") && (
       <label className="backup-export-scope">
         Export scope
         <select
@@ -429,7 +444,10 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
           <option value="financial">Financial — ledger, accrual plans, obligations, settlements</option>
         </select>
       </label>
+      )}
 
+      {can("backup:import") && (
+      <>
       <h3 className="config-subheading">Restore from backup</h3>
       <p className="muted">
         <strong>Duplicate / conflict policy</strong> (this request only): how to merge when the database
@@ -450,7 +468,10 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
           <option value="erase-reload">Erase + reload — truncate all app data tables, then load</option>
         </select>
       </label>
+      </>
+      )}
       <div className="backup-actions">
+        {can("backup:export") && (
         <button
           type="button"
           disabled={backupBusy}
@@ -473,6 +494,9 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
         >
           Download backup
         </button>
+        )}
+        {can("backup:import") && (
+        <>
         <input
           ref={restoreInputRef}
           type="file"
@@ -510,6 +534,8 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
         >
           Restore from backup…
         </button>
+        </>
+        )}
       </div>
       {backupError && (
         <p className="error" role="alert">
@@ -525,6 +551,8 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
         <p className="error-text" role="alert">
           {backupFormatWarning}
         </p>
+      )}
+      </>
       )}
     </section>
   );

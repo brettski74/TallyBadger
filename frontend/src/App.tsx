@@ -20,6 +20,7 @@ import { IncomeExpenseReportSection } from "./components/IncomeExpenseReportSect
 import { BalanceSheetReportSection } from "./components/BalanceSheetReportSection";
 import { ChequesSection } from "./components/ChequesSection";
 import { UserMenu } from "./auth/UserMenu";
+import { useCan } from "./auth/permissions";
 
 type MainTab =
   | "accounts"
@@ -38,14 +39,46 @@ const MAIN_TABS: readonly MainTab[] = [
   "configuration", "settlements", "import_rules", "csv_import", "reports",
 ];
 
+const TAB_LABELS: Record<MainTab, string> = {
+  accounts: "Accounts",
+  journal: "Journal entries",
+  cheques: "Cheques",
+  parties: "Parties",
+  accruals: "Accrual plans",
+  configuration: "Configuration",
+  settlements: "Settlements",
+  import_rules: "Import rules",
+  csv_import: "CSV import",
+  reports: "Reports",
+};
+
+/** A tab shows when the User holds any one of its Permissions. */
+const TAB_PERMISSIONS: Record<MainTab, readonly string[]> = {
+  accounts: ["accounts:read"],
+  journal: ["journal-entries:read"],
+  cheques: ["cheques:read"],
+  parties: ["parties:read"],
+  accruals: ["accrual-plans:read"],
+  configuration: [
+    "ledger-settings:read", "backup:export", "backup:import",
+    "users:manage", "roles:manage", "security-settings:read",
+  ],
+  settlements: ["settlements:create"],
+  import_rules: ["cel-rule-sets:read"],
+  csv_import: ["import-batches:read", "imports:execute"],
+  reports: ["reports:read"],
+};
+
 /** The tab lives in the URL hash so a sign-in can return to it. */
-function tabFromLocation(): MainTab {
+function tabFromLocation(visible: readonly MainTab[]): MainTab {
   const hash = window.location.hash.replace(/^#/, "");
-  return (MAIN_TABS as readonly string[]).includes(hash) ? (hash as MainTab) : "accounts";
+  return (visible as readonly string[]).includes(hash) ? (hash as MainTab) : (visible[0] ?? "accounts");
 }
 
 function App() {
-  const [tab, setTab] = useState<MainTab>(tabFromLocation);
+  const can = useCan();
+  const visibleTabs = MAIN_TABS.filter((t) => TAB_PERMISSIONS[t].some((p) => can(p)));
+  const [tab, setTab] = useState<MainTab>(() => tabFromLocation(visibleTabs));
   useEffect(() => {
     window.history.replaceState(null, "", `#${tab}`);
   }, [tab]);
@@ -59,11 +92,16 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [instance, setInstance] = useState<InstanceIdentity | "unavailable" | null>(null);
 
+  const canReadAccounts = can("accounts:read");
+  const canReadParties = can("parties:read");
   const loadAccounts = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [accountData, partyData] = await Promise.all([listAccounts(), listParties()]);
+      const [accountData, partyData] = await Promise.all([
+        canReadAccounts ? listAccounts() : [],
+        canReadParties ? listParties() : [],
+      ]);
       setAccounts(accountData);
       setParties(partyData);
     } catch (err) {
@@ -71,7 +109,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canReadAccounts, canReadParties]);
 
   useEffect(() => {
     void loadAccounts();
@@ -140,76 +178,16 @@ function App() {
         </div>
         <UserMenu />
         <nav className="app-nav" aria-label="Main">
-          <button
-            type="button"
-            className={tab === "accounts" ? "app-nav-active" : undefined}
-            onClick={() => setTab("accounts")}
-          >
-            Accounts
-          </button>
-          <button
-            type="button"
-            className={tab === "journal" ? "app-nav-active" : undefined}
-            onClick={() => setTab("journal")}
-          >
-            Journal entries
-          </button>
-          <button
-            type="button"
-            className={tab === "cheques" ? "app-nav-active" : undefined}
-            onClick={() => setTab("cheques")}
-          >
-            Cheques
-          </button>
-          <button
-            type="button"
-            className={tab === "parties" ? "app-nav-active" : undefined}
-            onClick={() => setTab("parties")}
-          >
-            Parties
-          </button>
-          <button
-            type="button"
-            className={tab === "accruals" ? "app-nav-active" : undefined}
-            onClick={() => setTab("accruals")}
-          >
-            Accrual plans
-          </button>
-          <button
-            type="button"
-            className={tab === "configuration" ? "app-nav-active" : undefined}
-            onClick={() => setTab("configuration")}
-          >
-            Configuration
-          </button>
-          <button
-            type="button"
-            className={tab === "settlements" ? "app-nav-active" : undefined}
-            onClick={() => setTab("settlements")}
-          >
-            Settlements
-          </button>
-          <button
-            type="button"
-            className={tab === "import_rules" ? "app-nav-active" : undefined}
-            onClick={() => setTab("import_rules")}
-          >
-            Import rules
-          </button>
-          <button
-            type="button"
-            className={tab === "csv_import" ? "app-nav-active" : undefined}
-            onClick={() => setTab("csv_import")}
-          >
-            CSV import
-          </button>
-          <button
-            type="button"
-            className={tab === "reports" ? "app-nav-active" : undefined}
-            onClick={() => setTab("reports")}
-          >
-            Reports
-          </button>
+          {visibleTabs.map((t) => (
+            <button
+              key={t}
+              type="button"
+              className={tab === t ? "app-nav-active" : undefined}
+              onClick={() => setTab(t)}
+            >
+              {TAB_LABELS[t]}
+            </button>
+          ))}
         </nav>
       </header>
 
@@ -246,10 +224,10 @@ function App() {
         {tab === "configuration" && (
           <>
             <ConfigurationSection accounts={accounts} />
-            <UsersSection />
-            <RolesSection />
-            <ApiKeysSection />
-            <SecuritySettingsSection />
+            {can("users:manage") && <UsersSection />}
+            {can("roles:manage") && <RolesSection />}
+            {can("users:manage", "api-keys:create") && <ApiKeysSection />}
+            {can("security-settings:read") && <SecuritySettingsSection />}
           </>
         )}
         {tab === "settlements" && <SettlementsSection accounts={accounts} parties={parties} />}

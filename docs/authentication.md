@@ -49,6 +49,8 @@ Each route declares exactly one requirement as a FastAPI dependency (`tallybadge
 
 A signed-in User or API key without the route's Permission gets 403 `{"detail": "Missing permission journal-entries:delete."}`; the UI shows that message.
 
+The UI reads `permissions` from `/auth/me` (`useCan` in `frontend/src/auth/permissions.ts`) and shows only what the User may do; the server still checks every request, so a page opened before a Role change still shows the 403 message. A tab shows with its resource's `read`: Settlements with `settlements:create`, CSV import with `import-batches:read` or `imports:execute`, and Configuration with any of `ledger-settings:read`, `backup:export`, `backup:import`, `users:manage`, `roles:manage` or `security-settings:read`. A tab the User can't see opens their first visible one instead. Inside a tab, create, edit (`update`) and delete controls and their keyboard shortcuts show only with that action; without `update`, rows offer View where the page has one. Configuration shows Users with `users:manage`, Roles with `roles:manage`, API keys with `users:manage` and `api-keys:create`, Security settings with `security-settings:read` (read-only without `security-settings:update`), ledger settings with `ledger-settings:read` (Save needs `update`), Download backup with `backup:export` and Restore from backup with `backup:import`. So a Viewer sees every readable tab with no write controls, and a Bookkeeper sees no Users, Roles, Security settings Save or Snapshot restore.
+
 A User whose password was reset (`must_change_password`) may only use `/auth/me`, `/auth/password`, `/auth/password-check` and `/auth/logout`; other routes answer 403 until they choose a new password.
 
 ## Roles and Permissions
@@ -159,7 +161,7 @@ Creating and revoking a key are logged with its name, its User and who acted, ne
 
 ### The System API key
 
-The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only and is further limited by the System Role, so it can call only `POST /backup/export`. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
+The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only and is further limited by the System Role, so it can call only `POST /backup/export`. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`, and the transitional `tallybadger.sh` that finishes upgrading an Instance installed before #322) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
 
 `tbad rotate-service-key` writes a new secret and recreates `app` and `backup`; the old secret stops working at once.
 
@@ -188,6 +190,6 @@ Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests must send an `
 | `tbad status` | Includes `Users: yes`/`no` |
 | `tbad rotate-service-key` | Replace the System API key and recreate `app` and `backup` |
 
-The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
+The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists; the transitional `tallybadger.sh` offers to run it when it finishes upgrading an Instance installed before #322. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
 
 The image command behind these is `tallybadger-admin`.

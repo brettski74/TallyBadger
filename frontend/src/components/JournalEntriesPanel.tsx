@@ -55,6 +55,7 @@ import { JournalEntryDateRangeFilter } from "./JournalEntryDateRangeFilter";
 import { JournalFilterMultiDropdown } from "./JournalFilterMultiDropdown";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { useCan } from "../auth/permissions";
 
 const PAGE_SIZE = 50;
 
@@ -254,6 +255,9 @@ export function JournalEntriesPanel({
   initialImportBasename,
   onInitialImportBasenameApplied,
 }: JournalEntriesPanelProps) {
+  const can = useCan();
+  const canCreate = can("journal-entries:create");
+  const canUpdate = can("journal-entries:update");
   const [view, setView] = useState<"list" | "form">("list");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [entries, setEntries] = useState<JournalEntryListItem[]>([]);
@@ -754,7 +758,7 @@ export function JournalEntriesPanel({
   }
 
   useJournalListNewShortcut({
-    listActive: view === "list" && accounts.length >= 2,
+    listActive: canCreate && view === "list" && accounts.length >= 2,
     onNew: () => void openCreate(),
   });
 
@@ -893,14 +897,16 @@ export function JournalEntriesPanel({
       <div className="journal-list-toolbar journal-list-toolbar-with-filters">
         <h2>Journal entries</h2>
         <div className="journal-filters-line">
-          <TableRowIconButton
-            type="button"
-            aria-label="Save current filter as preset"
-            title="Save current filter as preset"
-            onClick={openSaveDialog}
-          >
-            <Save size={18} strokeWidth={2} aria-hidden />
-          </TableRowIconButton>
+          {can("filter-presets:create") && (
+            <TableRowIconButton
+              type="button"
+              aria-label="Save current filter as preset"
+              title="Save current filter as preset"
+              onClick={openSaveDialog}
+            >
+              <Save size={18} strokeWidth={2} aria-hidden />
+            </TableRowIconButton>
+          )}
           <label className="journal-filter-slot journal-filter-slot-select">
           <span className="journal-filter-inline-label">Filter Preset</span>
           <select
@@ -1022,16 +1028,18 @@ export function JournalEntriesPanel({
           onChange={(patch) => updateFilter(patch)}
         />
         </div>
-        <TableRowIconButton
-          type="button"
-          onClick={() => void openCreate()}
-          disabled={accounts.length < 2}
-          title={newActionTooltip(isMac)}
-          aria-label={newEntityAriaLabel("Add Journal Entry", isMac)}
-          aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
-        >
-          <NotebookPen size={18} strokeWidth={2} aria-hidden />
-        </TableRowIconButton>
+        {canCreate && (
+          <TableRowIconButton
+            type="button"
+            onClick={() => void openCreate()}
+            disabled={accounts.length < 2}
+            title={newActionTooltip(isMac)}
+            aria-label={newEntityAriaLabel("Add Journal Entry", isMac)}
+            aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
+          >
+            <NotebookPen size={18} strokeWidth={2} aria-hidden />
+          </TableRowIconButton>
+        )}
       </div>
 
       {presetsError && (
@@ -1149,14 +1157,17 @@ export function JournalEntriesPanel({
                 <td className="journal-list-amount">{row.amount}</td>
                 <td>
                   <div className="journal-list-actions">
-                    <TableRowIconButton
-                      type="button"
-                      onClick={() => void openEdit(row.id)}
-                      title={`Edit journal entry: ${row.summary}`}
-                      aria-label={`Edit journal entry: ${row.summary}`}
-                    >
-                      <Pencil size={18} strokeWidth={2} aria-hidden />
-                    </TableRowIconButton>
+                    {canUpdate && (
+                      <TableRowIconButton
+                        type="button"
+                        onClick={() => void openEdit(row.id)}
+                        title={`Edit journal entry: ${row.summary}`}
+                        aria-label={`Edit journal entry: ${row.summary}`}
+                      >
+                        <Pencil size={18} strokeWidth={2} aria-hidden />
+                      </TableRowIconButton>
+                    )}
+                    {can("attachments:read") && (
                     <TableRowIconButton
                       type="button"
                       onClick={() => setAttachmentsEntryId(row.id)}
@@ -1165,6 +1176,7 @@ export function JournalEntriesPanel({
                     >
                       <Paperclip size={18} strokeWidth={2} aria-hidden />
                     </TableRowIconButton>
+                    )}
                   </div>
                 </td>
               </tr>

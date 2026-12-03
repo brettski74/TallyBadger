@@ -10,6 +10,10 @@ uat_release="pr-320"
 uat_image="$project:$uat_release"
 broken_tag="20261130-0500"
 broken_image="$project:$broken_tag"
+# The last commit before #322: its Instances are managed with tallybadger.sh, not tbad.
+legacy_commit="a4a6f7db916e7e8f9dc4d6c3993cd1ff4ab33979"
+legacy_release="20261129-0300"
+legacy_image="$project:$legacy_release"
 fixture_dir="$(mktemp -d)"
 database_url="postgresql://tallybadger:smoke@db:5432/tallybadger"
 instance_name="Image smoke test"
@@ -17,6 +21,7 @@ deploy_projects=("$project-prod" "$project-uat")
 # Each Instance runs under its own OS user account.
 prod_user="tbsmoke-prod-$$"
 uat_user="tbsmoke-uat-$$"
+legacy_user="tbsmoke-legacy-$$"
 
 as_user() {
   local user="$1"
@@ -77,7 +82,7 @@ cleanup() {
     docker logs "$project-failure" >&2 || true
   fi
   local user directory
-  for user in "$prod_user" "$uat_user"; do
+  for user in "$prod_user" "$uat_user" "$legacy_user"; do
     getent passwd "$user" >/dev/null || continue
     for directory in "$(home_of "$user")"/"$project"-*; do
       if sudo test -f "$directory/.env"; then
@@ -91,7 +96,7 @@ cleanup() {
   done
   docker rm -f -v "$project-app" "$project-failure" "$project-db" >/dev/null 2>&1 || true
   docker network rm "$project" >/dev/null 2>&1 || true
-  docker image rm "$image" "$upgrade_image" "$uat_image" "$broken_image" >/dev/null 2>&1 || true
+  docker image rm "$image" "$upgrade_image" "$uat_image" "$broken_image" "$legacy_image" >/dev/null 2>&1 || true
   rm -rf "$fixture_dir"
 }
 trap cleanup EXIT
@@ -615,3 +620,50 @@ fi
 read_env "$uat_dir" | grep -Fxq "TALLYBADGER_IMAGE=$uat_image"
 grep -Fq 'Pre-upgrade snapshot failed' "$fixture_dir/aborted-upgrade.err"
 echo "Two deployed Instances passed install, backup, pruning, UAT reset, upgrade, and status smoke tests."
+
+# A pre-#322 Instance upgrades with its own tallybadger.sh, then any command of the transitional
+# tallybadger.sh that upgrade copied in finishes the move to tbad.
+git cat-file -e "$legacy_commit^{commit}" 2>/dev/null ||
+  git fetch --quiet --depth 1 https://github.com/brettski74/TallyBadger.git "$legacy_commit"
+git archive "$legacy_commit" | docker build --build-arg "TALLYBADGER_RELEASE=$legacy_release" -t "$legacy_image" -
+git show "$legacy_commit:install.sh" > "$fixture_dir/legacy-install.sh"
+sudo useradd --create-home --groups docker --shell /bin/sh "$legacy_user"
+sudo chmod 755 "$(home_of "$legacy_user")"
+legacy_home="$(home_of "$legacy_user")"
+legacy_dir="$legacy_home/$project-legacy"
+legacy_tbad="$legacy_home/.local/bin/tbad"
+as_user "$legacy_user" sh "$fixture_dir/legacy-install.sh" --kind prod --name "Legacy smoke" --dir "$legacy_dir" \
+  --image "$legacy_image" --yes > /dev/null
+legacy_port="$(read_env "$legacy_dir" | sed -n 's/^TALLYBADGER_BASE_PORT=//p')"
+command curl -fsS "http://127.0.0.1:$legacy_port/accounts" -H 'Content-Type: application/json' \
+  --data '{"name":"Legacy account","type":"asset"}' > /dev/null
+as_user "$legacy_user" "$legacy_dir/tallybadger.sh" upgrade "$release"
+read_env "$legacy_dir" > "$fixture_dir/legacy.env"
+if grep -Eq '^TALLYBADGER_(TLS|TLS_SANS|SERVICE_API_KEY)=' "$fixture_dir/legacy.env"; then
+  echo "The old upgrade unexpectedly wrote a #322 setting." >&2
+  exit 1
+fi
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "https://127.0.0.1:$legacy_port/health" |
+  jq -e --arg release "$release" '.status == "ok" and .release == $release'
+sudo test -x "$legacy_dir/tallybadger.sh"
+test ! -e "$legacy_tbad"
+echo "The old tallybadger.sh upgraded a pre-#322 Instance, which serves HTTPS."
+
+finish_output="$(as_user "$legacy_user" "$legacy_dir/tallybadger.sh" status < /dev/null)"
+grep -Fxq 'No User exists yet: run tbad create-admin.' <<< "$finish_output"
+grep -Fq 'From now on, manage this Instance with tbad' <<< "$finish_output"
+assert_deploy_files "$image" "$legacy_dir" "$legacy_tbad"
+legacy_env="$(read_env "$legacy_dir")"
+head -n "$(wc -l < "$fixture_dir/legacy.env")" <<< "$legacy_env" | cmp - "$fixture_dir/legacy.env"
+grep -Fxq 'TALLYBADGER_TLS=native' <<< "$legacy_env"
+grep -Eq '^TALLYBADGER_SERVICE_API_KEY=tb_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$' <<< "$legacy_env"
+legacy_sans="$(sed -n "s/^TALLYBADGER_TLS_SANS='\\(.*\\)'$/\\1/p" <<< "$legacy_env")"
+[[ ",$legacy_sans," == ",$(hostname),"*",localhost,127.0.0.1,app," ]]
+served_certificate "127.0.0.1:$legacy_port" | grep -Fq "DNS:$(hostname),"
+test "$(sudo stat -c '%a %U' "$legacy_dir/tls/key.pem")" = "600 $legacy_user"
+test "$(sudo stat -c '%a %U' "$legacy_dir/.env")" = "600 $legacy_user"
+grep -Fxq "Release: $release" <<< "$(as_user "$legacy_user" "$legacy_tbad" status)"
+grep -q '^Saved snapshot: ' <<< "$(as_user "$legacy_user" "$legacy_tbad" backup)"
+test "$(deploy_compose "$legacy_dir" exec -T db psql -U tallybadger -d tallybadger -tAc \
+  "SELECT count(*) FROM accounts WHERE name = 'Legacy account'")" = 1
+echo "tallybadger.sh finished the upgrade: tbad, service key and TLS SANs are in place."

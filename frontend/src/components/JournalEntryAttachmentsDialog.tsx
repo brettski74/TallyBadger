@@ -16,6 +16,7 @@ import {
 import { getLedgerSettings } from "../api/settlements";
 import { ScanDialog } from "./ScanDialog";
 import { AuditLine } from "./AuditLine";
+import { useCan } from "../auth/permissions";
 
 const UNLINK_CONFIRM =
   "Remove this attachment from the journal entry? The file may be deleted from storage if nothing else references it.";
@@ -32,6 +33,8 @@ export interface JournalEntryAttachmentsDialogProps {
 export function JournalEntryAttachmentsDialog({ entryId, onDismiss }: JournalEntryAttachmentsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const can = useCan();
+  const canCreate = can("attachments:create");
 
   const [items, setItems] = useState<JournalEntryAttachmentOut[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -317,8 +320,11 @@ export function JournalEntryAttachmentsDialog({ entryId, onDismiss }: JournalEnt
               </p>
             )}
 
+            {canCreate && (
+            <>
             <div className="attachments-add-actions">
               <h3 className="attachments-section-title">Add attachment</h3>
+              {can("scanner:use") && (
               <button
                 type="button"
                 className="button-secondary attachments-scan-button"
@@ -329,6 +335,7 @@ export function JournalEntryAttachmentsDialog({ entryId, onDismiss }: JournalEnt
                 <FileScan aria-hidden size={18} />
                 Scan
               </button>
+              )}
             </div>
 
             <form className="attachments-upload-form" onSubmit={(e) => void handleUpload(e)}>
@@ -387,6 +394,8 @@ export function JournalEntryAttachmentsDialog({ entryId, onDismiss }: JournalEnt
                 {uploading ? "Uploading…" : "Upload"}
               </button>
             </form>
+            </>
+            )}
 
             <h3 className="attachments-section-title">Attached files</h3>
             {listLoading && items === null && <p>Loading…</p>}
@@ -436,9 +445,11 @@ export function JournalEntryAttachmentsDialog({ entryId, onDismiss }: JournalEnt
                               {previewLoadingId === att.id ? "Loading…" : "View"}
                             </button>
                           )}
-                          <button type="button" className="button-link" onClick={() => handleRemoveClick(att)}>
-                            Remove
-                          </button>
+                          {can("attachments:delete") && (
+                            <button type="button" className="button-link" onClick={() => handleRemoveClick(att)}>
+                              Remove
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

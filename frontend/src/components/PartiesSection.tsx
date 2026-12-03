@@ -47,6 +47,7 @@ import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./Regis
 import { SubtypeCombobox } from "./SubtypeCombobox";
 import { TableRowIconButton } from "./TableRowIconButton";
 import { AuditLine } from "./AuditLine";
+import { useCan } from "../auth/permissions";
 
 const PARTY_ROLES: PartyRole[] = ["customer", "vendor", "both", "other"];
 
@@ -143,6 +144,9 @@ interface PartiesSectionProps {
 }
 
 export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: PartiesSectionProps) {
+  const can = useCan();
+  const canCreate = can("parties:create");
+  const canUpdate = can("parties:update");
   const [registerRows, setRegisterRows] = useState<Party[]>([]);
   const [registerLoading, setRegisterLoading] = useState(true);
   const [registerError, setRegisterError] = useState<string | null>(null);
@@ -429,7 +433,7 @@ export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: Par
     requestViewClose: closeViewDialog,
     escapeActive: modalOpen,
     requestNew: openCreateDialog,
-    newShortcutActive: !modalOpen,
+    newShortcutActive: canCreate && !modalOpen,
   });
 
   async function patchPartyActive(party: Party, nextActive: boolean) {
@@ -820,15 +824,17 @@ export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: Par
             >
               <RefreshCcw size={18} strokeWidth={2} aria-hidden />
             </TableRowIconButton>
-            <TableRowIconButton
-              type="button"
-              aria-label={newEntityAriaLabel("New party", isMac)}
-              title={newActionTooltip(isMac)}
-              aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
-              onClick={openCreateDialog}
-            >
-              <FilePlus2 size={18} strokeWidth={2} aria-hidden />
-            </TableRowIconButton>
+            {canCreate && (
+              <TableRowIconButton
+                type="button"
+                aria-label={newEntityAriaLabel("New party", isMac)}
+                title={newActionTooltip(isMac)}
+                aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
+                onClick={openCreateDialog}
+              >
+                <FilePlus2 size={18} strokeWidth={2} aria-hidden />
+              </TableRowIconButton>
+            )}
           </div>
         </div>
         <p className="muted">Filter by name (regex), active status, role, or subtype.</p>
@@ -949,7 +955,7 @@ export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: Par
                           role="group"
                           aria-label={`Actions for party ${party.name}`}
                         >
-                          {party.is_active ? (
+                          {party.is_active && canUpdate ? (
                             <>
                               <TableRowIconButton
                                 aria-label={`Edit party ${party.name}`}
@@ -987,6 +993,7 @@ export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: Par
                               >
                                 <Eye size={18} strokeWidth={2} aria-hidden />
                               </TableRowIconButton>
+                              {canUpdate && (
                               <TableRowIconButton
                                 aria-label={`Reactivate party ${party.name}`}
                                 title={`Reactivate party ${party.name}`}
@@ -998,6 +1005,7 @@ export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: Par
                               >
                                 <SquareCheckBig size={18} strokeWidth={2} aria-hidden />
                               </TableRowIconButton>
+                              )}
                             </>
                           )}
                         </div>
