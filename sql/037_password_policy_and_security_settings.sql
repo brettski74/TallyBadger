@@ -34,5 +34,5 @@ FROM users u
 WHERE u.password_hash IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM user_password_history h WHERE h.user_id = u.id);
 
-INSERT INTO schema_migrations (version) VALUES ('036_password_policy_and_security_settings')
+INSERT INTO schema_migrations (version) VALUES ('037_password_policy_and_security_settings')
 ON CONFLICT DO NOTHING;

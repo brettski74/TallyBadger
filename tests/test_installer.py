@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 
 import pytest
@@ -516,3 +518,55 @@ def test_upgrade_says_to_create_an_admin_when_no_user_exists(owner, users, offer
     upgrade = owner.tbad("upgrade", "pr-2")
     assert upgrade.returncode == 0, upgrade.stderr
     assert ("No User exists yet: run tbad create-admin." in upgrade.stdout) is offered
+
+
+SERVICE_KEY = re.compile(r"^TALLYBADGER_SERVICE_API_KEY=(tb_[0-9a-f]{16}_[A-Za-z0-9_-]{43})$", re.M)
+
+
+def service_keys(account):
+    return SERVICE_KEY.findall(instance_env(account).read_text())
+
+
+def test_install_generates_a_service_api_key_that_restarts_keep(owner):
+    assert owner.install("--yes").returncode == 0
+    [key] = service_keys(owner)
+    assert stat.S_IMODE(instance_env(owner).stat().st_mode) == 0o600
+
+    for args in (["restart"], ["up"]):
+        assert owner.tbad(*args).returncode == 0
+    assert service_keys(owner) == [key]
+
+
+def test_up_adds_a_service_api_key_an_older_instance_lacks(owner):
+    assert owner.install("--yes").returncode == 0
+    env = instance_env(owner)
+    env.write_text(SERVICE_KEY.sub("", env.read_text()))
+    assert service_keys(owner) == []
+
+    run = owner.tbad("up")
+    assert run.returncode == 0, run.stderr
+    assert len(service_keys(owner)) == 1
+
+
+def test_rotate_service_key_writes_a_new_secret_and_recreates_app_and_backup(owner):
+    assert owner.install("--yes").returncode == 0
+    [old] = service_keys(owner)
+    directory = owner.home / "tallybadger-uat"
+
+    run = owner.tbad("rotate-service-key")
+    assert run.returncode == 0, run.stderr
+    [new] = service_keys(owner)
+    assert new != old and new.split("_")[1] != old.split("_")[1]
+    assert old not in run.stdout + run.stderr and new not in run.stdout + run.stderr
+    assert stat.S_IMODE(instance_env(owner).stat().st_mode) == 0o600
+    compose = (f"compose --project-directory {directory} --env-file {directory}/.env "
+               f"-f {directory}/compose.yml")
+    assert owner.compose_calls() == [
+        f"{compose} up -d --wait --wait-timeout 120 --force-recreate app backup",
+    ]
+
+
+def test_rotate_service_key_takes_no_arguments(owner):
+    assert owner.install("--yes").returncode == 0
+    run = owner.tbad("rotate-service-key", "now")
+    assert run.returncode == 2 and "rotate-service-key" in run.stderr

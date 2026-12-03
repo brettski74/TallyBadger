@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tallybadger.core.timezone import configure_connection_timezone
-from tallybadger.auth.access import signed_in, signed_in_password_due
+from tallybadger.auth.access import backup_export, signed_in, signed_in_password_due
 from tallybadger.auth.service import SignedInUser
 from tallybadger.main import app
 
@@ -67,7 +67,7 @@ SIGNED_IN_USER = SignedInUser(user_id=0, username="tester", must_change_password
 
 def sign_in_as_test_user(target) -> None:
     """Make every request to ``target`` act as ``SIGNED_IN_USER``."""
-    for requirement in (signed_in, signed_in_password_due):
+    for requirement in (signed_in, signed_in_password_due, backup_export):
         target.dependency_overrides[requirement] = lambda: SIGNED_IN_USER
 
 

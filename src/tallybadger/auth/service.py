@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
+from tallybadger.auth.api_keys import ApiKeySecretError, parse_secret
 from tallybadger.auth.passwords import (
     PasswordPolicyError,
     hash_password,
@@ -33,6 +34,8 @@ from tallybadger.db import get_connection
 logger = logging.getLogger("tallybadger.auth")
 
 SYSTEM_USERNAME = "system"
+SYSTEM_KEY_NAME = "System API key"
+SYSTEM_KEY_PERMISSIONS = ("backup:export",)
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
 
 
@@ -76,6 +79,8 @@ class SignedInUser:
     username: str
     must_change_password: bool
     session_token_hash: bytes | None = None
+    api_key_permissions: frozenset[str] | None = None
+    """Set when the request carried an API key instead of a Session cookie."""
 
     def identity(self) -> dict:
         """The /auth/me and /auth/login response; Roles arrive in #331."""
@@ -302,61 +307,8 @@ class AuthService:
         logger.info("User %s changed their password", user.username)
         return SignedInUser(user.user_id, user.username, False, user.session_token_hash)
 
-    def _write_password(self, conn: Connection, user_id: int, username: str, password: str,
-                        now: datetime, *, must_change: bool) -> None:
-        settings = load_security_settings(conn)
-        self._enforce(conn, settings, user_id, username, password)
-        password_hash = hash_password(password)
-        conn.execute(
-            """
-            UPDATE users SET password_hash = %s, must_change_password = %s,
-                             password_changed_at = %s, updated_at = %s
-            WHERE id = %s
-            """,
-            (password_hash, must_change, now, now, user_id),
-        )
-        self._remember(conn, settings, user_id, password_hash, now)
-
-    def _check(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
-               username: str, password: str) -> PasswordCheck:
-        history: list[str] = []
-        if user_id is not None and settings.password_history > 0:
-            history = [_first(r) for r in conn.execute(
-                """
-                SELECT password_hash FROM user_password_history WHERE user_id = %s
-                ORDER BY created_at DESC, id DESC LIMIT %s
-                """,
-                (user_id, settings.password_history),
-            ).fetchall()]
-        instance = self._instance_name if self._instance_name is not None else get_settings().instance_name
-        return check_password(
-            password, settings.policy,
-            user_inputs=[username.strip().lower(), instance, INSTANCE_USER_INPUT],
-            history_hashes=history,
-        )
-
-    def _enforce(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
-                 username: str, password: str) -> None:
-        result = self._check(conn, settings, user_id, username, password)
-        if not result.acceptable:
-            raise PasswordPolicyError(result.failure)
-
-    def _remember(self, conn: Connection, settings: SecuritySettings, user_id: int,
-                  password_hash: str, now: datetime) -> None:
-        """Add the new current password to the User's history and keep only the last N."""
-        conn.execute(
-            "INSERT INTO user_password_history (user_id, password_hash, created_at) VALUES (%s, %s, %s)",
-            (user_id, password_hash, now),
-        )
-        conn.execute(
-            """
-            DELETE FROM user_password_history WHERE user_id = %s AND id NOT IN (
-              SELECT id FROM user_password_history WHERE user_id = %s
-              ORDER BY created_at DESC, id DESC LIMIT %s)
-            """,
-            (user_id, user_id, settings.password_history),
-        )
-
+SYSTEM_KEY_NAME = "System API key"
+SYSTEM_KEY_PERMISSIONS = ("backup:export",)
     def _user_id(self, conn: Connection, username: str) -> int:
         name = username.strip().lower()
         row = conn.execute(

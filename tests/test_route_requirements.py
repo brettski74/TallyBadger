@@ -10,7 +10,13 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
-from tallybadger.auth.access import Requirement, public, signed_in, signed_in_password_due
+from tallybadger.auth.access import (
+    Requirement,
+    backup_export,
+    public,
+    signed_in,
+    signed_in_password_due,
+)
 from tallybadger.auth.service import get_auth_service
 from tallybadger.main import create_app
 
@@ -27,6 +33,7 @@ EXPECTED = {
     ("POST", "/auth/password"): signed_in_password_due,
     ("POST", "/auth/password-check"): signed_in_password_due,
     ("POST", "/auth/logout"): signed_in_password_due,
+    ("POST", "/backup/export"): backup_export,
 }
 STATIC_MOUNTS = {"/assets"}
 
