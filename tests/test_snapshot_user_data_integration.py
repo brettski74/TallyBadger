@@ -259,6 +259,45 @@ def _with_rows(archive: bytes, member: str, rows: list[dict]) -> bytes:
     return _repack(archive, **{member.replace(".", "_"): json.dumps(envelope).encode()})
 
 
+def test_built_in_roles_restore_by_name_when_ids_differ(integration_db_url: str, auth: AuthService) -> None:
+    _seed_user_data(auth, integration_db_url)
+    archive = _export(integration_db_url, "complete")
+    users = _rows(archive, "users.json")
+    bob = next(u for u in users if u["username"] == "bob")
+    assert bob["role"] == "Bookkeeper"
+    bob["role_id"] = 9999  # the source Instance's Bookkeeper id
+    archive = _with_rows(archive, "users.json", users)
+
+    _import(integration_db_url, archive, restore_mode="erase-reload")
+
+    with _connect(integration_db_url) as conn:
+        role = conn.execute(
+            "SELECT r.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.username = 'bob'"
+        ).fetchone()
+    assert role["name"] == "Bookkeeper"
+
+
+def test_a_legacy_users_row_without_a_role_name_maps_seed_ids_by_name(
+    integration_db_url: str, auth: AuthService,
+) -> None:
+    _seed_user_data(auth, integration_db_url)
+    archive = _export(integration_db_url, "complete")
+    users = _rows(archive, "users.json")
+    for user in users:
+        user.pop("role")
+    bob = next(u for u in users if u["username"] == "bob")
+    bob["role_id"] = 2  # migration 038 seeded Bookkeeper second
+    archive = _with_rows(archive, "users.json", users)
+
+    _import(integration_db_url, archive, restore_mode="erase-reload")
+
+    with _connect(integration_db_url) as conn:
+        role = conn.execute(
+            "SELECT r.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.username = 'bob'"
+        ).fetchone()
+    assert role["name"] == "Bookkeeper"
+
+
 def _change_target_user_data(auth: AuthService) -> None:
     auth.create_user("dave", PASSWORD)
     auth.update_security_settings(password_min_length=20)
