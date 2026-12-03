@@ -1,6 +1,6 @@
 # Authentication
 
-People sign in with a username and password; the app then knows which **User** makes each request. Roles, API keys and audit attribution build on this later (spec [#322](https://github.com/brettski74/TallyBadger/issues/322)); for now every signed-in User can do everything.
+People sign in with a username and password; the app then knows which **User** makes each request. Programs such as the nightly backup use an **API key** instead (below). Roles, User API keys and audit attribution build on this later (spec [#322](https://github.com/brettski74/TallyBadger/issues/322)); for now every signed-in User can do everything.
 
 ## Users
 
@@ -25,9 +25,23 @@ Without a live Session every other route answers 401 `{"detail": "Sign in requir
 
 ## Route access
 
-Each route declares exactly one requirement as a FastAPI dependency (`tallybadger.auth.access`): `public` (`/health`, `/auth/login`, the static UI) or `signed_in`. `tests/test_route_requirements.py` walks every route and fails when one has none, or more than one.
+Each route declares exactly one requirement as a FastAPI dependency (`tallybadger.auth.access`): `public` (`/health`, `/auth/login`, the static UI), `signed_in`, or `backup_export` (`POST /backup/export`: a signed-in User or an API key with `backup:export`). `tests/test_route_requirements.py` walks every route and fails when one has none, or more than one.
 
 A User whose password was reset (`must_change_password`) may only use `/auth/me`, `/auth/password` and `/auth/logout`; other routes answer 403 until they choose a new password.
+
+## API keys
+
+A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<random>`: 16 hex digits naming the key, then 43 base64url characters (32 random bytes). The database keeps only the SHA-256 of the whole secret, looked up by key id and compared in constant time, with the owning User, a name, its Permissions, and `expires_at`, `last_used_at` (written at most once a minute) and `revoked_at`. API keys are never in Snapshots.
+
+- An unknown, malformed, revoked or expired key, or one whose User is inactive, answers 401 `{"detail": "Invalid API key: unknown, revoked or expired."}`.
+- A Bearer request never reads or sets the Session cookie, never creates a Session and skips the cross-site check below. API keys cannot sign in at `/auth/login`.
+- A key may call only routes whose requirement names a Permission it carries; every other route answers 403 `API key refused: <method> <path> needs a signed-in User.`. Until Roles arrive (#331) the only such route is `POST /backup/export` (`backup:export`).
+
+### The System API key
+
+The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
+
+`tbad rotate-service-key` writes a new secret and recreates `app` and `backup`; the old secret stops working at once.
 
 ## Cross-site requests
 
@@ -40,6 +54,7 @@ Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests must send an `
 | `tbad create-admin [--username NAME]` | Create a User; the password is asked twice (hidden on a terminal, two lines on stdin otherwise) |
 | `tbad reset-password <username>` | Set a temporary password, end the User's Sessions and require a new password at sign-in |
 | `tbad status` | Includes `Users: yes`/`no` |
+| `tbad rotate-service-key` | Replace the System API key and recreate `app` and `backup` |
 
 The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
 

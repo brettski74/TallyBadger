@@ -51,9 +51,9 @@ curl() {
   command curl --insecure "$@"
 }
 
-# Snapshot export and import need a signed-in User until the backup service gets the
-# System API key (#328); the Snapshot steps below wait for that.
-snapshots_authenticate=false
+# The backup service exports with the System API key (#328). reset-uat still imports over
+# HTTP without a credential until it runs in-process in the app container (#336).
+reset_uat_in_process=false
 smoke_password='smoke passphrase 1'
 
 # api URL [curl args...]: a signed-in request with that Instance's cookie jar and Origin.
@@ -363,9 +363,6 @@ for kind in prod uat; do
   '
   api "https://127.0.0.1:${!port_var}/accounts" | jq -e 'type == "array"'
 
-  if ! "$snapshots_authenticate"; then
-    continue
-  fi
   expired_snapshot="$backup_dir/tallybadger-complete-20200101-020000.tar.gz"
   unrelated_file="$backup_dir/keep-me.txt"
   as_user "$user" sh -ec 'printf expired > "$1"; printf keep > "$2"; touch -d "45 days ago" "$1" "$2"' \
@@ -389,10 +386,37 @@ for kind in prod uat; do
   fi
 done
 
-if "$snapshots_authenticate"; then
 deploy_compose "$prod_dir" exec -T backup touch -d '1 day ago' "/backups/${prod_snapshot##*/}"
 create_account "$prod_url" "Second Prod account"
 prod_tbad backup
+
+service_key() {
+  read_env "$1" | sed -n 's/^TALLYBADGER_SERVICE_API_KEY=//p'
+}
+
+# url key [curl args...]: the HTTP status of a Bearer request (POST Snapshot export by default).
+bearer_status() {
+  local url="$1" key="$2"
+  shift 2
+  curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "${@:--XPOST}" "$url"
+}
+
+old_key="$(service_key "$prod_dir")"
+test -n "$old_key"
+export_url="$prod_url/backup/export?export_type=configuration"
+test "$(bearer_status "$export_url" "$old_key")" = 200
+test "$(bearer_status "$prod_url/accounts" "$old_key" -XGET)" = 403
+test "$(bearer_status "$prod_url/backup/import" "$old_key")" = 403
+prod_tbad rotate-service-key
+new_key="$(service_key "$prod_dir")"
+test -n "$new_key" && test "$new_key" != "$old_key"
+test "$(bearer_status "$export_url" "$old_key")" = 401
+test "$(bearer_status "$export_url" "$new_key")" = 200
+prod_tbad backup | grep -Fq 'Saved snapshot: '
+test "$(sudo stat -c '%a %U' "$prod_env")" = "600 $prod_user"
+echo "The backup service exported with the System API key, which rotate-service-key replaced."
+
+if "$reset_uat_in_process"; then
 as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_PROD_BACKUP_DIR=%s\n" "$2" >> "$1"' sh "$uat_env" "$prod_dir/backups"
 
 uat_tbad reset-uat "$prod_snapshot"
@@ -504,9 +528,7 @@ as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_TLS=proxy\n" >> "$1"' sh "$uat_
 uat_tbad up
 test "$(docker port "$(deploy_compose "$uat_dir" ps -q app)" 8080/tcp)" = "127.0.0.1:$uat_port"
 command curl -fsS "http://127.0.0.1:$uat_port/health" | jq -e '.status == "ok"'
-if "$snapshots_authenticate"; then
-  uat_tbad backup | grep -Fq 'Saved snapshot: '
-fi
+uat_tbad backup | grep -Fq 'Saved snapshot: '
 as_user "$uat_user" sed -i 's/^TALLYBADGER_TLS=proxy$/TALLYBADGER_TLS=off/' "$uat_env"
 if uat_tbad up 2> "$fixture_dir/tls-off.err"; then
   echo "tbad unexpectedly accepted TALLYBADGER_TLS=off." >&2
@@ -518,7 +540,6 @@ uat_tbad up
 curl -fsS "$uat_url/health" | jq -e '.status == "ok"'
 echo "proxy mode published plain HTTP on 127.0.0.1 only; off was refused."
 
-if "$snapshots_authenticate"; then
 prod_backup_dir="$prod_dir/backups"
 prod_password="$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
 shopt -s nullglob
@@ -580,7 +601,6 @@ test -f "$failed_snapshot"
 tar -xzOf "$failed_snapshot" metadata.json | jq -e '.export_type == "complete"'
 grep -Fq "Upgrade to $broken_image failed" "$fixture_dir/failed-upgrade.err"
 grep -Fq "$failed_snapshot" "$fixture_dir/failed-upgrade.err"
-fi
 
 deploy_compose "$uat_dir" stop app
 if uat_tbad status > "$fixture_dir/stopped-status"; then

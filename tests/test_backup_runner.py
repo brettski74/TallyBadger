@@ -43,14 +43,19 @@ def _make_fake_targz() -> bytes:
     return buf.getvalue()
 
 
+API_KEY = "tb_0123456789abcdef_" + "k" * 43
+
+
 class _StubServer:
     def __init__(self, handler: Callable[[BaseHTTPRequestHandler], None], tls_dir: Path | None = None) -> None:
         self.requests: list[tuple[str, str]] = []
+        self.authorization: list[str | None] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 outer.requests.append(("POST", self.path))
+                outer.authorization.append(self.headers.get("Authorization"))
                 handler(self)
 
             def log_message(self, format: str, *args: object) -> None:  # noqa: A002
@@ -96,9 +101,10 @@ def test_take_snapshot_streams_complete_archive_to_backup_dir(tmp_path: Path) ->
 
     fixed_now = datetime(2026, 11, 30, 2, 0, 5, tzinfo=timezone.utc)
     with _StubServer(handle) as server:
-        created = take_snapshot(server.base_url, tmp_path, now=fixed_now)
+        created = take_snapshot(server.base_url, tmp_path, api_key=API_KEY, now=fixed_now)
 
     assert server.requests == [("POST", "/backup/export?export_type=complete")]
+    assert server.authorization == [f"Bearer {API_KEY}"]
     assert created.parent == tmp_path
     assert created.name == "tallybadger-complete-20261130-020005.tar.gz"
     assert created.read_bytes() == archive_bytes
@@ -118,7 +124,7 @@ def test_take_snapshot_uses_https_without_verifying_the_instance_certificate(tmp
     backups.mkdir()
     with _StubServer(handle, tls_dir=tmp_path / "tls") as server:
         assert server.base_url.startswith("https://")
-        created = take_snapshot(server.base_url, backups)
+        created = take_snapshot(server.base_url, backups, api_key=API_KEY)
 
     assert created.read_bytes() == archive_bytes
 
@@ -134,7 +140,7 @@ def test_take_snapshot_cleans_up_temp_file_on_http_error(tmp_path: Path) -> None
 
     with _StubServer(handle) as server:
         with pytest.raises(BackupRunnerError, match="500"):
-            take_snapshot(server.base_url, tmp_path)
+            take_snapshot(server.base_url, tmp_path, api_key=API_KEY)
 
     assert list(tmp_path.iterdir()) == []
 
@@ -150,7 +156,7 @@ def test_take_snapshot_rejects_non_gzip_response_and_leaves_no_file(tmp_path: Pa
 
     with _StubServer(handle) as server:
         with pytest.raises(BackupRunnerError, match="gzip"):
-            take_snapshot(server.base_url, tmp_path)
+            take_snapshot(server.base_url, tmp_path, api_key=API_KEY)
 
     assert list(tmp_path.iterdir()) == []
 
@@ -167,8 +173,8 @@ def test_take_snapshot_disambiguates_same_second_filename(tmp_path: Path) -> Non
 
     fixed_now = datetime(2026, 11, 30, 2, 0, 5, tzinfo=timezone.utc)
     with _StubServer(handle) as server:
-        first = take_snapshot(server.base_url, tmp_path, now=fixed_now)
-        second = take_snapshot(server.base_url, tmp_path, now=fixed_now)
+        first = take_snapshot(server.base_url, tmp_path, api_key=API_KEY, now=fixed_now)
+        second = take_snapshot(server.base_url, tmp_path, api_key=API_KEY, now=fixed_now)
 
     assert first.name == "tallybadger-complete-20261130-020005.tar.gz"
     assert second.name == "tallybadger-complete-20261130-020005-1.tar.gz"
@@ -213,7 +219,7 @@ def test_run_backup_once_does_not_prune_when_export_fails(tmp_path: Path) -> Non
 
     with _StubServer(handle) as server:
         with pytest.raises(BackupRunnerError):
-            run_backup_once(server.base_url, tmp_path, retention_days=30)
+            run_backup_once(server.base_url, tmp_path, retention_days=30, api_key=API_KEY)
 
     assert expired.exists()
 
@@ -233,7 +239,7 @@ def test_run_backup_once_keeps_new_snapshot_even_with_zero_retention_days(tmp_pa
         req.wfile.write(archive_bytes)
 
     with _StubServer(handle) as server:
-        created, pruned = run_backup_once(server.base_url, tmp_path, retention_days=0)
+        created, pruned = run_backup_once(server.base_url, tmp_path, retention_days=0, api_key=API_KEY)
 
     assert created.exists()
     assert pruned == [expired]
@@ -306,6 +312,7 @@ def test_cli_once_and_latest_subcommands(
         monkeypatch.setenv("TALLYBADGER_BACKUP_API_URL", server.base_url)
         monkeypatch.setenv("TALLYBADGER_BACKUP_DIR", str(tmp_path))
         monkeypatch.setenv("TALLYBADGER_BACKUP_RETENTION_DAYS", "30")
+        monkeypatch.setenv("TALLYBADGER_SERVICE_API_KEY", API_KEY)
 
         assert main(["latest"]) == 0
         assert capsys.readouterr().out.strip() == "none"
@@ -351,6 +358,7 @@ def test_run_daemon_takes_scheduled_snapshot_prunes_and_exits_on_stop(tmp_path: 
             tmp_path,
             retention_days=30,
             backup_time=(3, 0),
+            api_key=API_KEY,
             stop_event=stop_event,
             now_fn=now_fn,
         )
@@ -360,3 +368,41 @@ def test_run_daemon_takes_scheduled_snapshot_prunes_and_exits_on_stop(tmp_path: 
     snapshots = list(tmp_path.glob("tallybadger-complete-*.tar.gz"))
     assert len(snapshots) == 1
 
+
+
+def test_take_snapshot_without_a_service_api_key_reports_it_and_sends_nothing(tmp_path: Path) -> None:
+    def handle(req: BaseHTTPRequestHandler) -> None:
+        raise AssertionError("no request expected")
+
+    with _StubServer(handle) as server:
+        with pytest.raises(BackupRunnerError, match="no service API key"):
+            take_snapshot(server.base_url, tmp_path, api_key="")
+
+    assert server.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cli_once_without_a_service_api_key_exits_with_the_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("TALLYBADGER_BACKUP_API_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("TALLYBADGER_BACKUP_DIR", str(tmp_path))
+    monkeypatch.delenv("TALLYBADGER_SERVICE_API_KEY", raising=False)
+
+    assert main(["once"]) == 1
+    assert "no service API key" in capsys.readouterr().err
+
+
+def test_take_snapshot_reports_a_refused_api_key(tmp_path: Path) -> None:
+    def handle(req: BaseHTTPRequestHandler) -> None:
+        body = b'{"detail": "Invalid API key: unknown, revoked or expired."}'
+        req.send_response(401)
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        req.wfile.write(body)
+
+    with _StubServer(handle) as server:
+        with pytest.raises(BackupRunnerError, match="401.*Invalid API key"):
+            take_snapshot(server.base_url, tmp_path, api_key=API_KEY)

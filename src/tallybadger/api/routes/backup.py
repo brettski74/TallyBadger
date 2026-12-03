@@ -7,11 +7,12 @@ import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from psycopg import errors as pg_errors
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
+from tallybadger.auth.access import REQUIRE_SIGNED_IN, backup_export
 from tallybadger.backup.errors import (
     IncompleteSnapshotError,
     SchemaVersionMismatchError,
@@ -228,8 +229,8 @@ def _iter_export_chunks(export_type: str) -> Iterator[bytes]:
         yield from iter_export_snapshot(conn, export_type)
 
 
-@router.post("/export")
-def backup_export(
+@router.post("/export", dependencies=[Depends(backup_export)])
+def export_snapshot(
     export_type: str = Query(
         "complete",
         description=(
@@ -251,7 +252,7 @@ def backup_export(
     )
 
 
-@router.post("/import", status_code=status.HTTP_200_OK)
+@router.post("/import", status_code=status.HTTP_200_OK, dependencies=REQUIRE_SIGNED_IN)
 async def backup_import(request: Request) -> dict[str, str]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 

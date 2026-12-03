@@ -350,7 +350,7 @@ printf 'It uses a self-signed certificate until you install one; browsers will w
 printf 'Manage this Instance with tbad:\n'
 printf '  tbad %s\n' status 'up | down | restart' 'logs [-f] [app|db|backup]' backup 'upgrade <tag>' \
     'reset-uat [snapshot] (UAT only)' 'install-cert <cert.pem> <key.pem> | --self-signed' \
-    'create-admin [--username NAME]' 'reset-password <username>'
+    'create-admin [--username NAME]' 'reset-password <username>' rotate-service-key
 if [ "$yes" = true ]; then
     printf '\nNo admin User yet: run tbad create-admin to create one, then sign in.\n'
 fi
