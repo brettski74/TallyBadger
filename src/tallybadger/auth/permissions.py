@@ -1,7 +1,7 @@
 """The Permission catalogue and the built-in Roles (#331).
 
 A Permission is ``<resource>:<action>``. The catalogue is fixed in code and
-exposed read-only at ``GET /permissions``; migration ``037_roles_and_permissions``
+exposed read-only at ``GET /permissions``; migration ``038_roles_and_permissions``
 seeds the built-in Roles from the same lists.
 """
 

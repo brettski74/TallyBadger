@@ -166,5 +166,5 @@ CREATE TRIGGER users_system_role_rule
   BEFORE INSERT OR UPDATE OF role_id ON users
   FOR EACH ROW EXECUTE FUNCTION users_system_role_rule();
 
-INSERT INTO schema_migrations (version) VALUES ('037_roles_and_permissions')
+INSERT INTO schema_migrations (version) VALUES ('038_roles_and_permissions')
 ON CONFLICT DO NOTHING;
