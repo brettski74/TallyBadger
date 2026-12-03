@@ -1,0 +1,3 @@
+# The app serves TLS itself; no bundled reverse proxy
+
+Each **Instance** serves HTTPS directly from the app process (uvicorn) on its base port, using a certificate and key bind-mounted from the Instance directory. If none is present, a self-signed one is generated. We considered bundling Caddy as a reverse proxy, but a single-owner LAN app doesn't need a fourth container, and replacing a certificate is the same either way (swap the files and restart `app`, via `tbad install-cert`). Operators who already run their own proxy set `TALLYBADGER_TLS=proxy`, which serves plain HTTP on loopback only. `TALLYBADGER_TLS=off` exists for local development only and is refused on a **Prod instance**.

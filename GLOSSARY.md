@@ -2,6 +2,11 @@
 
 Double-entry bookkeeping for a small rental-property portfolio, run by its owner on their own hardware.
 
+## Development
+
+**Smart Zone**:
+The first 40% of the total context window available to a model. Assume 400k tokens for common models available today with a 1M token context window.
+
 ## Operations
 
 **Instance**:
@@ -17,9 +22,31 @@ An **Instance** used to try unmerged or unreleased work before it reaches the **
 _Avoid_: Test server, staging
 
 **Snapshot**:
-The app's own `.tar.gz` backup archive (`complete`, `configuration` or `financial`), made and loaded through the app. The only form of backup.
+The app's own `.tar.gz` backup archive, made and loaded through the app, and the only form of backup. Scopes: `configuration`, `financial`, `data` (both) and `complete` (`data` plus **User** data).
 _Avoid_: Database dump, DB backup
 
 **Release**:
 A build of `main` that the owner chooses to ship, named by the UTC timestamp it was cut at. The only thing a **Prod instance** runs.
 _Avoid_: Version bump, semver release
+
+## Access
+
+**User**:
+A named person who signs in to an **Instance** with a username and password, and to whom changes are attributed.
+_Avoid_: Account, login, operator
+
+**System user**:
+The built-in **User** that automated backend processes act as. It can never sign in.
+_Avoid_: Service account, root
+
+**Role**:
+A named set of **Permissions**. Every **User** has exactly one.
+_Avoid_: Group, profile
+
+**Permission**:
+The right to perform one action on one kind of record (e.g. create journal entries, export a **Snapshot**).
+_Avoid_: Privilege, scope, grant
+
+**API key**:
+A secret that lets a program act for one **User** without signing in. It is allowed only what both its own **Permissions** and its **User**'s **Role** allow.
+_Avoid_: Token, app password
