@@ -9,6 +9,7 @@ import { AccountsSection } from "./components/AccountsSection";
 import { JournalEntriesPanel } from "./components/JournalEntriesPanel";
 import { PartiesSection } from "./components/PartiesSection";
 import { ConfigurationSection } from "./components/ConfigurationSection";
+import { SecuritySettingsSection } from "./components/SecuritySettingsSection";
 import { SettlementsSection } from "./components/SettlementsSection";
 import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
 import { CsvImportSection } from "./components/CsvImportSection";
@@ -239,7 +240,12 @@ function App() {
           />
         )}
         {tab === "accruals" && <AccrualPlansSection accounts={accounts} parties={parties} />}
-        {tab === "configuration" && <ConfigurationSection accounts={accounts} />}
+        {tab === "configuration" && (
+          <>
+            <ConfigurationSection accounts={accounts} />
+            <SecuritySettingsSection />
+          </>
+        )}
         {tab === "settlements" && <SettlementsSection accounts={accounts} parties={parties} />}
         {tab === "import_rules" && <CelRuleSetsSection />}
         {tab === "csv_import" && (

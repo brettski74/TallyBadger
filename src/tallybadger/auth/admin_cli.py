@@ -11,9 +11,9 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from tallybadger.auth.passwords import PasswordPolicyError, UsernameError, check_password_policy
+from tallybadger.auth.passwords import PasswordPolicyError, UsernameError
 from tallybadger.auth.service import AuthService, UserExistsError, UserNotFoundError
 
 PASSWORD_REJECTED = 2
@@ -24,28 +24,32 @@ class PasswordRejected(Exception):
     pass
 
 
-def _read_new_password(prompt: str) -> str:
+def _read_new_password(prompt: str, check: Callable[[str], str | None]) -> str:
+    """Read a new password twice; ``check`` returns why the policy refuses it, or None."""
     if sys.stdin.isatty():
         for attempt in range(INTERACTIVE_ATTEMPTS):
             try:
-                return _checked(getpass.getpass(f"{prompt}: "), getpass.getpass("Repeat it: "))
+                return _checked(getpass.getpass(f"{prompt}: "), getpass.getpass("Repeat it: "), check)
             except PasswordRejected as exc:
                 print(exc, file=sys.stderr)
                 if attempt + 1 == INTERACTIVE_ATTEMPTS:
                     raise
     first = sys.stdin.readline().rstrip("\n")
     second = sys.stdin.readline().rstrip("\n")
-    return _checked(first, second)
+    return _checked(first, second, check)
 
 
-def _checked(first: str, second: str) -> str:
+def _checked(first: str, second: str, check: Callable[[str], str | None]) -> str:
     if first != second:
         raise PasswordRejected("The passwords do not match.")
-    try:
-        check_password_policy(first)
-    except PasswordPolicyError as exc:
-        raise PasswordRejected(str(exc)) from exc
+    failure = check(first)
+    if failure:
+        raise PasswordRejected(failure)
     return first
+
+
+def _policy(auth: AuthService, username: str) -> Callable[[str], str | None]:
+    return lambda password: auth.check_password(username, password).failure
 
 
 def _create_admin(auth: AuthService, username: str | None) -> None:
@@ -53,20 +57,19 @@ def _create_admin(auth: AuthService, username: str | None) -> None:
         username = "admin"
         if sys.stdin.isatty():
             username = input("Admin username [admin]: ").strip() or "admin"
-    password = _read_new_password(f"Password for {username}")
+    password = _read_new_password(f"Password for {username}", _policy(auth, username))
     name = auth.create_user(username, password)
     print(f"Created User {name}. Sign in at the Instance's address.")
 
 
 def _reset_password(auth: AuthService, username: str) -> None:
-    password = _read_new_password(f"Temporary password for {username}")
+    password = _read_new_password(f"Temporary password for {username}", _policy(auth, username))
     auth.reset_password(username, password)
     print(f"Reset the password for {username}; they must choose a new one when they sign in.")
 
 
 def _ensure_dev_user(auth: AuthService, username: str) -> None:
     password = sys.stdin.readline().rstrip("\n")
-    check_password_policy(password)
     try:
         auth.create_user(username, password)
     except UserExistsError:

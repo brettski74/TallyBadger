@@ -201,7 +201,7 @@ read_secret() {
 create_first_admin() {
     admin_user=${admin_user:-$(ask 'Admin username' admin)}
     while :; do
-        first=$(read_secret "Password for $admin_user (at least 12 characters)")
+        first=$(read_secret "Password for $admin_user")
         second=$(read_secret 'Repeat it')
         if printf '%s\n%s\n' "$first" "$second" | "$tbad_path" create-admin --username "$admin_user"; then
             return
