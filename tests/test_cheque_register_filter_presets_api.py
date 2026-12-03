@@ -50,10 +50,9 @@ class _StubService:
         return None
 
 
-def test_list_cheque_register_filter_presets_returns_collection() -> None:
+def test_list_cheque_register_filter_presets_returns_collection(http_client: TestClient) -> None:
     app.dependency_overrides[get_cheque_register_filter_preset_service] = _StubService
-    client = TestClient(app)
-    response = client.get("/cheque-register-filter-presets")
+    response = http_client.get("/cheque-register-filter-presets")
     assert response.status_code == 200
     rows = response.json()
     assert len(rows) == 1
@@ -62,7 +61,7 @@ def test_list_cheque_register_filter_presets_returns_collection() -> None:
     app.dependency_overrides.clear()
 
 
-def test_create_cheque_register_filter_preset_duplicate_name_maps_to_409() -> None:
+def test_create_cheque_register_filter_preset_duplicate_name_maps_to_409(http_client: TestClient) -> None:
     class StubConflict(_StubService):
         def create_preset(self, *, name, definition):  # noqa: ARG002
             raise ChequeRegisterFilterPresetConflictError(
@@ -70,8 +69,7 @@ def test_create_cheque_register_filter_preset_duplicate_name_maps_to_409() -> No
             )
 
     app.dependency_overrides[get_cheque_register_filter_preset_service] = StubConflict
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/cheque-register-filter-presets",
         json={"name": "Open by amount", "definition": {"status": "open"}},
     )
@@ -79,10 +77,9 @@ def test_create_cheque_register_filter_preset_duplicate_name_maps_to_409() -> No
     app.dependency_overrides.clear()
 
 
-def test_create_cheque_register_filter_preset_invalid_sort_field_maps_to_422() -> None:
+def test_create_cheque_register_filter_preset_invalid_sort_field_maps_to_422(http_client: TestClient) -> None:
     app.dependency_overrides[get_cheque_register_filter_preset_service] = _StubService
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/cheque-register-filter-presets",
         json={
             "name": "Bad sort",
@@ -95,7 +92,7 @@ def test_create_cheque_register_filter_preset_invalid_sort_field_maps_to_422() -
     app.dependency_overrides.clear()
 
 
-def test_replace_cheque_register_filter_preset_not_found_maps_to_404() -> None:
+def test_replace_cheque_register_filter_preset_not_found_maps_to_404(http_client: TestClient) -> None:
     class StubMissing(_StubService):
         def update_preset(self, preset_id, *, name=None, definition=None):  # noqa: ARG002
             raise ChequeRegisterFilterPresetNotFoundError(
@@ -103,8 +100,7 @@ def test_replace_cheque_register_filter_preset_not_found_maps_to_404() -> None:
             )
 
     app.dependency_overrides[get_cheque_register_filter_preset_service] = StubMissing
-    client = TestClient(app)
-    response = client.put(
+    response = http_client.put(
         "/cheque-register-filter-presets/99",
         json={"name": "Missing", "definition": {}},
     )

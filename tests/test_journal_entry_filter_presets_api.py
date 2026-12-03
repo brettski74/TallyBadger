@@ -46,10 +46,9 @@ class _StubService:
         return None
 
 
-def test_list_filter_presets_returns_collection() -> None:
+def test_list_filter_presets_returns_collection(http_client: TestClient) -> None:
     app.dependency_overrides[get_journal_entry_filter_preset_service] = _StubService
-    client = TestClient(app)
-    response = client.get("/journal-entry-filter-presets")
+    response = http_client.get("/journal-entry-filter-presets")
     assert response.status_code == 200
     rows = response.json()
     assert len(rows) == 1
@@ -58,7 +57,7 @@ def test_list_filter_presets_returns_collection() -> None:
     app.dependency_overrides.clear()
 
 
-def test_create_filter_preset_duplicate_name_maps_to_409() -> None:
+def test_create_filter_preset_duplicate_name_maps_to_409(http_client: TestClient) -> None:
     class StubConflict(_StubService):
         def create_preset(self, *, name, definition):  # noqa: ARG002
             raise JournalEntryFilterPresetConflictError(
@@ -66,8 +65,7 @@ def test_create_filter_preset_duplicate_name_maps_to_409() -> None:
             )
 
     app.dependency_overrides[get_journal_entry_filter_preset_service] = StubConflict
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/journal-entry-filter-presets",
         json={"name": "Open A/R", "definition": {}},
     )
@@ -75,10 +73,9 @@ def test_create_filter_preset_duplicate_name_maps_to_409() -> None:
     app.dependency_overrides.clear()
 
 
-def test_create_filter_preset_invalid_sort_field_maps_to_422() -> None:
+def test_create_filter_preset_invalid_sort_field_maps_to_422(http_client: TestClient) -> None:
     app.dependency_overrides[get_journal_entry_filter_preset_service] = _StubService
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/journal-entry-filter-presets",
         json={
             "name": "Bad sort",
@@ -91,7 +88,7 @@ def test_create_filter_preset_invalid_sort_field_maps_to_422() -> None:
     app.dependency_overrides.clear()
 
 
-def test_replace_filter_preset_not_found_maps_to_404() -> None:
+def test_replace_filter_preset_not_found_maps_to_404(http_client: TestClient) -> None:
     class StubMissing(_StubService):
         def update_preset(self, preset_id, *, name=None, definition=None):  # noqa: ARG002
             raise JournalEntryFilterPresetNotFoundError(
@@ -99,8 +96,7 @@ def test_replace_filter_preset_not_found_maps_to_404() -> None:
             )
 
     app.dependency_overrides[get_journal_entry_filter_preset_service] = StubMissing
-    client = TestClient(app)
-    response = client.put(
+    response = http_client.put(
         "/journal-entry-filter-presets/999",
         json={"name": "Other", "definition": {}},
     )
@@ -108,19 +104,17 @@ def test_replace_filter_preset_not_found_maps_to_404() -> None:
     app.dependency_overrides.clear()
 
 
-def test_delete_filter_preset_returns_204() -> None:
+def test_delete_filter_preset_returns_204(http_client: TestClient) -> None:
     app.dependency_overrides[get_journal_entry_filter_preset_service] = _StubService
-    client = TestClient(app)
-    response = client.delete("/journal-entry-filter-presets/7")
+    response = http_client.delete("/journal-entry-filter-presets/7")
     assert response.status_code == 204
     app.dependency_overrides.clear()
 
 
-def test_create_filter_preset_invalid_definition_amount_band_maps_to_422() -> None:
+def test_create_filter_preset_invalid_definition_amount_band_maps_to_422(http_client: TestClient) -> None:
     # Pydantic validation catches inverted amount band before reaching the service.
     app.dependency_overrides[get_journal_entry_filter_preset_service] = _StubService
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/journal-entry-filter-presets",
         json={
             "name": "Bad",

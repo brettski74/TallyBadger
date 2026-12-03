@@ -83,9 +83,9 @@ def ledger_service(integration_db_url: str) -> LedgerService:
 
 
 @pytest.fixture
-def api_client(ledger_service: LedgerService) -> Iterator[TestClient]:
+def api_client(http_client: TestClient, ledger_service: LedgerService) -> Iterator[TestClient]:
     app.dependency_overrides[get_ledger_service] = lambda: ledger_service
-    yield TestClient(app)
+    yield http_client
     app.dependency_overrides.clear()
 
 

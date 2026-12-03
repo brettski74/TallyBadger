@@ -74,7 +74,7 @@ def ledger_service(integration_db_url: str) -> LedgerService:
 
 
 @pytest.fixture
-def import_api_client(integration_db_url: str) -> Iterator[TestClient]:
+def import_api_client(http_client: TestClient, integration_db_url: str) -> Iterator[TestClient]:
     from tallybadger.api.routes.cel_rule_sets import get_cel_rule_set_service
     from tallybadger.api.routes.import_csv import get_cel_rule_set_service as get_csv_cel_service
     from tallybadger.api.routes.import_csv import get_ledger_service as get_import_ledger_service
@@ -96,7 +96,7 @@ def import_api_client(integration_db_url: str) -> Iterator[TestClient]:
     app.dependency_overrides[get_csv_cel_service] = lambda: CelRuleSetService(
         connection_factory=connection_factory,
     )
-    yield TestClient(app)
+    yield http_client
     app.dependency_overrides.pop(get_import_ledger_service, None)
     app.dependency_overrides.pop(get_ledger_ledger_service, None)
     app.dependency_overrides.pop(get_cel_rule_set_service, None)

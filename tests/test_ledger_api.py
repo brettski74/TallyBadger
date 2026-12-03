@@ -164,11 +164,10 @@ class StubLedgerService:
         return None
 
 
-def test_create_account_conflict_maps_to_409() -> None:
+def test_create_account_conflict_maps_to_409(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.post(
+    response = http_client.post(
         "/accounts",
         json={"name": "Cash", "type": "asset", "is_active": True},
     )
@@ -178,11 +177,10 @@ def test_create_account_conflict_maps_to_409() -> None:
     app.dependency_overrides.clear()
 
 
-def test_create_party_conflict_maps_to_409() -> None:
+def test_create_party_conflict_maps_to_409(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.post(
+    response = http_client.post(
         "/parties",
         json={"name": "Acme Yard Maintenance", "role": "customer", "is_active": True},
     )
@@ -192,11 +190,10 @@ def test_create_party_conflict_maps_to_409() -> None:
     app.dependency_overrides.clear()
 
 
-def test_create_journal_entry_validation_maps_to_422() -> None:
+def test_create_journal_entry_validation_maps_to_422(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.post(
+    response = http_client.post(
         "/journal-entries",
         json={
             "entry_date": "2026-04-24",
@@ -214,15 +211,14 @@ def test_create_journal_entry_validation_maps_to_422() -> None:
     app.dependency_overrides.clear()
 
 
-def test_create_journal_entry_deactivated_account_maps_to_422() -> None:
+def test_create_journal_entry_deactivated_account_maps_to_422(http_client: TestClient) -> None:
     class StubDeactivatedPosting(StubLedgerService):
         def create_entry(self, _payload):
             raise LedgerValidationError("account 3 is deactivated; reactivate before posting")
 
     app.dependency_overrides[get_ledger_service] = StubDeactivatedPosting
-    client = TestClient(app)
 
-    response = client.post(
+    response = http_client.post(
         "/journal-entries",
         json={
             "entry_date": "2026-04-24",
@@ -240,22 +236,20 @@ def test_create_journal_entry_deactivated_account_maps_to_422() -> None:
     app.dependency_overrides.clear()
 
 
-def test_update_account_validation_maps_to_422() -> None:
+def test_update_account_validation_maps_to_422(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.patch("/accounts/1", json={})
+    response = http_client.patch("/accounts/1", json={})
 
     assert response.status_code == 422
     assert response.json()["detail"] == "at least one account field must be updated"
     app.dependency_overrides.clear()
 
 
-def test_list_journal_entries_uses_query_params() -> None:
+def test_list_journal_entries_uses_query_params(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.get(
+    response = http_client.get(
         "/journal-entries",
         params={
             "from_date": "2026-04-01",
@@ -269,7 +263,7 @@ def test_list_journal_entries_uses_query_params() -> None:
     assert response.json() == []
 
 
-def test_list_journal_entries_forwards_new_filter_dimensions() -> None:
+def test_list_journal_entries_forwards_new_filter_dimensions(http_client: TestClient) -> None:
     captured: dict[str, object] = {}
 
     class StubForwarding(StubLedgerService):
@@ -278,9 +272,8 @@ def test_list_journal_entries_forwards_new_filter_dimensions() -> None:
             return []
 
     app.dependency_overrides[get_ledger_service] = StubForwarding
-    client = TestClient(app)
 
-    response = client.get(
+    response = http_client.get(
         "/journal-entries",
         params=[
             ("account_ids", "1"),
@@ -305,15 +298,14 @@ def test_list_journal_entries_forwards_new_filter_dimensions() -> None:
     app.dependency_overrides.clear()
 
 
-def test_list_journal_entries_invalid_amount_band_maps_to_422() -> None:
+def test_list_journal_entries_invalid_amount_band_maps_to_422(http_client: TestClient) -> None:
     class StubAmountBand(StubLedgerService):
         def list_entries(self, **_kwargs):
             raise LedgerValidationError("amount_low must be less than or equal to amount_high")
 
     app.dependency_overrides[get_ledger_service] = StubAmountBand
-    client = TestClient(app)
 
-    response = client.get(
+    response = http_client.get(
         "/journal-entries",
         params={"amount_low": 50, "amount_high": 10},
     )
@@ -323,11 +315,10 @@ def test_list_journal_entries_invalid_amount_band_maps_to_422() -> None:
     app.dependency_overrides.clear()
 
 
-def test_list_journal_entries_rejects_invalid_cheque_association_value() -> None:
+def test_list_journal_entries_rejects_invalid_cheque_association_value(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.get(
+    response = http_client.get(
         "/journal-entries",
         params={"cheque_association": "bogus"},
     )
@@ -336,22 +327,20 @@ def test_list_journal_entries_rejects_invalid_cheque_association_value() -> None
     app.dependency_overrides.clear()
 
 
-def test_list_account_lines_not_found_maps_to_404() -> None:
+def test_list_account_lines_not_found_maps_to_404(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.get("/accounts/999/lines")
+    response = http_client.get("/accounts/999/lines")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "account 999 not found"
     app.dependency_overrides.clear()
 
 
-def test_create_journal_entry_requires_summary_field() -> None:
+def test_create_journal_entry_requires_summary_field(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
 
-    response = client.post(
+    response = http_client.post(
         "/journal-entries",
         json={
             "entry_date": "2026-04-24",
@@ -367,22 +356,20 @@ def test_create_journal_entry_requires_summary_field() -> None:
     app.dependency_overrides.clear()
 
 
-def test_list_accrual_plans_returns_wrapper() -> None:
-    client = TestClient(app)
+def test_list_accrual_plans_returns_wrapper(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = lambda: StubLedgerService()
     try:
-        response = client.get("/accrual-plans")
+        response = http_client.get("/accrual-plans")
         assert response.status_code == 200
         assert response.json() == {"plans": [], "filter_options": None}
     finally:
         app.dependency_overrides.clear()
 
 
-def test_get_accrual_plan_detail_returns_wrapper() -> None:
-    client = TestClient(app)
+def test_get_accrual_plan_detail_returns_wrapper(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = lambda: StubLedgerService()
     try:
-        response = client.get("/accrual-plans/1")
+        response = http_client.get("/accrual-plans/1")
         assert response.status_code == 200
         body = response.json()
         assert body["plan"]["id"] == 1
@@ -392,20 +379,18 @@ def test_get_accrual_plan_detail_returns_wrapper() -> None:
         app.dependency_overrides.clear()
 
 
-def test_get_accrual_plan_detail_not_found_maps_to_404() -> None:
-    client = TestClient(app)
+def test_get_accrual_plan_detail_not_found_maps_to_404(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = lambda: StubLedgerService()
     try:
-        response = client.get("/accrual-plans/99")
+        response = http_client.get("/accrual-plans/99")
         assert response.status_code == 404
     finally:
         app.dependency_overrides.clear()
 
 
-def test_preview_accrual_plan_endpoint() -> None:
+def test_preview_accrual_plan_endpoint(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/accrual-plans/preview",
         json={
             "name": "Plan 2026",
@@ -425,10 +410,9 @@ def test_preview_accrual_plan_endpoint() -> None:
     app.dependency_overrides.clear()
 
 
-def test_update_accrual_plan_success_maps_to_200() -> None:
+def test_update_accrual_plan_success_maps_to_200(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.patch(
+    response = http_client.patch(
         "/accrual-plans/1",
         json={
             "name": "Updated Plan",
@@ -449,10 +433,9 @@ def test_update_accrual_plan_success_maps_to_200() -> None:
     app.dependency_overrides.clear()
 
 
-def test_update_accrual_plan_with_allocations_maps_to_409() -> None:
+def test_update_accrual_plan_with_allocations_maps_to_409(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.patch(
+    response = http_client.patch(
         "/accrual-plans/2",
         json={
             "name": "Updated",
@@ -474,27 +457,24 @@ def test_update_accrual_plan_with_allocations_maps_to_409() -> None:
     app.dependency_overrides.clear()
 
 
-def test_cancel_accrual_plan_success_returns_204() -> None:
+def test_cancel_accrual_plan_success_returns_204(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.delete("/accrual-plans/1")
+    response = http_client.delete("/accrual-plans/1")
     assert response.status_code == 204
     assert response.content == b""
     app.dependency_overrides.clear()
 
 
-def test_cancel_accrual_plan_not_found_maps_to_404() -> None:
+def test_cancel_accrual_plan_not_found_maps_to_404(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.delete("/accrual-plans/99")
+    response = http_client.delete("/accrual-plans/99")
     assert response.status_code == 404
     app.dependency_overrides.clear()
 
 
-def test_cancel_accrual_plan_with_allocations_maps_to_409() -> None:
+def test_cancel_accrual_plan_with_allocations_maps_to_409(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.delete("/accrual-plans/2")
+    response = http_client.delete("/accrual-plans/2")
     assert response.status_code == 409
     detail = response.json()["detail"]
     assert "settlement allocations" in detail.lower()
@@ -502,10 +482,9 @@ def test_cancel_accrual_plan_with_allocations_maps_to_409() -> None:
     app.dependency_overrides.clear()
 
 
-def test_preview_accrual_plan_weekly_rejects_business_day_adjust() -> None:
+def test_preview_accrual_plan_weekly_rejects_business_day_adjust(http_client: TestClient) -> None:
     app.dependency_overrides[get_ledger_service] = StubLedgerService
-    client = TestClient(app)
-    response = client.post(
+    response = http_client.post(
         "/accrual-plans/preview",
         json={
             "name": "Weekly Plan",

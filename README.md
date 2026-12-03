@@ -20,7 +20,7 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 | Bank CSV import (#40 / #9) | Upload and execute path in API (`import_csv` routes); templates + CEL rule sets; posts journals — usable; gaps: duplicates, cheque reconciliation, settlement wiring |
 | Import rules (#8) | **CEL** rules: **`evaluate_cel`**, persisted rule sets (`/import-rules/cel/rule-sets`), **`POST /import-rules/cel/evaluate`**, CSV execute with `cel_rule_set_id`; **Import rules** tab in the SPA for editing sets — **see [docs/import-rules-engine.md](docs/import-rules-engine.md)** |
 | Backup / restore ([#67](https://github.com/brettski74/TallyBadger/issues/67)) | `POST /backup/export` and `POST /backup/import` (complete JSON ZIP); format: **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**; Configuration tab in the UI |
-| Tests | `pytest` + `TestClient` (health, ledger, import rules, …); reports under `test-results/` |
+| Tests | `pytest` with one shared `http_client` fixture (`TestClient`) in `tests/conftest.py` (health, ledger, import rules, …); reports under `test-results/` |
 | Container | `Dockerfile` + `docker-compose.yml` (`api` + `db`) |
 | Front end | React + TypeScript + Vite: chart of accounts, journal entries, accrual plans, settlements |
 

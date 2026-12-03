@@ -4,9 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tallybadger.core.config import get_settings
-from tallybadger.main import app, create_app
-
-client = TestClient(app)
+from tallybadger.main import create_app
 
 
 @pytest.mark.parametrize(
@@ -29,6 +27,7 @@ client = TestClient(app)
     ],
 )
 def test_health(
+    http_client: TestClient,
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict[str, str], release: str,
     name: str, kind: str,
 ) -> None:
@@ -39,7 +38,7 @@ def test_health(
         monkeypatch.setenv(key, value)
     get_settings.cache_clear()
     try:
-        r = client.get("/health")
+        r = http_client.get("/health")
     finally:
         get_settings.cache_clear()
     assert r.status_code == 200
@@ -52,8 +51,8 @@ def test_health(
     }
 
 
-def test_root() -> None:
-    r = client.get("/")
+def test_root(http_client: TestClient) -> None:
+    r = http_client.get("/")
     assert r.status_code == 200
     body = r.json()
     assert body["app"] == "TallyBadger"
@@ -78,8 +77,8 @@ def test_built_ui_and_api_share_an_origin(tmp_path: Path) -> None:
     assert deployed.get("/unknown").status_code == 404
 
 
-def test_cors_preflight_for_frontend_origin() -> None:
-    r = client.options(
+def test_cors_preflight_for_frontend_origin(http_client: TestClient) -> None:
+    r = http_client.options(
         "/accounts",
         headers={
             "Origin": "http://127.0.0.1:9080",
@@ -90,8 +89,8 @@ def test_cors_preflight_for_frontend_origin() -> None:
     assert r.headers["access-control-allow-origin"] == "http://127.0.0.1:9080"
 
 
-def test_cors_preflight_for_ipv6_loopback_frontend_origin() -> None:
-    r = client.options(
+def test_cors_preflight_for_ipv6_loopback_frontend_origin(http_client: TestClient) -> None:
+    r = http_client.options(
         "/accounts",
         headers={
             "Origin": "http://[::1]:9080",

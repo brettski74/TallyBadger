@@ -72,7 +72,7 @@ def ledger_service(integration_db_url: str) -> LedgerService:
 
 
 @pytest.fixture
-def api_client(integration_db_url: str) -> Iterator[TestClient]:
+def api_client(http_client: TestClient, integration_db_url: str) -> Iterator[TestClient]:
     @contextmanager
     def connection_factory():
         with connect(integration_db_url, row_factory=dict_row) as conn:
@@ -81,8 +81,7 @@ def api_client(integration_db_url: str) -> Iterator[TestClient]:
     app.dependency_overrides[get_ledger_service] = lambda: LedgerService(
         connection_factory=connection_factory,
     )
-    with TestClient(app) as client:
-        yield client
+    yield http_client
     app.dependency_overrides.pop(get_ledger_service, None)
 
 
