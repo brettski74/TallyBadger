@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { Role } from "../api/roles";
 import type { User } from "../api/users";
 import { AuthContext } from "../auth/AuthContext";
 import { UsersSection } from "./UsersSection";
@@ -16,9 +17,20 @@ function user(username: string, overrides: Partial<User> = {}): User {
     password_changed_at: null,
     created_at: "2026-12-01T09:00:00Z",
     updated_at: "2026-12-01T09:00:00Z",
+    role_id: username === "system" ? 4 : 1,
+    role: username === "system" ? "System" : "Administrator",
     ...overrides,
   };
 }
+
+function role(id: number, name: string): Role {
+  return {
+    id, name, is_builtin: true, permissions: [], users: [],
+    created_at: "2026-12-01T09:00:00Z", updated_at: "2026-12-01T09:00:00Z",
+  };
+}
+
+const ROLES = [role(1, "Administrator"), role(2, "Bookkeeper"), role(3, "Viewer"), role(4, "System")];
 
 /** A tiny fake of the /users API holding its own list. */
 function serveUsers(initial: User[], failures: Record<string, Reply> = {}) {
@@ -36,8 +48,10 @@ function serveUsers(initial: User[], failures: Record<string, Reply> = {}) {
         new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status });
       if (failures[key]) return reply(failures[key]);
       if (key === "GET /users") return reply({ status: 200, body: users });
+      if (key === "GET /roles") return reply({ status: 200, body: ROLES });
       if (key === "POST /users") {
-        const created = user(body.username, { must_change_password: true });
+        const assigned = ROLES.find((r) => r.id === body.role_id)!;
+        const created = user(body.username, { must_change_password: true, role_id: assigned.id, role: assigned.name });
         users = [...users, created];
         return reply({ status: 201, body: created });
       }
@@ -48,7 +62,9 @@ function serveUsers(initial: User[], failures: Record<string, Reply> = {}) {
             ? u
             : match[2]
               ? { ...u, must_change_password: true }
-              : { ...u, is_active: body.is_active },
+              : body.role_id !== undefined
+                ? { ...u, role_id: body.role_id, role: ROLES.find((r) => r.id === body.role_id)!.name }
+                : { ...u, is_active: body.is_active },
         );
         return reply({ status: 200, body: users.find((u) => u.username === match[1]) });
       }
@@ -99,12 +115,61 @@ describe("UsersSection", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("row", { name: "bea Must change password" })).toBeInTheDocument();
     expect(calls.find((c) => c.key === "POST /users")?.body).toEqual({
-      username: "bea", password: "temporary password 1",
+      username: "bea", password: "temporary password 1", role_id: 3,
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Created bea. Give them the temporary password; they choose their own at first sign-in.",
     );
+  });
+
+  it("creates a User with the Role chosen in the dialog, never offering System", async () => {
+    const calls = serveUsers([user("system"), user("admin")]);
+    render(<UsersSection />);
+    await screen.findByText("admin");
+    fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
+    const dialog = screen.getByRole("dialog", { name: "New User" });
+    const roleSelect = within(dialog).getByLabelText("Role");
+    expect(within(roleSelect).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Administrator", "Bookkeeper", "Viewer",
+    ]);
+    expect(roleSelect).toHaveDisplayValue("Viewer");
+    fireEvent.change(roleSelect, { target: { value: "2" } });
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "bea" } });
+    fillPasswords("temporary password 1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(await within(await screen.findByRole("row", { name: /^bea\b/ })).findByLabelText("Role for bea"))
+      .toHaveDisplayValue("Bookkeeper");
+    expect(calls.find((c) => c.key === "POST /users")?.body).toMatchObject({ role_id: 2 });
+  });
+
+  it("changes a User's Role, which signs them out", async () => {
+    const calls = serveUsers([user("system"), user("bea", { role_id: 3, role: "Viewer" })]);
+    render(<UsersSection />);
+    await screen.findByText("bea");
+    expect(within(row("system")).getByText("System")).toBeInTheDocument();
+    expect(within(row("system")).queryByRole("combobox")).not.toBeInTheDocument();
+    const select = within(row("bea")).getByLabelText("Role for bea");
+    await waitFor(() => expect(select).toHaveDisplayValue("Viewer"));
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Changed bea's Role to Bookkeeper and signed them out.",
+    );
+    expect(select).toHaveDisplayValue("Bookkeeper");
+    expect(calls.find((c) => c.key === "PATCH /users/bea")?.body).toEqual({ role_id: 2 });
+  });
+
+  it("shows the server's 403 message when a Role change is not allowed", async () => {
+    serveUsers([user("system"), user("bea", { role_id: 3, role: "Viewer" })], {
+      "PATCH /users/bea": { status: 403, body: { detail: "Missing permission users:manage." } },
+    });
+    render(<UsersSection />);
+    await screen.findByText("bea");
+    const select = within(row("bea")).getByLabelText("Role for bea");
+    await waitFor(() => expect(select).toHaveDisplayValue("Viewer"));
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Missing permission users:manage.");
+    expect(select).toHaveDisplayValue("Viewer");
   });
 
   it("opens New User with Ctrl+Shift+N", async () => {

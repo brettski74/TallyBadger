@@ -14,7 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tallybadger.core.timezone import configure_connection_timezone
-from tallybadger.auth.access import backup_export, signed_in, signed_in_password_due
+from tallybadger.auth.access import authenticate
+from tallybadger.auth.permissions import ADMINISTRATOR, ALL_PERMISSIONS
 from tallybadger.auth.service import SignedInUser
 from tallybadger.main import app
 
@@ -47,9 +48,9 @@ def http_client() -> Iterator[TestClient]:
     ``import_api_client``, ...) that requests this one. Overrides are cleared on
     teardown.
 
-    It is signed in as ``SIGNED_IN_USER`` (every signed-in User can do everything
-    until Roles arrive in #331): the signed-in Requirements are overridden, so no
-    Session or CSRF check runs. ``tests/test_auth_integration.py`` tests real sign-in.
+    It is signed in as ``SIGNED_IN_USER``, whose Role grants every Permission:
+    ``authenticate`` is overridden, so no Session or CSRF check runs but every
+    route's Requirement still does. ``client_with_permissions`` narrows the Role. ``tests/test_auth_integration.py`` tests real sign-in.
 
     Exceptions that build their own client:
 
@@ -62,13 +63,30 @@ def http_client() -> Iterator[TestClient]:
     app.dependency_overrides.clear()
 
 
-SIGNED_IN_USER = SignedInUser(user_id=0, username="tester", must_change_password=False)
+SIGNED_IN_USER = SignedInUser(
+    user_id=0, username="tester", must_change_password=False,
+    role=ADMINISTRATOR, permissions=frozenset(ALL_PERMISSIONS),
+)
 
 
-def sign_in_as_test_user(target) -> None:
-    """Make every request to ``target`` act as ``SIGNED_IN_USER``."""
-    for requirement in (signed_in, signed_in_password_due, backup_export):
-        target.dependency_overrides[requirement] = lambda: SIGNED_IN_USER
+def sign_in_as_test_user(target, permissions: frozenset[str] | None = None) -> None:
+    """Make every request to ``target`` act as ``SIGNED_IN_USER``, or as a User whose Role grants only ``permissions``."""
+    user = SIGNED_IN_USER
+    if permissions is not None:
+        user = SignedInUser(user_id=0, username="tester", must_change_password=False,
+                            role="Tester", permissions=frozenset(permissions))
+    target.dependency_overrides[authenticate] = lambda: user
+
+
+@pytest.fixture
+def client_with_permissions(http_client: TestClient):
+    """``client_with_permissions(*names)``: the ``http_client``, signed in as a User whose Role grants only those Permissions."""
+
+    def sign_in(*permissions: str) -> TestClient:
+        sign_in_as_test_user(app, frozenset(permissions))
+        return http_client
+
+    return sign_in
 
 
 @pytest.fixture

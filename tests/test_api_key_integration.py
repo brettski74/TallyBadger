@@ -82,8 +82,12 @@ def test_system_key_is_refused_on_every_other_route(auth: AuthService) -> None:
     auth.ensure_system_key(key.secret)
 
     with client() as c:
-        for method, path in [("GET", "/accounts"), ("POST", "/backup/import"),
-                             ("GET", "/auth/me"), ("POST", "/auth/logout")]:
+        for method, path, permission in [("GET", "/accounts", "accounts:read"),
+                                         ("POST", "/backup/import", "backup:import")]:
+            r = c.request(method, path, headers=bearer(key.secret) | ORIGIN)
+            assert r.status_code == 403, (method, path, r.text)
+            assert r.json() == {"detail": f"Missing permission {permission}."}
+        for method, path in [("GET", "/auth/me"), ("POST", "/auth/logout")]:
             r = c.request(method, path, headers=bearer(key.secret) | ORIGIN)
             assert r.status_code == 403, (method, path, r.text)
             assert r.json() == {"detail": f"API key refused: {method} {path} needs a signed-in User."}

@@ -2225,3 +2225,29 @@ fieldset legend {
   border: 1px solid var(--border, #ccc);
   border-radius: 6px;
 }
+
+.role-permissions {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.75rem 0;
+  border: 1px solid var(--border, #d0d4da);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+
+.role-permission-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.role-permission-resource {
+  min-width: 11rem;
+  font-weight: 600;
+}
+
+.role-permission-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}

@@ -6,6 +6,7 @@ from typing import Annotated, Self
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 
+from tallybadger.auth.access import needs
 from tallybadger.import_rules.cel_models import CelRuleSet
 from tallybadger.import_rules.cel_rule_set_service import (
     CelRuleSetConflictError,
@@ -62,7 +63,7 @@ class CelRuleSetPatchPayload(BaseModel):
         return self
 
 
-@router.get("/import-rules/cel/rule-sets", response_model=list[CelRuleSetSummaryOut])
+@router.get("/import-rules/cel/rule-sets", dependencies=needs("cel-rule-sets:read"), response_model=list[CelRuleSetSummaryOut])
 def list_cel_rule_sets(
     service: Annotated[CelRuleSetService, Depends(get_cel_rule_set_service)],
 ) -> list[CelRuleSetSummaryOut]:
@@ -73,7 +74,7 @@ def list_cel_rule_sets(
 
 
 @router.post(
-    "/import-rules/cel/rule-sets",
+    "/import-rules/cel/rule-sets", dependencies=needs("cel-rule-sets:create"),
     response_model=CelRuleSetStoredOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -101,7 +102,7 @@ def create_cel_rule_set(
     return _to_stored_out(row)
 
 
-@router.get("/import-rules/cel/rule-sets/{rule_set_id}", response_model=CelRuleSetStoredOut)
+@router.get("/import-rules/cel/rule-sets/{rule_set_id}", dependencies=needs("cel-rule-sets:read"), response_model=CelRuleSetStoredOut)
 def get_cel_rule_set(
     rule_set_id: int,
     service: Annotated[CelRuleSetService, Depends(get_cel_rule_set_service)],
@@ -113,7 +114,7 @@ def get_cel_rule_set(
     return _to_stored_out(row)
 
 
-@router.patch("/import-rules/cel/rule-sets/{rule_set_id}", response_model=CelRuleSetStoredOut)
+@router.patch("/import-rules/cel/rule-sets/{rule_set_id}", dependencies=needs("cel-rule-sets:update"), response_model=CelRuleSetStoredOut)
 def patch_cel_rule_set(
     rule_set_id: int,
     payload: CelRuleSetPatchPayload,
@@ -145,7 +146,7 @@ def patch_cel_rule_set(
     return _to_stored_out(row)
 
 
-@router.delete("/import-rules/cel/rule-sets/{rule_set_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/import-rules/cel/rule-sets/{rule_set_id}", dependencies=needs("cel-rule-sets:delete"), status_code=status.HTTP_204_NO_CONTENT)
 def delete_cel_rule_set(
     rule_set_id: int,
     service: Annotated[CelRuleSetService, Depends(get_cel_rule_set_service)],

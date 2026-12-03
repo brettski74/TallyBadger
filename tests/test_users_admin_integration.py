@@ -45,8 +45,13 @@ def admin(auth: AuthService) -> Iterator[TestClient]:
         yield c
 
 
+def viewer(admin: TestClient) -> int:
+    return next(r["id"] for r in admin.get("/roles").json() if r["name"] == "Viewer")
+
+
 def test_created_user_signs_in_with_the_temporary_password_and_must_change_it(admin: TestClient) -> None:
-    r = admin.post("/users", headers=ORIGIN, json={"username": "Bea", "password": TEMPORARY})
+    r = admin.post("/users", headers=ORIGIN, json={"username": "Bea", "password": TEMPORARY,
+                                                   "role_id": viewer(admin)})
     assert r.status_code == 201, r.text
     assert r.json()["username"] == "bea"
     with client() as bea:
@@ -60,7 +65,7 @@ def test_created_user_signs_in_with_the_temporary_password_and_must_change_it(ad
 
 
 def test_users_are_listed_with_their_status_and_the_system_user_first(admin: TestClient) -> None:
-    admin.post("/users", headers=ORIGIN, json={"username": "bea", "password": TEMPORARY})
+    admin.post("/users", headers=ORIGIN, json={"username": "bea", "password": TEMPORARY, "role_id": viewer(admin)})
     r = admin.get("/users")
     assert r.status_code == 200
     summary = [(u["username"], u["is_system"], u["is_active"], u["must_change_password"]) for u in r.json()]
@@ -128,7 +133,7 @@ def test_the_system_user_cannot_be_edited_or_disabled(admin: TestClient, method,
     ({"username": "bea", "password": "too short"}, 422, "Password must be at least 12 characters (got 9)."),
 ])
 def test_user_creation_is_checked(admin: TestClient, body, status, message) -> None:
-    r = admin.post("/users", headers=ORIGIN, json=body)
+    r = admin.post("/users", headers=ORIGIN, json=body | {"role_id": viewer(admin)})
     assert (r.status_code, r.json()["detail"]) == (status, message)
 
 
@@ -151,13 +156,13 @@ def test_creation_disable_and_reset_are_logged_with_who_did_them(
     admin: TestClient, caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level("INFO", logger="tallybadger.auth")
-    admin.post("/users", headers=ORIGIN, json={"username": "bea", "password": TEMPORARY})
+    admin.post("/users", headers=ORIGIN, json={"username": "bea", "password": TEMPORARY, "role_id": viewer(admin)})
     admin.patch("/users/bea", headers=ORIGIN, json={"is_active": False})
     admin.patch("/users/bea", headers=ORIGIN, json={"is_active": True})
     admin.post("/users/bea/password", headers=ORIGIN, json={"password": "another temporary 2"})
     messages = [r.getMessage() for r in caplog.records if r.name == "tallybadger.auth"]
     assert messages == [
-        "Created User bea (by admin)",
+        "Created User bea with Role Viewer (by admin)",
         "Disabled User bea (by admin)",
         "Enabled User bea (by admin)",
         "Reset password for User bea (by admin)",

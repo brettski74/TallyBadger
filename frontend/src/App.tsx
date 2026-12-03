@@ -10,6 +10,7 @@ import { JournalEntriesPanel } from "./components/JournalEntriesPanel";
 import { PartiesSection } from "./components/PartiesSection";
 import { ConfigurationSection } from "./components/ConfigurationSection";
 import { UsersSection } from "./components/UsersSection";
+import { RolesSection } from "./components/RolesSection";
 import { SettlementsSection } from "./components/SettlementsSection";
 import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
 import { CsvImportSection } from "./components/CsvImportSection";
@@ -244,6 +245,7 @@ function App() {
           <>
             <ConfigurationSection accounts={accounts} />
             <UsersSection />
+            <RolesSection />
           </>
         )}
         {tab === "settlements" && <SettlementsSection accounts={accounts} parties={parties} />}
