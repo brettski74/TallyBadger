@@ -80,19 +80,21 @@ describe("Permission-aware Configuration", () => {
     await userEvent.setup().click(await screen.findByRole("button", { name: "Configuration" }));
   }
 
-  it("an Administrator sees Users, Roles and editable Security settings", async () => {
+  it("an Administrator sees Users, Roles and API keys and editable Security settings", async () => {
     await openConfiguration(ADMINISTRATOR);
     expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Roles" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "API keys" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Save security settings" })).toBeInTheDocument();
   });
 
-  it("a Bookkeeper sees Security settings read-only, and no Users or Roles", async () => {
+  it("a Bookkeeper sees Security settings read-only, and no Users, Roles or API keys", async () => {
     await openConfiguration(BOOKKEEPER);
     expect(await screen.findByLabelText("Minimum password length (8–128)")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save security settings" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Users" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Roles" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "API keys" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Restore from backup…" })).not.toBeInTheDocument();
   });
 
