@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import os
+import ssl
 import tarfile
 import threading
 import time
@@ -15,6 +16,7 @@ from typing import Callable
 
 import pytest
 
+from tallybadger import tls
 from tallybadger.backup.runner import (
     DEFAULT_BACKUP_TIME,
     BackupRunnerError,
@@ -42,7 +44,7 @@ def _make_fake_targz() -> bytes:
 
 
 class _StubServer:
-    def __init__(self, handler: Callable[[BaseHTTPRequestHandler], None]) -> None:
+    def __init__(self, handler: Callable[[BaseHTTPRequestHandler], None], tls_dir: Path | None = None) -> None:
         self.requests: list[tuple[str, str]] = []
         outer = self
 
@@ -55,13 +57,20 @@ class _StubServer:
                 return
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._scheme = "http"
+        if tls_dir is not None:
+            tls.ensure_certificate(tls_dir, ["app"])
+            context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            context.load_cert_chain(tls_dir / "cert.pem", tls_dir / "key.pem")
+            self._server.socket = context.wrap_socket(self._server.socket, server_side=True)
+            self._scheme = "https"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
     @property
     def base_url(self) -> str:
         host, port = self._server.server_address
-        return f"http://{host}:{port}"
+        return f"{self._scheme}://{host}:{port}"
 
     def close(self) -> None:
         self._server.shutdown()
@@ -94,6 +103,24 @@ def test_take_snapshot_streams_complete_archive_to_backup_dir(tmp_path: Path) ->
     assert created.name == "tallybadger-complete-20261130-020005.tar.gz"
     assert created.read_bytes() == archive_bytes
     assert list(tmp_path.iterdir()) == [created]
+
+
+def test_take_snapshot_uses_https_without_verifying_the_instance_certificate(tmp_path: Path) -> None:
+    archive_bytes = _make_fake_targz()
+
+    def handle(req: BaseHTTPRequestHandler) -> None:
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(archive_bytes)))
+        req.end_headers()
+        req.wfile.write(archive_bytes)
+
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    with _StubServer(handle, tls_dir=tmp_path / "tls") as server:
+        assert server.base_url.startswith("https://")
+        created = take_snapshot(server.base_url, backups)
+
+    assert created.read_bytes() == archive_bytes
 
 
 def test_take_snapshot_cleans_up_temp_file_on_http_error(tmp_path: Path) -> None:

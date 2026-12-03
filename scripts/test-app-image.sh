@@ -39,6 +39,18 @@ read_env() {
   sudo cat "$1/.env"
 }
 
+# Prints "<SHA-256 fingerprint> <subjectAltName>" for the certificate served at host:port.
+served_certificate() {
+  local pem
+  pem="$(openssl s_client -connect "$1" -servername localhost < /dev/null 2>/dev/null | openssl x509)"
+  printf '%s %s\n' "$(openssl x509 -noout -fingerprint -sha256 <<< "$pem" | cut -d= -f2)" \
+    "$(openssl x509 -noout -ext subjectAltName <<< "$pem" | tail -n 1 | tr -d ' ')"
+}
+
+curl() {
+  command curl --insecure "$@"
+}
+
 cleanup() {
   local status=$?
   if (( status != 0 )); then
@@ -92,9 +104,9 @@ done
 docker exec "$project-db" pg_isready -h 127.0.0.1 -U tallybadger -d tallybadger
 
 docker run -d --name "$project-app" --network "$project" -p 127.0.0.1::8080 \
-  -e "TALLYBADGER_DATABASE_URL=$database_url" \
+  -e "TALLYBADGER_DATABASE_URL=$database_url" -e TALLYBADGER_TLS_SANS=smoke.example,127.0.0.1 \
   -e "TALLYBADGER_INSTANCE_NAME=$instance_name" -e TALLYBADGER_INSTANCE_KIND=uat "$image"
-base_url="http://$(docker port "$project-app" 8080/tcp)"
+base_url="https://$(docker port "$project-app" 8080/tcp)"
 curl --fail --silent --show-error --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 \
   "$base_url/health" | jq -e --arg release "$release" --arg name "$instance_name" '
   .status == "ok" and .app == "TallyBadger" and .release == $release
@@ -106,6 +118,19 @@ test -n "$asset"
 curl -fsS "$base_url$asset" -o "$fixture_dir/app.js"
 test -s "$fixture_dir/app.js"
 curl -fsS "$base_url/accounts" | jq -e 'type == "array"'
+served_certificate "$(docker port "$project-app" 8080/tcp)" | grep -Eq ' DNS:smoke.example,IPAddress:127.0.0.1$'
+if command curl -fsS --max-time 2 "http://$(docker port "$project-app" 8080/tcp)/health"; then
+  echo "The app answered plain HTTP in native TLS mode." >&2
+  exit 1
+fi
+docker logs "$project-app" 2>&1 | grep -Fq 'Generated a self-signed certificate for smoke.example, 127.0.0.1'
+
+if docker run --rm -e "TALLYBADGER_DATABASE_URL=$database_url" --network "$project" \
+  -e TALLYBADGER_TLS=off -e TALLYBADGER_INSTANCE_KIND=prod "$image" > "$fixture_dir/off-prod.log" 2>&1; then
+  echo "A Prod app unexpectedly started with TALLYBADGER_TLS=off." >&2
+  exit 1
+fi
+grep -Fq 'TALLYBADGER_TLS=off is for development only' "$fixture_dir/off-prod.log"
 
 printf "SELECT 'smoke migration failure'::integer;\n" > "$fixture_dir/999_smoke_failure.sql"
 printf "SELECT 'already applied migration was replayed'::integer;\n" > "$fixture_dir/001_placeholder.sql"
@@ -170,11 +195,17 @@ for kind in prod uat; do
   assert_deploy_files "$selected_image" "$directory" "$tbad"
   port="$(read_env "$directory" | sed -n 's/^TALLYBADGER_BASE_PORT=//p')"
   printf -v "${kind}_port" '%s' "$port"
-  grep -Fq "TallyBadger is healthy: http://localhost:$port " <<< "$install_output"
+  grep -Fq "TallyBadger is healthy: https://localhost:$port " <<< "$install_output"
   grep -Fxq '  tbad status' <<< "$install_output"
   test "$(sudo stat -c '%a %U' "$directory/.env")" = "600 $user"
   read_env "$directory" | grep -Eq '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$'
   read_env "$directory" | grep -Fxq "TALLYBADGER_INSTANCE_KIND=$kind"
+  read_env "$directory" | grep -Fxq 'TALLYBADGER_TLS=native'
+  sans="$(read_env "$directory" | sed -n "s/^TALLYBADGER_TLS_SANS='\\(.*\\)'$/\\1/p")"
+  [[ ",$sans," == ",$(hostname),"*",localhost,127.0.0.1,app," ]]
+  served_certificate "127.0.0.1:$port" | grep -Fq "DNS:$(hostname),"
+  test "$(sudo stat -c '%a %U' "$directory/tls/key.pem")" = "600 $user"
+  test "$(sudo stat -c '%U' "$directory/tls/cert.pem")" = "$user"
 
   db_id="$(deploy_compose "$directory" ps -q db)"
   app_id="$(deploy_compose "$directory" ps -q app)"
@@ -182,6 +213,7 @@ for kind in prod uat; do
   test -n "$backup_id"
   test -z "$(docker port "$db_id")"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_id")" = "tb-$project-$kind-${port}_pgdata"
+  test "$(docker inspect --format '{{.State.Health.Status}}' "$app_id")" = healthy
   for container in "$db_id" "$app_id" "$backup_id"; do
     test "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" = unless-stopped
   done
@@ -204,8 +236,8 @@ prod_dir="$prod_home/$project-prod"
 uat_dir="$uat_home/$project-uat"
 prod_env="$prod_dir/.env"
 uat_env="$uat_dir/.env"
-prod_url="http://127.0.0.1:$prod_port"
-uat_url="http://127.0.0.1:$uat_port"
+prod_url="https://127.0.0.1:$prod_port"
+uat_url="https://127.0.0.1:$uat_port"
 
 prod_tbad() {
   as_user "$prod_user" "$prod_home/.local/bin/tbad" "$@"
@@ -288,10 +320,17 @@ for kind in prod uat; do
     grep -Fxq "$service: running" <<< "$status_output"
   done
   grep -Fxq 'Newest snapshot: none' <<< "$status_output"
-  curl -fsS "http://127.0.0.1:${!port_var}/health" | jq -e --arg kind "$kind" '
+  fingerprint="$(served_certificate "127.0.0.1:${!port_var}" | cut -d' ' -f1)"
+  grep -Fxq "Certificate SHA-256: $fingerprint" <<< "$status_output"
+  grep -Eq '^Certificate expires: [0-9]{4}-[0-9]{2}-[0-9]{2} \(in 82[45] days\)$' <<< "$status_output"
+  if grep -q '^Warning:' <<< "$status_output"; then
+    echo "status warned about a fresh certificate." >&2
+    exit 1
+  fi
+  curl -fsS "https://127.0.0.1:${!port_var}/health" | jq -e --arg kind "$kind" '
     .status == "ok" and .instance_name == ("Deploy smoke " + $kind) and .instance_kind == $kind
   '
-  curl -fsS "http://127.0.0.1:${!port_var}/accounts" | jq -e 'type == "array"'
+  curl -fsS "https://127.0.0.1:${!port_var}/accounts" | jq -e 'type == "array"'
 
   expired_snapshot="$backup_dir/tallybadger-complete-20200101-020000.tar.gz"
   unrelated_file="$backup_dir/keep-me.txt"
@@ -348,6 +387,99 @@ assert_prod_refuses_reset
 as_user "$prod_user" sed -i 's/^TALLYBADGER_INSTANCE_KIND=uat$/TALLYBADGER_INSTANCE_KIND=prod/' "$prod_env"
 echo "UAT erase-reload and Prod refusal smoke tests passed."
 
+# Certificates for install-cert, made with the app image's own crypto library.
+cert_dir="$fixture_dir/certs"
+mkdir -m 755 "$cert_dir"
+docker run --rm --entrypoint python -v "$cert_dir:/certs" -e "HOST_NAME=$(hostname)" "$image" -c '
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+now = datetime.now(timezone.utc)
+
+
+def write(name, san, not_after, days_valid=1, key=None):
+    key = key or ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, san)])
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(not_after - timedelta(days=days_valid)).not_valid_after(not_after)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(san)]), critical=False)
+            .sign(key, hashes.SHA256()))
+    Path(f"/certs/{name}-cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    Path(f"/certs/{name}-key.pem").write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+
+host = os.environ["HOST_NAME"]
+write("good", host, now + timedelta(days=20), days_valid=40)
+write("other", "other.example.com", now + timedelta(days=90), days_valid=90)
+write("expired", host, now - timedelta(days=1), days_valid=30)
+write("mismatch", host, now + timedelta(days=90), days_valid=90)
+os.replace("/certs/good-key.pem", "/certs/mismatch-key.pem")
+write("good", host, now + timedelta(days=20), days_valid=40)
+for path in Path("/certs").iterdir():
+    path.chmod(0o644)
+'
+
+uat_fingerprint() {
+  served_certificate "127.0.0.1:$uat_port" | cut -d' ' -f1
+}
+
+assert_install_cert_rejected() {
+  local name="$1" message="$2" before
+  before="$(uat_fingerprint)"
+  if uat_tbad install-cert "$cert_dir/$name-cert.pem" "$cert_dir/$name-key.pem" 2> "$fixture_dir/install-cert.err"; then
+    echo "install-cert unexpectedly accepted the $name certificate." >&2
+    exit 1
+  fi
+  grep -Fq "$message" "$fixture_dir/install-cert.err"
+  test "$(uat_fingerprint)" = "$before"
+}
+
+assert_install_cert_rejected mismatch 'does not match the certificate'
+assert_install_cert_rejected expired 'expired on'
+assert_install_cert_rejected other 'names none of TALLYBADGER_TLS_SANS'
+
+uat_tbad install-cert "$cert_dir/good-cert.pem" "$cert_dir/good-key.pem"
+good_fingerprint="$(openssl x509 -noout -fingerprint -sha256 -in "$cert_dir/good-cert.pem" | cut -d= -f2)"
+curl --fail --silent --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$uat_url/health" > /dev/null
+test "$(uat_fingerprint)" = "$good_fingerprint"
+status_output="$(uat_tbad status)"
+grep -Fxq "Certificate SHA-256: $good_fingerprint" <<< "$status_output"
+grep -Eq '^Warning: the certificate expires in (19|20) days; renew it with tbad install-cert\.$' <<< "$status_output"
+
+uat_tbad install-cert --force "$cert_dir/other-cert.pem" "$cert_dir/other-key.pem"
+curl --fail --silent --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$uat_url/health" > /dev/null
+served_certificate "127.0.0.1:$uat_port" | grep -Fq ' DNS:other.example.com'
+
+uat_tbad install-cert --self-signed
+curl --fail --silent --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$uat_url/health" > /dev/null
+served_certificate "127.0.0.1:$uat_port" | grep -Fq " DNS:$(hostname),"
+test "$(sudo stat -c '%a %U' "$uat_dir/tls/key.pem")" = "600 $uat_user"
+echo "install-cert installed, rejected and regenerated UAT certificates."
+
+as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_TLS=proxy\n" >> "$1"' sh "$uat_env"
+uat_tbad up
+test "$(docker port "$(deploy_compose "$uat_dir" ps -q app)" 8080/tcp)" = "127.0.0.1:$uat_port"
+command curl -fsS "http://127.0.0.1:$uat_port/health" | jq -e '.status == "ok"'
+uat_tbad backup | grep -Fq 'Saved snapshot: '
+as_user "$uat_user" sed -i 's/^TALLYBADGER_TLS=proxy$/TALLYBADGER_TLS=off/' "$uat_env"
+if uat_tbad up 2> "$fixture_dir/tls-off.err"; then
+  echo "tbad unexpectedly accepted TALLYBADGER_TLS=off." >&2
+  exit 1
+fi
+grep -Fq 'TALLYBADGER_TLS must be native or proxy' "$fixture_dir/tls-off.err"
+as_user "$uat_user" sed -i '/^TALLYBADGER_TLS=off$/d' "$uat_env"
+uat_tbad up
+curl -fsS "$uat_url/health" | jq -e '.status == "ok"'
+echo "proxy mode published plain HTTP on 127.0.0.1 only; off was refused."
+
 prod_backup_dir="$prod_dir/backups"
 prod_password="$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
 shopt -s nullglob
@@ -378,11 +510,11 @@ grep -Fxq "Release: $upgrade_release" <<< "$status_after_upgrade"
 grep -Fxq 'Instance: Deploy smoke prod' <<< "$status_after_upgrade"
 grep -Fxq 'Health: ok' <<< "$status_after_upgrade"
 grep -Fxq "Newest snapshot: $pre_upgrade_snapshot_name" <<< "$status_after_upgrade"
-curl -fsS "http://127.0.0.1:${prod_port}/health" | jq -e --arg release "$upgrade_release" '
+curl -fsS "https://127.0.0.1:${prod_port}/health" | jq -e --arg release "$upgrade_release" '
   .status == "ok" and .release == $release
   and .instance_name == "Deploy smoke prod" and .instance_kind == "prod"
 '
-curl -fsS "http://127.0.0.1:${prod_port}/accounts" | jq -e 'type == "array"'
+curl -fsS "https://127.0.0.1:${prod_port}/accounts" | jq -e 'type == "array"'
 
 read_env "$prod_dir" > "$fixture_dir/prod-before-refusal.env"
 prod_app_id="$(deploy_compose "$prod_dir" ps -q app)"

@@ -5,19 +5,23 @@ services:
     image: ${TALLYBADGER_IMAGE:?Set TALLYBADGER_IMAGE in .env}
     restart: unless-stopped
     ports:
-      - "${TALLYBADGER_BASE_PORT:?Set TALLYBADGER_BASE_PORT in .env}:8080"
+      # tbad binds 127.0.0.1:BASE instead when TALLYBADGER_TLS=proxy.
+      - "${TALLYBADGER_PUBLISH_APP:-${TALLYBADGER_BASE_PORT:?Set TALLYBADGER_BASE_PORT in .env}}:8080"
     environment:
       - TALLYBADGER_DATABASE_URL=postgresql://tallybadger:${TALLYBADGER_DB_PASSWORD:?Run install first}@db:5432/tallybadger
       - TALLYBADGER_INSTANCE_NAME=${TALLYBADGER_INSTANCE_NAME:?Set TALLYBADGER_INSTANCE_NAME in .env}
       - TALLYBADGER_INSTANCE_KIND=${TALLYBADGER_INSTANCE_KIND:?Run install first}
+      - TALLYBADGER_TLS=${TALLYBADGER_TLS:-native}
+      - TALLYBADGER_TLS_SANS=${TALLYBADGER_TLS_SANS:-}
       - TZ
     volumes:
+      - ./tls:/app/tls
       - /etc/localtime:/etc/localtime:ro
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).close()"]
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; from tallybadger.tls import client_context, internal_url; urlopen(internal_url() + '/health', timeout=3, context=client_context()).close()"]
       interval: 2s
       timeout: 5s
       retries: 10
@@ -46,7 +50,7 @@ services:
     restart: unless-stopped
     command: ["tallybadger-backup", "daemon"]
     environment:
-      - TALLYBADGER_BACKUP_API_URL=http://app:8080
+      - TALLYBADGER_TLS=${TALLYBADGER_TLS:-native}
       - TALLYBADGER_BACKUP_DIR=/backups
       - TALLYBADGER_BACKUP_RETENTION_DAYS=${TALLYBADGER_BACKUP_RETENTION_DAYS:-30}
       - TALLYBADGER_BACKUP_TIME=${TALLYBADGER_BACKUP_TIME:-03:00}

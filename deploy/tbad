@@ -23,7 +23,7 @@ env_file="$bundle_dir/.env"
 tbad_path="$HOME/.local/bin/tbad"
 
 usage() {
-    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]}" >&2
+    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed}" >&2
     exit 2
 }
 
@@ -32,6 +32,13 @@ compose() (
     unset TALLYBADGER_PORT TALLYBADGER_FRONTEND_PORT TALLYBADGER_DB_PORT
     unset TALLYBADGER_DB_PASSWORD TALLYBADGER_INSTANCE_NAME TALLYBADGER_INSTANCE_KIND TZ
     unset TALLYBADGER_BACKUP_DIR TALLYBADGER_BACKUP_RETENTION_DAYS TALLYBADGER_BACKUP_TIME
+    unset TALLYBADGER_TLS TALLYBADGER_TLS_SANS
+    if [ "$tls_mode" = proxy ]; then
+        TALLYBADGER_PUBLISH_APP="127.0.0.1:$base"
+    else
+        TALLYBADGER_PUBLISH_APP=$base
+    fi
+    export TALLYBADGER_PUBLISH_APP
     if [ "$(read_setting TALLYBADGER_PUBLISH_DB)" = true ]; then
         db_port=$((base + 1))
         override=$(mktemp)
@@ -248,6 +255,7 @@ install() {
 
 up() {
     ensure_backup_dir
+    mkdir -p "$bundle_dir/tls"
     compose up -d --wait --wait-timeout 120
 }
 
@@ -334,9 +342,11 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-base_url = "http://127.0.0.1:8080"
+from tallybadger.tls import client_context, internal_url
+
+base_url = internal_url()
 try:
-    with urlopen(base_url + "/health", timeout=3) as response:
+    with urlopen(base_url + "/health", timeout=3, context=client_context()) as response:
         kind = json.load(response).get("instance_kind")
 except (URLError, TimeoutError, ValueError) as exc:
     sys.exit(f"Could not verify that the running instance is UAT: {exc}")
@@ -353,7 +363,7 @@ request = Request(
     method="POST",
 )
 try:
-    with urlopen(request, timeout=300) as response:
+    with urlopen(request, timeout=300, context=client_context()) as response:
         warning = json.load(response).get("format_deprecation_warning")
 except HTTPError as exc:
     detail = exc.read().decode("utf-8", errors="replace").strip()
@@ -375,6 +385,7 @@ upgrade() {
     fi
 
     ensure_backup_dir
+    mkdir -p "$bundle_dir/tls"
     backup_dir=$(resolve_backup_dir)
 
     if ! snapshot_output=$(backup); then
@@ -401,9 +412,11 @@ status() {
     latest=$(compose exec -T backup tallybadger-backup latest 2>/dev/null || echo none)
     if ! compose exec -T app python -c '
 import json
-import urllib.request
+from urllib.request import urlopen
 
-with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=3) as response:
+from tallybadger.tls import client_context, internal_url
+
+with urlopen(internal_url() + "/health", timeout=3, context=client_context()) as response:
     health = json.load(response)
 print("Release:", health["release"])
 print("Instance:", health["instance_name"])
@@ -414,13 +427,52 @@ print("Health:", health["status"])
         printf 'Newest snapshot: %s\n' "$latest"
         return 1
     fi
+    if [ "$tls_mode" = native ]; then
+        compose exec -T app python -m tallybadger.tls describe || true
+    fi
     print_services
     printf 'Newest snapshot: %s\n' "$latest"
 }
 
+readable_file() {
+    case "$1" in
+        /*) path=$1 ;;
+        *) path="$PWD/$1" ;;
+    esac
+    if [ ! -f "$path" ] || [ ! -r "$path" ]; then
+        printf 'Cannot read %s.\n' "$1" >&2
+        return 1
+    fi
+    case "$path" in
+        *:*) printf 'Copy %s to a path without ":" and try again.\n' "$1" >&2; return 1 ;;
+    esac
+    printf '%s\n' "$path"
+}
+
+# The checks run in the app image so they use the same TLS code that serves the certificate.
+install_cert() {
+    incoming=/run/tallybadger-incoming
+    mkdir -p "$bundle_dir/tls"
+    if [ "$#" -eq 1 ] && [ "$1" = --self-signed ]; then
+        compose run --rm --no-deps -T app python -m tallybadger.tls self-signed || return 1
+    else
+        force=
+        if [ "${1-}" = --force ]; then
+            force=--force
+            shift
+        fi
+        [ "$#" -eq 2 ] || usage
+        cert=$(readable_file "$1") || return 1
+        key=$(readable_file "$2") || return 1
+        compose run --rm --no-deps -T -v "$cert:$incoming/cert.pem:ro" -v "$key:$incoming/key.pem:ro" \
+            app python -m tallybadger.tls install $force "$incoming/cert.pem" "$incoming/key.pem" || return 1
+    fi
+    compose restart app
+}
+
 case "$#:${1-}" in
     1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat) ;;
-    [123]:logs) ;;
+    [123]:logs|[1234]:install-cert) ;;
     *) usage ;;
 esac
 
@@ -444,10 +496,17 @@ if [ "$base" -gt 65526 ]; then
     exit 1
 fi
 
+tls_mode=$(read_setting TALLYBADGER_TLS)
+case "${tls_mode:=native}" in
+    native|proxy) ;;
+    *) printf 'TALLYBADGER_TLS must be native or proxy in %s (found: %s).\n' "$env_file" "$tls_mode" >&2; exit 1 ;;
+esac
+
 cmd=$1
 shift
 case "$cmd" in
     reset-uat) reset_uat "$@" ;;
+    install-cert) install_cert "$@" ;;
     logs) logs "$@" ;;
     *) "$cmd" "$@" ;;
 esac

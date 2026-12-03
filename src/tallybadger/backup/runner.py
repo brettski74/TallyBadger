@@ -15,11 +15,12 @@ from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from tallybadger import tls
+
 SNAPSHOT_PREFIX = "tallybadger-complete-"
 SNAPSHOT_SUFFIX = ".tar.gz"
 SNAPSHOT_GLOB = f"{SNAPSHOT_PREFIX}*{SNAPSHOT_SUFFIX}"
 GZIP_MAGIC = b"\x1f\x8b"
-DEFAULT_API_URL = "http://app:8080"
 DEFAULT_BACKUP_DIR = "/backups"
 DEFAULT_RETENTION_DAYS = 30
 DEFAULT_BACKUP_TIME = "03:00"
@@ -95,7 +96,7 @@ def take_snapshot(
     try:
         with os.fdopen(tmp_fd, "wb") as tmp_file:
             try:
-                with urlopen(request, timeout=timeout) as response:
+                with urlopen(request, timeout=timeout, context=tls.client_context()) as response:
                     status_code = getattr(response, "status", 200)
                     if status_code != 200:
                         raise BackupRunnerError(
@@ -251,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    api_url = os.environ.get("TALLYBADGER_BACKUP_API_URL", DEFAULT_API_URL).strip() or DEFAULT_API_URL
+    api_url = os.environ.get("TALLYBADGER_BACKUP_API_URL", "").strip() or tls.internal_url("app")
     backup_dir = Path(
         os.environ.get("TALLYBADGER_BACKUP_DIR", DEFAULT_BACKUP_DIR).strip() or DEFAULT_BACKUP_DIR
     )

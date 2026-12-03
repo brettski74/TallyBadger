@@ -1,6 +1,7 @@
 """FastAPI application entrypoint."""
 
-import os
+import argparse
+from collections.abc import Sequence
 from pathlib import Path
 
 import uvicorn
@@ -9,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from tallybadger import __version__
+from tallybadger import __version__, tls
 from tallybadger.api.routes import (
     backup,
     cel_rule_sets,
@@ -26,6 +27,7 @@ from tallybadger.api.routes import (
     scanner,
 )
 from tallybadger.core.config import get_settings
+from tallybadger.core.forwarded import ForwardedByOneProxy
 
 def root() -> dict[str, str]:
     return {
@@ -42,6 +44,8 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
     )
 
     settings = get_settings()
+    if settings.tls == "proxy":
+        app.add_middleware(ForwardedByOneProxy)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.resolved_cors_allowed_origins(),
@@ -83,14 +87,39 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
 app = create_app(get_settings().ui_dir)
 
 
-def run() -> None:
-    """CLI entrypoint for `tallybadger-api` (used by Docker)."""
-    host = os.environ.get("TALLYBADGER_HOST", "0.0.0.0")
+def run(argv: Sequence[str] | None = None) -> None:
+    """CLI entrypoint for `tallybadger-api` (used by Docker); serves HTTPS unless TALLYBADGER_TLS says otherwise."""
+    settings = get_settings()
+    parser = argparse.ArgumentParser(prog="tallybadger-api")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=settings.port)
+    args = parser.parse_args(argv)
+    options: dict[str, object] = {}
+    if settings.tls == "off" and settings.instance_kind == "prod":
+        raise SystemExit(
+            "TALLYBADGER_TLS=off is for development only and is refused on a Prod Instance; "
+            "use native or proxy."
+        )
+    if settings.tls == "native":
+        try:
+            message = tls.ensure_certificate(
+                settings.tls_dir, tls.configured_sans(settings.tls_sans),
+            )
+        except tls.CertificateError as exc:
+            raise SystemExit(str(exc)) from exc
+        if message:
+            print(message, flush=True)
+        options = {
+            "ssl_certfile": str(settings.tls_dir / tls.CERT_NAME),
+            "ssl_keyfile": str(settings.tls_dir / tls.KEY_NAME),
+        }
     uvicorn.run(
         "tallybadger.main:app",
-        host=host,
-        port=get_settings().port,
+        host=args.host,
+        port=args.port,
         factory=False,
+        proxy_headers=False,
+        **options,
     )
 
 

@@ -29,7 +29,8 @@ The standalone `install.sh` copies the [Compose file](deploy/) from the selected
 into the Instance directory, installs the [`tbad` management script](deploy/tbad) to
 `~/.local/bin/tbad` with that directory built in, and runs one **Instance** as **`app` + `db`
 + `backup`** (Postgres 16, plus a nightly snapshot runner built from the same
-app image). The app serves the UI and API on a single origin. Each Instance
+app image). The app serves the UI and API on a single HTTPS origin on BASE
+([ADR-0004](docs/adr/0004-app-serves-tls-itself.md)). Each Instance
 has its own Compose project/network, named Postgres volume, and host backup
 directory, with its base port and identity set in that Instance's `.env`.
 The installer creates a database password in that file, starts all three
@@ -47,6 +48,19 @@ and `backup` (which runs pending migrations on startup); rollback runs the
 previous Release and erase-reloads that pre-upgrade Snapshot. All three services
 restart unless stopped.
 
+`TALLYBADGER_TLS` selects how the app serves BASE. `native` (the installer's
+default) has uvicorn serve TLS on container port 8080 with the Instance's
+bind-mounted `tls/cert.pem` and `tls/key.pem` ([`tallybadger.tls`](src/tallybadger/tls.py));
+when both are missing it generates a self-signed pair for `TALLYBADGER_TLS_SANS`,
+and it refuses to start with only one. `proxy` serves plain HTTP published on
+127.0.0.1 only, for a reverse proxy on the same host. `off` is development
+only: the app refuses it for Prod and `tbad` refuses it outright. Callers on the
+Compose network (healthcheck, `backup`, the `tbad` commands that exec into
+`app`) use `https://app:8080` or `https://127.0.0.1:8080` without verifying the
+certificate. `tbad install-cert` checks a certificate in the app image before
+swapping it in and restarting `app`; `tbad status` reports its expiry and
+fingerprint.
+
 The installer writes `TALLYBADGER_INSTANCE_KIND` explicitly. Only `prod` identifies a Prod instance; anything else is treated as UAT. The UI warns if it cannot confirm Instance identity through `/health`.
 
 `TALLYBADGER_BASE_PORT` reserves ten consecutive host ports. For deployed
@@ -59,7 +73,7 @@ the same base that Vite and `tbad` use.
 
 ## Trust boundaries
 
-- **Clients → API:** Only the app port is published. There is **no application-level authentication**; anyone who can reach the app can read or modify the books. Keep the port on a trusted LAN, never expose it to the internet, and do not treat CORS as access control. All HTTP input is still untrusted until validated (Pydantic models, explicit checks).
+- **Clients → API:** Only the app port is published, and it serves HTTPS (in `proxy` mode, plain HTTP on 127.0.0.1 for the host's reverse proxy; the app trusts only the last `X-Forwarded-Proto`/`X-Forwarded-For` entry, which that one hop appends). The certificate's private key lives in the Instance directory, readable only by the Instance's owner. There is **no application-level authentication**; anyone who can reach the app can read or modify the books. Keep the port on a trusted LAN, never expose it to the internet, and do not treat CORS as access control. All HTTP input is still untrusted until validated (Pydantic models, explicit checks).
 - **API → database:** By default the deployed database has no published host port. For debugging, operators can opt in to a loopback-only binding on BASE+1. Services on the Instance's Compose network reach it directly over that network; the Docker host and operators with Docker access are trusted. Use parameterized queries and transactions; deployed schema changes enter through the SQL migrations packaged with the app image.
 - **Snapshot files:** Treat exports as **data at rest** that may move between environments. Integrity is described in the format spec (manifest + hashes). Import enforces **`format_version`** (see format doc) and **`schema_version`** compatibility: restores from an **older** applied migration into a **newer** database are allowed when the snapshot’s migration id is recorded on the target; restores from a **newer** snapshot than the target schema are rejected.
 

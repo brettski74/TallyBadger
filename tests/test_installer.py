@@ -15,6 +15,7 @@ def stubs(tmp_path):
     for command, body in {
         "docker": """
 printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
+test "$1" != compose || printf '%s\\n' "${TALLYBADGER_PUBLISH_APP-unset}" >> "$TEST_DOCKER_LOG.publish"
 case "$1" in
     create) echo fixture-container ;;
     cp) cp "$TEST_REPO/deploy/${2##*/}" "$3" ;;
@@ -25,6 +26,11 @@ case "$1" in
     compose)
         case "$*" in
             *"tallybadger-backup once"*) echo 'Saved snapshot: tallybadger-complete-20260101-000000.tar.gz' ;;
+            *"tallybadger.tls install"*)
+                test "${TEST_INSTALL_CERT_STATUS:-0}" = 0 ||
+                    { echo 'tbad install-cert: The certificate expired on 2026-01-01.' >&2; exit 1; } ;;
+            *"tallybadger.tls describe"*) printf '%s\\n' 'Certificate expires: 2028-01-01 (in 400 days)' \
+                'Certificate SHA-256: AB:CD' ;;
         esac ;;
 esac
 """,
@@ -37,6 +43,19 @@ case "$*" in
 esac
 """,
         "ss": "printf '%s\\n' 'tcp LISTEN 0 50 127.0.0.1:9099 0.0.0.0:*'",
+        "hostname": """
+case "$*" in
+    -f) echo books.home.lan ;;
+    *) echo books ;;
+esac
+""",
+        "ip": """
+case "$*" in
+    "-o -4 addr show scope global") echo '2: eth0    inet 192.168.1.20/24 brd 192.168.1.255 scope global eth0' ;;
+    "-o -6 addr show scope global") echo '2: eth0    inet6 2001:db8::20/64 scope global dynamic' ;;
+    *) exit 1 ;;
+esac
+""",
     }.items():
         stub = bin_dir / command
         stub.write_text(f"#!/bin/sh\n{body}\n")
@@ -93,7 +112,7 @@ def test_install_writes_tbad_that_manages_the_instance_from_anywhere(owner):
     result = owner.install("--yes")
     assert result.returncode == 0, result.stderr
     directory = owner.home / "tallybadger-uat"
-    assert sorted(path.name for path in directory.iterdir()) == [".env", "backups", "compose.yml"]
+    assert sorted(path.name for path in directory.iterdir()) == [".env", "backups", "compose.yml", "tls"]
     assert os.access(owner.tbad_path, os.X_OK)
     assert "  tbad status" in result.stdout
 
@@ -142,7 +161,7 @@ def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts)
     first = accounts("first")
     result = first.install(answers="\n" * 9)
     assert result.returncode == 0, result.stderr
-    assert "http://localhost:9100" in result.stdout
+    assert "https://localhost:9100" in result.stdout
     assert "Image tag or reference [20260101-1200]" in result.stderr
     env = (first.home / "tallybadger-uat" / ".env").read_text()
     assert "TALLYBADGER_BASE_PORT=9100\n" in env
@@ -152,7 +171,7 @@ def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts)
     second = accounts("second")
     result = second.install(answers="\n" * 9, TEST_DOCKER_DIRS=str(first.home / "tallybadger-uat"))
     assert result.returncode == 0, result.stderr
-    assert "http://localhost:9110" in result.stdout
+    assert "https://localhost:9110" in result.stdout
     assert "TALLYBADGER_BASE_PORT=9110\n" in (second.home / "tallybadger-uat" / ".env").read_text()
 
 
@@ -309,3 +328,106 @@ def test_management_rejects_legacy_ports_in_dotenv(owner, legacy):
     assert status.returncode != 0
     assert legacy in status.stderr
     assert "TALLYBADGER_BASE_PORT" in status.stderr
+
+
+def instance_env(account, name="tallybadger-uat"):
+    return account.home / name / ".env"
+
+
+def test_install_configures_https_for_this_hosts_names(owner):
+    result = owner.install("--yes")
+    assert result.returncode == 0, result.stderr
+
+    env = instance_env(owner).read_text()
+    assert "TALLYBADGER_TLS=native\n" in env
+    assert ("TALLYBADGER_TLS_SANS='books,books.home.lan,192.168.1.20,2001:db8::20,"
+            "localhost,127.0.0.1,app'\n") in env
+    assert "TallyBadger is healthy: https://localhost:" in result.stdout
+    assert "  tbad install-cert <cert.pem> <key.pem> | --self-signed" in result.stdout
+
+
+def publish_bindings(account):
+    return Path(f"{account.docker_log}.publish").read_text().split()
+
+
+@pytest.mark.parametrize("mode,binding", [("native", "9100"), ("proxy", "127.0.0.1:9100")])
+def test_tbad_publishes_the_app_for_the_tls_mode(owner, mode, binding):
+    assert owner.install("--yes", "--base-port", "9100").returncode == 0
+    with instance_env(owner).open("a") as env:
+        env.write(f"TALLYBADGER_TLS={mode}\n")
+    Path(f"{owner.docker_log}.publish").write_text("")
+
+    assert owner.tbad("up").returncode == 0
+    assert publish_bindings(owner) == [binding]
+
+
+@pytest.mark.parametrize("mode", ["off", "plain"])
+def test_tbad_refuses_tls_modes_a_deployed_instance_does_not_offer(owner, mode):
+    assert owner.install("--yes").returncode == 0
+    with instance_env(owner).open("a") as env:
+        env.write(f"TALLYBADGER_TLS={mode}\n")
+
+    run = owner.tbad("up")
+    assert run.returncode != 0
+    assert "TALLYBADGER_TLS must be native or proxy" in run.stderr
+    assert owner.compose_calls() == []
+
+
+def test_install_cert_checks_in_the_app_image_then_restarts_app(owner, tmp_path):
+    assert owner.install("--yes").returncode == 0
+    directory = owner.home / "tallybadger-uat"
+    compose = (f"compose --project-directory {directory} --env-file {directory}/.env "
+               f"-f {directory}/compose.yml")
+    (tmp_path / "cert.pem").write_text("cert")
+    (tmp_path / "key.pem").write_text("key")
+    mounts = (f"-v {tmp_path}/cert.pem:/run/tallybadger-incoming/cert.pem:ro "
+              f"-v {tmp_path}/key.pem:/run/tallybadger-incoming/key.pem:ro")
+    check = (f"{compose} run --rm --no-deps -T {mounts} app python -m tallybadger.tls install"
+             " /run/tallybadger-incoming/cert.pem /run/tallybadger-incoming/key.pem")
+    restart = f"{compose} restart app"
+
+    run = owner.tbad("install-cert", str(tmp_path / "cert.pem"), str(tmp_path / "key.pem"))
+    assert run.returncode == 0, run.stderr
+    assert owner.compose_calls() == [check, restart]
+
+    run = owner.tbad("install-cert", "--force", str(tmp_path / "cert.pem"), str(tmp_path / "key.pem"))
+    assert run.returncode == 0, run.stderr
+    assert owner.compose_calls() == [check.replace("tls install", "tls install --force"), restart]
+
+    run = owner.tbad("install-cert", "--self-signed")
+    assert run.returncode == 0, run.stderr
+    assert owner.compose_calls() == [
+        f"{compose} run --rm --no-deps -T app python -m tallybadger.tls self-signed", restart,
+    ]
+
+
+def test_install_cert_rejection_leaves_app_running(owner, tmp_path):
+    assert owner.install("--yes").returncode == 0
+    (tmp_path / "cert.pem").write_text("cert")
+    (tmp_path / "key.pem").write_text("key")
+    owner.env["TEST_INSTALL_CERT_STATUS"] = "1"
+
+    run = owner.tbad("install-cert", str(tmp_path / "cert.pem"), str(tmp_path / "key.pem"))
+    assert run.returncode == 1
+    assert "expired" in run.stderr
+    assert not any(call.endswith("restart app") for call in owner.compose_calls())
+
+
+@pytest.mark.parametrize("args,message", [
+    (["install-cert"], "Usage: tbad"),
+    (["install-cert", "--force"], "Usage: tbad"),
+    (["install-cert", "cert.pem"], "Usage: tbad"),
+    (["install-cert", "/missing/cert.pem", "/missing/key.pem"], "Cannot read /missing/cert.pem"),
+])
+def test_install_cert_rejects_bad_arguments_without_touching_the_instance(owner, args, message):
+    assert owner.install("--yes").returncode == 0
+    run = owner.tbad(*args)
+    assert run.returncode != 0
+    assert message in run.stderr
+    assert owner.compose_calls() == []
+
+
+def test_status_shows_certificate_expiry_and_fingerprint(owner):
+    assert owner.install("--yes").returncode == 0
+    status = owner.tbad("status")
+    assert "Certificate expires: 2028-01-01 (in 400 days)\nCertificate SHA-256: AB:CD\n" in status.stdout

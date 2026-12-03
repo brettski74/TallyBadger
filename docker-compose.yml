@@ -24,6 +24,7 @@ services:
       - "${TB_DEV_API_PUBLISHED_PORT:-9081}:8080"
     environment:
       TALLYBADGER_DATABASE_URL: postgresql://tallybadger:tallybadger@db:5432/tallybadger
+      TALLYBADGER_TLS: "off"
     depends_on:
       db:
         condition: service_healthy
