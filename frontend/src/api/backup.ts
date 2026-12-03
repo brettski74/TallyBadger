@@ -2,7 +2,8 @@ import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { ApiHttpError, readApiErrorMessage } from "./errors";
 
-export type BackupExportType = "complete" | "configuration" | "financial";
+/** `complete` is `data` plus Users, Roles, API keys and Security settings (format 2.2.0). */
+export type BackupExportType = "complete" | "data" | "configuration" | "financial";
 
 /** How to handle conflicts for this restore only (sent on import; never part of the archive). */
 export type RestoreMode = "abort" | "overwrite" | "erase-reload";
@@ -10,10 +11,13 @@ export type RestoreMode = "abort" | "overwrite" | "erase-reload";
 /** Successful restore response fields consumed by the UI (#202). */
 export type ImportBackupResult = {
   formatDeprecationWarning?: string;
+  /** Restore notices, e.g. Role permissions the catalogue no longer knows were dropped. */
+  warnings?: string[];
 };
 
 const BACKUP_FILENAME_STEM: Record<BackupExportType, string> = {
   complete: "tallybadger-complete",
+  data: "tallybadger-data",
   configuration: "tallybadger-config",
   financial: "tallybadger-financial",
 };
@@ -37,7 +41,22 @@ function parseImportBackupResponse(data: unknown): ImportBackupResult {
     typeof (data as { format_deprecation_warning?: unknown }).format_deprecation_warning === "string"
       ? (data as { format_deprecation_warning: string }).format_deprecation_warning
       : undefined;
-  return warning !== undefined ? { formatDeprecationWarning: warning } : {};
+  const result: ImportBackupResult = warning !== undefined ? { formatDeprecationWarning: warning } : {};
+  const warnings =
+    typeof data === "object" && data !== null ? (data as { warnings?: unknown }).warnings : undefined;
+  if (Array.isArray(warnings)) {
+    const texts = warnings.filter((w): w is string => typeof w === "string");
+    if (texts.length > 0) {
+      result.warnings = texts;
+    }
+  }
+  return result;
+}
+
+/** True when the file name says it is a complete backup (`tallybadger-complete-…` or `tallybadger-full-…`). */
+export function isCompleteBackupFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return name.startsWith("tallybadger-complete-") || name.startsWith("tallybadger-full-");
 }
 
 /** Raw import body — pass the ``File`` itself, not ``file.stream()``. Browsers stream ``File``/``Blob`` bodies efficiently; ``ReadableStream`` + ``duplex: half`` breaks behind the Vite dev proxy (body becomes ``[object ReadableStream]``). */
@@ -132,8 +151,12 @@ export async function exportBackup(exportType: BackupExportType): Promise<Blob> 
 export async function importBackup(
   file: File,
   restoreMode: RestoreMode = "abort",
+  skipUserData = false,
 ): Promise<ImportBackupResult> {
   const params = new URLSearchParams({ restore_mode: restoreMode });
+  if (skipUserData) {
+    params.set("skip_user_data", "true");
+  }
   const res = await apiFetch(`${getApiBase()}/backup/import?${params.toString()}`, {
     method: "POST",
     headers: { "Content-Type": snapshotImportContentType(file) },

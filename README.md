@@ -274,7 +274,7 @@ they were deliberately stopped.
 | `tbad install` | Re-apply `.env` and start the Instance |
 | `tbad backup` | Take a `complete` Snapshot now |
 | `tbad rotate-service-key` | Replace the backup service's System API key, then recreate `app` and `backup` |
-| `tbad reset-uat [snapshot]` | Replace a UAT Instance's books with a Snapshot |
+| `tbad reset-uat [snapshot] [--with-users]` | Replace a UAT Instance's books (and with `--with-users`, its Users) with a Snapshot |
 | `tbad upgrade <tag>` | Snapshot, then move the Instance to another image tag |
 | `tbad install-cert [--force] <cert.pem> <key.pem>` | Check and install a certificate, then restart `app` |
 | `tbad install-cert --self-signed` | Replace the certificate with a fresh self-signed one, then restart `app` |
@@ -354,7 +354,10 @@ attachments and can be loaded into newer Releases.
 ### Reset a UAT instance
 
 `reset-uat` **replaces the UAT instance's books** with a Snapshot using
-`erase-reload`. Run it as the UAT Instance's owner:
+`erase-reload`. It imports inside the UAT `app` container, so it needs no API key.
+UAT keeps its own Users, Roles, API keys and Security settings unless you add
+`--with-users`, which restores the Snapshot's instead and signs everyone out.
+Run it as the UAT Instance's owner:
 
 ```sh
 # Choose a specific Snapshot file on the host:
@@ -362,6 +365,9 @@ tbad reset-uat /path/to/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz
 
 # Or use the newest complete Prod Snapshot:
 tbad reset-uat
+
+# Also replace UAT's Users, Roles and API keys with Prod's:
+tbad reset-uat --with-users
 ```
 
 For the no-argument form, set `TALLYBADGER_PROD_BACKUP_DIR` in the UAT Instance's
@@ -573,7 +579,7 @@ TallyBadger exports **tar.gz** snapshots (`format_version` **2.0.0**) and still 
 - **UI:** **Configuration** tab — export scope, restore mode (how to handle duplicate keys on import), download and file picker.
 - **API:** `POST /backup/export` streams **`application/gzip`** (`.tar.gz`). `POST /backup/import` accepts a **raw body** upload with **`restore_mode`** as a query parameter. Container (ZIP vs tar.gz) is detected from **magic bytes**, not filename. OpenAPI: `/docs`.
 - **Proxies:** for large restores, disable upload buffering at the edge (e.g. nginx `proxy_request_buffering off`) so the API can stream the request body.
-- **CLI:** **`tbsave`** (`scripts/tbsave`, installed with the package) — thin `curl` wrapper for export. **`-s` / `--scope`** selects export scope (`complete`, `configuration`, `financial`, or **`full`** sent to the API as an alias for `complete`; prefixes such as `conf` / `fi` are resolved on the client). **Without `-o`**, the ZIP is written to **stdout** (binary); logs go to **stderr**. **`-o PATH`** writes a file, or **`PATH/<default-filename>.zip`** when `PATH` is a directory (timestamped names match the API). **`-f`** overwrites an existing file without prompting (non-interactive runs require **`-f`** to replace a file). **`tbload`** (`scripts/tbload`) — restore wrapper; default mode **`abort`**. **`-i` / `--input`** accepts a **ZIP file** or an **expanded snapshot directory** (top-level `*.json` plus optional `attachments/`). The CLI only checks that **`metadata.json`** exists in a directory; manifest, SHA-256, and other validation run on the server. **Stdin accepts ZIP only** (not expanded directories). Both CLIs need `curl` and Python 3.11+ on the host (not inside the API container). On an Instance with Users, both sign in with an API key: **`--api-key SECRET`**, or **`TALLYBADGER_API_KEY`** when the flag is absent (create one under **My API keys**; `tbsave` needs `backup:export`, `tbload` `backup:import`; see [docs/authentication.md](docs/authentication.md#user-api-keys)).
+- **CLI:** **`tbsave`** (`scripts/tbsave`, installed with the package) — thin `curl` wrapper for export. **`-s` / `--scope`** (alias **`--export-type`**) selects export scope (`complete` = `data` plus Users, Roles, API keys and Security settings; `data` = configuration plus financial; `configuration`, `financial`, or **`full`** sent to the API as an alias for `complete`; prefixes such as `conf` / `fi` / `d` are resolved on the client). **Without `-o`**, the ZIP is written to **stdout** (binary); logs go to **stderr**. **`-o PATH`** writes a file, or **`PATH/<default-filename>.zip`** when `PATH` is a directory (timestamped names match the API). **`-f`** overwrites an existing file without prompting (non-interactive runs require **`-f`** to replace a file). **`tbload`** (`scripts/tbload`) — restore wrapper; default mode **`abort`**; **`--skip-user-data`** restores a `complete` Snapshot's data but keeps this Instance's Users, Roles, API keys and Security settings. **`-i` / `--input`** accepts a **ZIP file** or an **expanded snapshot directory** (top-level `*.json` plus optional `attachments/`). The CLI only checks that **`metadata.json`** exists in a directory; manifest, SHA-256, and other validation run on the server. **Stdin accepts ZIP only** (not expanded directories). Both CLIs need `curl` and Python 3.11+ on the host (not inside the API container). On an Instance with Users, both sign in with an API key: **`--api-key SECRET`**, or **`TALLYBADGER_API_KEY`** when the flag is absent (create one under **My API keys**; `tbsave` needs `backup:export`, `tbload` `backup:import`; see [docs/authentication.md](docs/authentication.md#user-api-keys)).
 - **Expanded snapshot checksums:** after editing table JSON or `attachments/*` files in an expanded directory (or adding a new `member_manifest` entry by hand), run **`mkmeta`** (`scripts/mkmeta`, stdlib-only) to refresh **`member_manifest`** SHA-256 digests in **`metadata.json`**. By default, **`mkmeta`** updates the file in place (timestamped backup of the previous file) when any digest is missing or stale; if everything already matches, it exits without writing. **`--change` / `-c`** writes only when **`--input` and `--output` differ** or at least one digest would change (useful for in-place runs that must not touch the file when digests are already current). **`-r`** keeps at most three timestamped backups after a write. **`--check`** verifies without writing. Then restore with **`tbload`** as usual.
 
 Error responses use plain-English prefixes (integrity vs validation vs database constraint) so you can tell checksum/manifest issues apart from business-rule checks and PostgreSQL FK/unique failures.

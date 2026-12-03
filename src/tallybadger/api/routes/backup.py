@@ -6,6 +6,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from psycopg import errors as pg_errors
@@ -24,6 +25,7 @@ from tallybadger.backup.export_type import ExportTypeError, normalize_export_typ
 from tallybadger.backup.restore_mode import RestoreModeError, resolve_restore_mode
 from tallybadger.backup.snapshot import (
     detect_snapshot_container,
+    SnapshotImportResult,
     import_snapshot,
     import_snapshot_from_gzip_stream,
     iter_export_snapshot,
@@ -31,6 +33,8 @@ from tallybadger.backup.snapshot import (
 from tallybadger.db import get_connection
 
 router = APIRouter(prefix="/backup", tags=["backup"])
+
+_BOOLEAN_QUERY_VALUES = {"true": True, "1": True, "false": False, "0": False}
 
 _RAW_IMPORT_MEDIA_TYPES = frozenset(
     {
@@ -105,20 +109,24 @@ def _map_import_exception(exc: Exception) -> HTTPException:
     raise exc
 
 
-def _import_body(*, format_warning: str | None) -> dict[str, str]:
-    body: dict[str, str] = {"status": "imported"}
-    if format_warning is not None:
-        body["format_deprecation_warning"] = format_warning
+def _import_body(result: SnapshotImportResult) -> dict[str, Any]:
+    body: dict[str, Any] = {"status": "imported"}
+    if result.format_deprecation_warning is not None:
+        body["format_deprecation_warning"] = result.format_deprecation_warning
+    if result.warnings:
+        body["warnings"] = list(result.warnings)
     return body
 
 
-def _run_import_bytes(archive_bytes: bytes, restore_mode: str) -> dict[str, str]:
+def _run_import_bytes(archive_bytes: bytes, restore_mode: str, skip_user_data: bool) -> dict[str, Any]:
     try:
         with get_connection() as conn:
-            format_warning = import_snapshot(conn, archive_bytes, restore_mode=restore_mode)
+            result = import_snapshot(
+                conn, archive_bytes, restore_mode=restore_mode, skip_user_data=skip_user_data
+            )
     except Exception as exc:
         raise _map_import_exception(exc) from exc
-    return _import_body(format_warning=format_warning)
+    return _import_body(result)
 
 
 async def _write_all(fd: int, data: bytes) -> None:
@@ -146,7 +154,7 @@ async def _pump_chunks_to_pipe(
         os.close(write_fd)
 
 
-async def _import_raw_body(request: Request, restore_mode: str) -> dict[str, str]:
+async def _import_raw_body(request: Request, restore_mode: str, skip_user_data: bool) -> dict[str, Any]:
     """Single pass over ``request.stream()`` — detect container, then zip-buffer or gzip-pipe."""
     body_stream = request.stream()
     prefix = bytearray()
@@ -189,34 +197,36 @@ async def _import_raw_body(request: Request, restore_mode: str) -> dict[str, str
     if container == "zip":
         async for chunk in body_stream:
             prefix.extend(chunk)
-        return _run_import_bytes(bytes(prefix), restore_mode)
+        return _run_import_bytes(bytes(prefix), restore_mode, skip_user_data)
 
     read_fd, write_fd = os.pipe()
     pump_task = asyncio.create_task(
         _pump_chunks_to_pipe(write_fd, bytes(prefix), body_stream),
     )
 
-    def import_from_pipe() -> str | None:
+    def import_from_pipe() -> SnapshotImportResult:
         with os.fdopen(read_fd, "rb") as readable:
             with get_connection() as conn:
                 return import_snapshot_from_gzip_stream(
                     conn,
                     readable,
                     restore_mode=restore_mode,
+                    skip_user_data=skip_user_data,
                 )
 
     try:
-        format_warning = await run_in_threadpool(import_from_pipe)
+        result = await run_in_threadpool(import_from_pipe)
     except Exception as exc:
         raise _map_import_exception(exc) from exc
     finally:
         await pump_task
-    return _import_body(format_warning=format_warning)
+    return _import_body(result)
 
 
 def _export_filename(export_type: str) -> str:
     stem = {
         "complete": "tallybadger-complete",
+        "data": "tallybadger-data",
         "configuration": "tallybadger-config",
         "financial": "tallybadger-financial",
     }[export_type]
@@ -234,7 +244,8 @@ def export_snapshot(
     export_type: str = Query(
         "complete",
         description=(
-            "Snapshot scope: complete, configuration (no GL/settlements), financial only, "
+            "Snapshot scope: complete (data plus user data), data (configuration and "
+            "financial), configuration (no GL/settlements), financial only, "
             "or full (alias for complete)."
         ),
     ),
@@ -253,7 +264,7 @@ def export_snapshot(
 
 
 @router.post("/import", dependencies=needs("backup:import"), status_code=status.HTTP_200_OK)
-async def backup_import(request: Request) -> dict[str, str]:
+async def backup_import(request: Request) -> dict[str, Any]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
     if content_type.startswith("multipart/"):
@@ -280,4 +291,10 @@ async def backup_import(request: Request) -> dict[str, str]:
         canonical_mode = resolve_restore_mode(mode_raw)
     except RestoreModeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return await _import_raw_body(request, canonical_mode)
+    skip_raw = request.query_params.get("skip_user_data", "false").strip().lower()
+    if skip_raw not in _BOOLEAN_QUERY_VALUES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"skip_user_data must be true or false, not {skip_raw!r}",
+        )
+    return await _import_raw_body(request, canonical_mode, _BOOLEAN_QUERY_VALUES[skip_raw])

@@ -11,16 +11,22 @@ import zipfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any, BinaryIO, Literal
 
 SnapshotContainer = Literal["zip", "gzip"]
 
 from psycopg import Connection, sql
 from psycopg import errors as pg_errors
+from psycopg.rows import tuple_row
 from psycopg.types.json import Json
 
 from tallybadger import __version__ as app_version
 from tallybadger.attachments.mime_detect import mime_type_to_snapshot_extension
+from tallybadger.audit import SYSTEM_USERNAME
+from tallybadger.auth.permissions import ALL_PERMISSIONS, BUILT_IN_ROLES, SYSTEM_ROLE
+from tallybadger.auth.service import ensure_system_key
+from tallybadger.core.config import get_settings
 from tallybadger.backup.errors import (
     IncompleteSnapshotError,
     SchemaVersionMismatchError,
@@ -44,6 +50,7 @@ FORMAT_VERSION_HISTORY: tuple[str, ...] = (
     "1.8.0",
     "2.0.0",
     "2.1.0",
+    "2.2.0",
 )
 
 
@@ -83,7 +90,7 @@ def format_deprecation_warning(archive_format_version: str) -> str | None:
 
 CURRENCY_ASSUMPTION = "single_currency_numeric_18_2"
 
-ExportType = Literal["complete", "configuration", "financial"]
+ExportType = Literal["complete", "data", "configuration", "financial"]
 
 # FK-safe order (#16): configuration tables, then financial tables.
 # ``journal_entry_filter_presets`` (format_version ≥ 1.4.0) appended last; its JSONB
@@ -105,7 +112,33 @@ CHEQUE_REGISTER_FILTER_PRESET_TABLE = "cheque_register_filter_presets"
 # Journal entry attachment metadata + links (``format_version`` ≥ 1.1.0, complete/financial only).
 ATTACHMENT_SNAPSHOT_TABLES: tuple[str, ...] = ("attachments", "journal_entry_attachments")
 
-SUPPORTED_EXPORT_TYPES: frozenset[str] = frozenset({"complete", "configuration", "financial"})
+SUPPORTED_EXPORT_TYPES: frozenset[str] = frozenset({"complete", "data", "configuration", "financial"})
+
+# User data (``format_version`` ≥ 2.2.0, ``complete`` only), in load order. Sessions are never
+# exported; the System user, built-in Roles and System API keys belong to every Instance.
+USER_DATA_TABLES: tuple[str, ...] = (
+    "roles",
+    "role_permissions",
+    "users",
+    "user_password_history",
+    "api_keys",
+    "security_settings",
+)
+
+_USER_DATA_EXPORT_QUERIES: dict[str, str] = {
+    "roles": "SELECT * FROM roles WHERE NOT is_builtin ORDER BY id",
+    "role_permissions": (
+        "SELECT rp.* FROM role_permissions rp JOIN roles r ON r.id = rp.role_id "
+        "WHERE NOT r.is_builtin ORDER BY rp.role_id, rp.permission"
+    ),
+    "users": "SELECT * FROM users WHERE username <> 'system' ORDER BY id",
+    "user_password_history": (
+        "SELECT h.* FROM user_password_history h JOIN users u ON u.id = h.user_id "
+        "WHERE u.username <> 'system' ORDER BY h.id"
+    ),
+    "api_keys": "SELECT * FROM api_keys WHERE NOT is_system ORDER BY id",
+    "security_settings": "SELECT * FROM security_settings ORDER BY id",
+}
 
 # Import-time only (never stored in snapshot metadata).
 RestoreMode = Literal["abort", "overwrite", "erase-reload"]
@@ -116,6 +149,8 @@ DECIMAL_COLUMNS = frozenset(
     {"amount", "original_amount", "open_amount"},
 )
 JSON_COLUMNS = frozenset({"definition", "columns_definition"})
+HEX_BYTEA_COLUMNS = frozenset({"content_sha256", "secret_hash"})
+TEXT_COLUMNS = frozenset({"key_id"})
 
 
 def _format_version_tuple(version: str) -> tuple[int, ...]:
@@ -149,6 +184,16 @@ def snapshot_includes_import_batches(format_version: str) -> bool:
 def snapshot_includes_settlement_events(format_version: str) -> bool:
     """``settlement_events.json`` applies for ``format_version`` < 1.6.0 (removed in #153)."""
     return _format_version_tuple(format_version) < (1, 6, 0)
+
+
+def snapshot_includes_user_data(format_version: str) -> bool:
+    """``complete`` carries user data and ``data`` exists for ``format_version`` ≥ 2.2.0 (#336)."""
+    return _format_version_tuple(format_version) >= (2, 2, 0)
+
+
+def snapshot_imports_as_data(export_type: str, format_version: str) -> bool:
+    """A ``complete`` archive older than 2.2.0 has no user data: it imports as ``data``."""
+    return export_type == "complete" and not snapshot_includes_user_data(format_version)
 
 
 def snapshot_includes_accrual_plans_in_financial(format_version: str) -> bool:
@@ -222,7 +267,11 @@ def tables_for_import(export_type: str, format_version: str) -> tuple[str, ...]:
     fin = financial_tables_for_format(format_version)
     if export_type == "financial":
         return fin
+    if export_type == "data" and snapshot_includes_user_data(format_version):
+        return cfg + fin
     if export_type == "complete":
+        if snapshot_includes_user_data(format_version):
+            return cfg + fin + USER_DATA_TABLES
         return cfg + fin
     raise IncompleteSnapshotError(
         f"export_type must be one of {sorted(SUPPORTED_EXPORT_TYPES)}, not {export_type!r}"
@@ -327,7 +376,7 @@ def _json_default(obj: Any) -> Any:
 def _cell_to_jsonable(column: str, value: Any) -> Any:
     if value is None:
         return None
-    if column == "content_sha256" and isinstance(value, (bytes, memoryview)):
+    if column in HEX_BYTEA_COLUMNS and isinstance(value, (bytes, memoryview)):
         raw = value if isinstance(value, bytes) else value.tobytes()
         return raw.hex()
     if isinstance(value, Decimal):
@@ -458,7 +507,10 @@ def _truncate_complete_scope(conn: Connection) -> None:
 
 
 def _fetch_table_rows(conn: Connection, table: str) -> list[dict[str, Any]]:
-    q = sql.SQL("SELECT * FROM {} ORDER BY id").format(sql.Identifier(table))
+    if table in _USER_DATA_EXPORT_QUERIES:
+        q = sql.SQL(_USER_DATA_EXPORT_QUERIES[table])
+    else:
+        q = sql.SQL("SELECT * FROM {} ORDER BY id").format(sql.Identifier(table))
     with conn.cursor() as cur:
         cur.execute(q)
         return [dict(r) for r in cur.fetchall()]
@@ -821,10 +873,12 @@ def _parse_table_file(path: str, raw: bytes, *, format_version: str) -> list[dic
 def _coerce_cell(column: str, value: Any) -> Any:
     if value is None:
         return None
-    if column == "content_sha256":
+    if column in HEX_BYTEA_COLUMNS:
         if isinstance(value, str):
             return bytes.fromhex(value)
-        raise SnapshotValidationError("content_sha256 must be a 64-character hex string")
+        raise SnapshotValidationError(f"{column} must be a hex string")
+    if column in TEXT_COLUMNS:
+        return value
     if column in JSON_COLUMNS:
         return Json(value)
     if column in DATE_COLUMNS:
@@ -1502,6 +1556,7 @@ def _expected_manifest_paths(
     expected: set[str] = {f"{t}.json" for t in tables}
     if snapshot_includes_attachment_tables(format_version) and export_type in (
         "complete",
+        "data",
         "financial",
     ):
         path = "attachments.json"
@@ -1532,13 +1587,22 @@ def _assert_manifest_matches_export_type(
         )
 
 
+@dataclass(frozen=True)
+class SnapshotImportResult:
+    """What an import reports besides success: an old-format notice and restore warnings."""
+
+    format_deprecation_warning: str | None = None
+    warnings: tuple[str, ...] = ()
+
+
 def _apply_snapshot_import(
     conn: Connection,
     metadata: dict[str, Any],
     files: dict[str, bytes],
     *,
     restore_mode: str,
-) -> str | None:
+    skip_user_data: bool = False,
+) -> SnapshotImportResult:
     """Insert snapshot rows after archive members are loaded and validated."""
     mode = _normalize_restore_mode(restore_mode)
 
@@ -1561,8 +1625,16 @@ def _apply_snapshot_import(
             f"(current and up to three prior format versions; see STYLE.md)"
         )
 
+    if skip_user_data and export_type != "complete":
+        raise SnapshotValidationError(
+            f"skip_user_data applies only to complete snapshots; this one is {export_type!r}"
+        )
+
     _assert_manifest_matches_export_type(metadata, files, export_type, fmt)
     tables = tables_for_import(export_type, fmt)
+    load_user_data = USER_DATA_TABLES[0] in tables and not skip_user_data
+    if not load_user_data:
+        tables = tuple(t for t in tables if t not in USER_DATA_TABLES)
 
     if mode == "erase-reload" and export_type == "financial":
         raise SnapshotValidationError(
@@ -1587,8 +1659,11 @@ def _apply_snapshot_import(
 
     _validate_payloads_for_tables(tables, payloads)
 
-    if export_type == "complete":
+    warnings: list[str] = []
+    if export_type in ("complete", "data"):
         _validate_complete_fk_graph(payloads, fmt)
+        if load_user_data:
+            warnings = _validate_user_data(conn, payloads)
     elif export_type == "configuration":
         _validate_configuration_fks(payloads, conn=conn)
     else:
@@ -1606,8 +1681,14 @@ def _apply_snapshot_import(
 
         if mode == "erase-reload":
             _truncate_complete_scope(conn)
+            if load_user_data:
+                _erase_user_data(conn)
         elif mode == "overwrite":
             _delete_incoming_ids_for_overwrite(conn, insert_tables, payloads)
+            if load_user_data:
+                _delete_incoming_user_data_for_overwrite(conn, payloads)
+        if load_user_data:
+            conn.execute("DELETE FROM security_settings")
 
         for table in insert_tables:
             rows = [_prepare_row(table, r) for r in payloads[table]]
@@ -1639,8 +1720,109 @@ def _apply_snapshot_import(
                     cur.execute(insert, row)
 
         _resync_serials(conn)
+        if load_user_data:
+            _reconcile_after_user_data_restore(conn)
 
-    return format_deprecation_warning(fmt)
+    return SnapshotImportResult(format_deprecation_warning(fmt), tuple(warnings))
+
+
+def _validate_user_data(conn: Connection, payloads: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """Check user-data references and drop Role permissions the catalogue no longer knows.
+
+    A User's Role is one in ``roles.json`` or a built-in Role of this Instance (built-in Role
+    ids are fixed by migration 038's seed order). Returns a warning per dropped permission.
+    """
+    role_names = {int(r["id"]): str(r["name"]) for r in payloads["roles"]}
+    with conn.cursor(row_factory=tuple_row) as cur:
+        cur.execute("SELECT id FROM roles WHERE is_builtin AND name <> %s", (SYSTEM_ROLE,))
+        builtin_ids = {int(row[0]) for row in cur.fetchall()}
+    user_ids = {int(u["id"]) for u in payloads["users"]}
+    for user in payloads["users"]:
+        if user.get("username") == SYSTEM_USERNAME:
+            raise SnapshotValidationError("users.json must not contain the System user")
+        role_id = int(user["role_id"])
+        if role_id not in role_names and role_id not in builtin_ids:
+            raise SnapshotValidationError(
+                f"users.json: User {user.get('username')!r} references unknown role_id {role_id}"
+            )
+    for role in payloads["roles"]:
+        if role.get("is_builtin"):
+            raise SnapshotValidationError("roles.json must not contain built-in Roles")
+    for table in ("user_password_history", "api_keys"):
+        for row in payloads[table]:
+            if int(row["user_id"]) not in user_ids:
+                raise SnapshotValidationError(
+                    f"{table}.json references user_id {row['user_id']} not in users.json"
+                )
+            if row.get("is_system"):
+                raise SnapshotValidationError("api_keys.json must not contain System API keys")
+
+    known = set(ALL_PERMISSIONS)
+    kept: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for row in payloads["role_permissions"]:
+        role_id = int(row["role_id"])
+        if role_id not in role_names:
+            raise SnapshotValidationError(
+                f"role_permissions.json references role_id {role_id} not in roles.json"
+            )
+        if row["permission"] in known:
+            kept.append(row)
+        else:
+            warnings.append(
+                f"Dropped unknown permission {row['permission']!r} from Role {role_names[role_id]!r}."
+            )
+    payloads["role_permissions"] = kept
+    return warnings
+
+
+def _erase_user_data(conn: Connection) -> None:
+    """``erase-reload`` with user data: clear everything but the System user, built-in Roles and System keys."""
+    conn.execute("DELETE FROM sessions")
+    conn.execute("DELETE FROM users WHERE username <> %s", (SYSTEM_USERNAME,))
+    conn.execute("DELETE FROM api_keys WHERE NOT is_system")
+    conn.execute("DELETE FROM roles WHERE NOT is_builtin")
+
+
+def _delete_incoming_user_data_for_overwrite(
+    conn: Connection, payloads: dict[str, list[dict[str, Any]]]
+) -> None:
+    def ids(table: str) -> list[int]:
+        return [int(r["id"]) for r in payloads[table]]
+
+    conn.execute("DELETE FROM api_keys WHERE id = ANY(%s) AND NOT is_system", (ids("api_keys"),))
+    conn.execute("DELETE FROM user_password_history WHERE id = ANY(%s)", (ids("user_password_history"),))
+    conn.execute(
+        "DELETE FROM users WHERE id = ANY(%s) AND username <> %s", (ids("users"), SYSTEM_USERNAME)
+    )
+    conn.execute("DELETE FROM role_permissions WHERE role_id = ANY(%s)", (ids("roles"),))
+    conn.execute("DELETE FROM roles WHERE id = ANY(%s) AND NOT is_builtin", (ids("roles"),))
+
+
+def _reconcile_after_user_data_restore(conn: Connection) -> None:
+    """End every Session, then re-ensure the built-in Roles, the System user and the System API key."""
+    conn.execute("DELETE FROM sessions")
+    for name, permissions in BUILT_IN_ROLES.items():
+        conn.execute(
+            "INSERT INTO roles (name, is_builtin) VALUES (%s, TRUE) ON CONFLICT (name) DO NOTHING",
+            (name,),
+        )
+        conn.execute(
+            """
+            INSERT INTO role_permissions (role_id, permission)
+            SELECT r.id, p FROM roles r, unnest(%s::text[]) AS p WHERE r.name = %s
+            ON CONFLICT DO NOTHING
+            """,
+            (sorted(permissions), name),
+        )
+    conn.execute(
+        "INSERT INTO users (username, password_hash) VALUES (%s, NULL) ON CONFLICT (username) DO NOTHING",
+        (SYSTEM_USERNAME,),
+    )
+    conn.execute("INSERT INTO security_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+    secret = get_settings().service_api_key
+    if secret:
+        ensure_system_key(conn, secret, datetime.now(timezone.utc))
 
 
 def import_snapshot(
@@ -1648,7 +1830,8 @@ def import_snapshot(
     archive_bytes: bytes,
     *,
     restore_mode: str = "abort",
-) -> str | None:
+    skip_user_data: bool = False,
+) -> SnapshotImportResult:
     """Import a snapshot; tables loaded match ``export_type`` in metadata.
 
     ``restore_mode`` applies only to this import and is never read from the archive:
@@ -1658,11 +1841,17 @@ def import_snapshot(
     ``erase-reload`` — truncate all snapshot data tables, then load (requires a
     self-contained archive: not ``financial``-only).
 
-    Returns an optional format-deprecation warning for supported archives older than the
-    current export version (#202); ``None`` when the archive uses the current format.
+    ``skip_user_data`` (``complete`` only) verifies the user-data members but leaves this
+    Instance's user data untouched, even under ``erase-reload``. Loading user data ends every
+    Session and re-ensures the System user, built-in Roles and System API key (#336).
+
+    The result carries an optional format-deprecation warning for supported archives older
+    than the current export version (#202) and any restore warnings (dropped permissions).
     """
     metadata, files = _load_archive_members(archive_bytes)
-    return _apply_snapshot_import(conn, metadata, files, restore_mode=restore_mode)
+    return _apply_snapshot_import(
+        conn, metadata, files, restore_mode=restore_mode, skip_user_data=skip_user_data
+    )
 
 
 def import_snapshot_from_gzip_stream(
@@ -1670,10 +1859,13 @@ def import_snapshot_from_gzip_stream(
     readable: BinaryIO,
     *,
     restore_mode: str = "abort",
-) -> str | None:
+    skip_user_data: bool = False,
+) -> SnapshotImportResult:
     """Import a tar.gz snapshot from a byte stream without buffering the whole archive (#252)."""
     metadata, files = load_targz_members_from_stream(readable)
-    return _apply_snapshot_import(conn, metadata, files, restore_mode=restore_mode)
+    return _apply_snapshot_import(
+        conn, metadata, files, restore_mode=restore_mode, skip_user_data=skip_user_data
+    )
 
 
 def import_complete_snapshot(
@@ -1681,9 +1873,12 @@ def import_complete_snapshot(
     archive_bytes: bytes,
     *,
     restore_mode: str = "abort",
-) -> str | None:
+    skip_user_data: bool = False,
+) -> SnapshotImportResult:
     """Import a snapshot (backward-compatible name; any ``export_type`` in the archive)."""
-    return import_snapshot(conn, archive_bytes, restore_mode=restore_mode)
+    return import_snapshot(
+        conn, archive_bytes, restore_mode=restore_mode, skip_user_data=skip_user_data
+    )
 
 
 def _resync_serials(conn: Connection) -> None:
@@ -1705,6 +1900,10 @@ def _resync_serials(conn: Connection) -> None:
         "import_templates",
         "journal_entry_filter_presets",
         "cheque_register_filter_presets",
+        "roles",
+        "users",
+        "user_password_history",
+        "api_keys",
     ):
         stmt = sql.SQL(
             "SELECT setval(pg_get_serial_sequence({tbl}, 'id'), "

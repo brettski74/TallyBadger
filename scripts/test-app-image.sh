@@ -56,9 +56,8 @@ curl() {
   command curl --insecure "$@"
 }
 
-# The backup service exports with the System API key (#328). reset-uat still imports over
-# HTTP without a credential until it runs in-process in the app container (#336).
-reset_uat_in_process=false
+# reset-uat imports in-process in the app container (#336), so it needs no HTTP credential.
+reset_uat_in_process=true
 smoke_password='smoke passphrase 1'
 
 # api URL [curl args...]: a signed-in request with that Instance's cookie jar and Origin.
@@ -312,6 +311,16 @@ create_account() {
 create_account "$prod_url" "First Prod account"
 create_account "$uat_url" "UAT-only account"
 
+# url username: a Viewer that only that Instance has, until reset-uat --with-users.
+create_viewer() {
+  local viewer_role
+  viewer_role="$(api "$1/roles" | jq -e '.[] | select(.name == "Viewer") | .id')"
+  api "$1/users" -H 'Content-Type: application/json' \
+    --data "{\"username\":\"$2\",\"password\":\"$smoke_password\",\"role_id\":$viewer_role}" >/dev/null
+}
+create_viewer "$prod_url" prodclerk
+create_viewer "$uat_url" uatclerk
+
 grep -Fq 'Application startup complete' <<< "$(prod_tbad logs app)"
 grep -Fq 'Backup service started' <<< "$(prod_tbad logs)"
 prod_tbad down
@@ -433,6 +442,16 @@ uat_tbad reset-uat
 api "$uat_url/accounts" | jq -e 'map(.name) |
   index("First Prod account") != null and index("Second Prod account") != null and
   index("UAT-only account") == null'
+api "$uat_url/users" | jq -e 'map(.username) | index("uatclerk") != null and index("prodclerk") == null'
+
+uat_tbad reset-uat --with-users
+if api "$uat_url/users" >/dev/null 2>&1; then
+  echo "reset-uat --with-users left a UAT Session signed in." >&2
+  exit 1
+fi
+sign_in "$uat_url"
+api "$uat_url/users" | jq -e 'map(.username) | index("prodclerk") != null and index("uatclerk") == null'
+api "$uat_url/accounts" | jq -e 'any(.[]; .name == "Second Prod account")'
 
 assert_prod_refuses_reset() {
   local output
@@ -449,7 +468,7 @@ assert_prod_refuses_reset
 as_user "$prod_user" sed -i 's/^TALLYBADGER_INSTANCE_KIND=prod$/TALLYBADGER_INSTANCE_KIND=uat/' "$prod_env"
 assert_prod_refuses_reset
 as_user "$prod_user" sed -i 's/^TALLYBADGER_INSTANCE_KIND=uat$/TALLYBADGER_INSTANCE_KIND=prod/' "$prod_env"
-echo "UAT erase-reload and Prod refusal smoke tests passed."
+echo "UAT erase-reload (with and without --with-users) and Prod refusal smoke tests passed."
 fi
 
 # Certificates for install-cert, made with the app image's own crypto library.

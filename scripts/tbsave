@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import NoReturn
 from urllib.parse import quote, urljoin
 
-EXPORT_SCOPES: tuple[str, ...] = ("complete", "configuration", "financial", "full")
+EXPORT_SCOPES: tuple[str, ...] = ("complete", "data", "configuration", "financial", "full")
 FILENAME_STEMS: dict[str, str] = {
     "complete": "tallybadger-complete",
+    "data": "tallybadger-data",
     "configuration": "tallybadger-config",
     "financial": "tallybadger-financial",
     "full": "tallybadger-full",
@@ -108,6 +109,8 @@ def resolve_export_scope(user_input: str) -> str:
         matches.add("complete")
     if "full".startswith(lowered):
         matches.add("full")
+    if "data".startswith(lowered):
+        matches.add("data")
     if "configuration".startswith(lowered):
         matches.add("configuration")
     if "financial".startswith(lowered):
@@ -302,10 +305,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-s",
         "--scope",
+        "--export-type",
+        dest="scope",
         default="complete",
         help=(
-            "Export scope: complete, configuration, financial, or full "
-            "(prefixes allowed; default: complete)"
+            "Export scope: complete (data plus users, Roles and API keys), data "
+            "(configuration and financial), configuration, financial, or full "
+            "(alias for complete; prefixes allowed; default: complete)"
         ),
     )
     parser.add_argument(
