@@ -6,6 +6,7 @@ import {
   exportBackupToDisk,
   exportCompleteBackup,
   importBackup,
+  isCompleteBackupFile,
   importCompleteBackup,
   isTarGzBackupFile,
 } from "./backup";
@@ -147,5 +148,25 @@ describe("backup API", () => {
     await importCompleteBackup(file);
     const call = (globalThis.fetch as ReturnType<typeof vi.spyOn>).mock.calls[0];
     expect(call[0]).toContain("restore_mode=abort");
+  });
+
+  it("importBackup sends skip_user_data only when asked and returns warnings", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ status: "imported", warnings: ["Dropped x"] }), { status: 200 }),
+    );
+    const file = new File(["gzip"], "tallybadger-complete-1.tar.gz", { type: "application/gzip" });
+    const result = await importBackup(file, "erase-reload", true);
+    await importBackup(file, "erase-reload");
+    const calls = (globalThis.fetch as ReturnType<typeof vi.spyOn>).mock.calls;
+    expect(calls[0][0]).toContain("skip_user_data=true");
+    expect(calls[1][0]).not.toContain("skip_user_data");
+    expect(result.warnings).toEqual(["Dropped x"]);
+  });
+
+  it("isCompleteBackupFile and the data download name", () => {
+    expect(isCompleteBackupFile(new File([""], "tallybadger-complete-20260101-000000.tar.gz"))).toBe(true);
+    expect(isCompleteBackupFile(new File([""], "tallybadger-full-20260101-000000.tar.gz"))).toBe(true);
+    expect(isCompleteBackupFile(new File([""], "tallybadger-data-20260101-000000.tar.gz"))).toBe(false);
+    expect(backupDownloadFilename("data", new Date(2026, 0, 2, 3, 4, 5))).toBe("tallybadger-data-20260102-030405.tar.gz");
   });
 });

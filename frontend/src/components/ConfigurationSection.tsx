@@ -6,6 +6,7 @@ import {
   type RestoreMode,
   exportBackupToDisk,
   importBackup,
+  isCompleteBackupFile,
 } from "../api/backup";
 import { getLedgerSettings, LedgerSettingsValidationError, updateLedgerSettings } from "../api/settlements";
 import { accountsForSettingPicker } from "../journal/accountSelect";
@@ -54,6 +55,31 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
   const [backupExportType, setBackupExportType] = useState<BackupExportType>("complete");
   const [restoreMode, setRestoreMode] = useState<RestoreMode>("abort");
   const restoreInputRef = useRef<HTMLInputElement>(null);
+  const [stagedCompleteFile, setStagedCompleteFile] = useState<File | null>(null);
+  const [skipUserData, setSkipUserData] = useState(false);
+  const [backupWarnings, setBackupWarnings] = useState<string[]>([]);
+
+  const runRestore = (file: File, skip: boolean) => {
+    void (async () => {
+      setBackupError(null);
+      setBackupMessage(null);
+      setBackupFormatWarning(null);
+      setBackupWarnings([]);
+      setBackupBusy(true);
+      try {
+        const result = await importBackup(file, restoreMode, skip);
+        setBackupMessage("Restore finished successfully.");
+        if (result.formatDeprecationWarning) {
+          setBackupFormatWarning(result.formatDeprecationWarning);
+        }
+        setBackupWarnings(result.warnings ?? []);
+      } catch (err) {
+        setBackupError(err instanceof Error ? err.message : "Restore failed");
+      } finally {
+        setBackupBusy(false);
+      }
+    })();
+  };
   const settingsFormRef = useRef<HTMLFormElement>(null);
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
   const can = useCan();
@@ -439,7 +465,8 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
           onChange={(e) => setBackupExportType(e.target.value as BackupExportType)}
           disabled={backupBusy}
         >
-          <option value="complete">Complete — configuration + financial data</option>
+          <option value="complete">Complete — data + Users, Roles, API keys and Security settings</option>
+          <option value="data">Data — configuration + financial data</option>
           <option value="configuration">Configuration — chart, parties, templates, settings (no ledger or accrual plans)</option>
           <option value="financial">Financial — ledger, accrual plans, obligations, settlements</option>
         </select>
@@ -506,23 +533,12 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
             const file = e.target.files?.[0];
             e.target.value = "";
             if (!file) return;
-            void (async () => {
-              setBackupError(null);
-              setBackupMessage(null);
-              setBackupFormatWarning(null);
-              setBackupBusy(true);
-              try {
-                const result = await importBackup(file, restoreMode);
-                setBackupMessage("Restore finished successfully.");
-                if (result.formatDeprecationWarning) {
-                  setBackupFormatWarning(result.formatDeprecationWarning);
-                }
-              } catch (err) {
-                setBackupError(err instanceof Error ? err.message : "Restore failed");
-              } finally {
-                setBackupBusy(false);
-              }
-            })();
+            if (isCompleteBackupFile(file)) {
+              setSkipUserData(false);
+              setStagedCompleteFile(file);
+              return;
+            }
+            runRestore(file, false);
           }}
         />
         <button
@@ -537,6 +553,39 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
         </>
         )}
       </div>
+      {stagedCompleteFile && (
+        <div className="backup-staged-restore">
+          <p className="muted">
+            <strong>{stagedCompleteFile.name}</strong> is a complete backup: restoring it also replaces this
+            Instance&apos;s Users, Roles, API keys and Security settings, and signs everyone out.
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={skipUserData}
+              onChange={(e) => setSkipUserData(e.target.checked)}
+              disabled={backupBusy}
+            />{" "}
+            Skip user data — keep this Instance&apos;s Users, Roles, API keys and Security settings
+          </label>
+          <div className="backup-actions">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => {
+                const file = stagedCompleteFile;
+                setStagedCompleteFile(null);
+                runRestore(file, skipUserData);
+              }}
+            >
+              Restore
+            </button>
+            <button type="button" disabled={backupBusy} onClick={() => setStagedCompleteFile(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {backupError && (
         <p className="error" role="alert">
           {backupError}
@@ -552,6 +601,11 @@ export function ConfigurationSection({ accounts }: ConfigurationSectionProps) {
           {backupFormatWarning}
         </p>
       )}
+      {backupWarnings.map((warning) => (
+        <p key={warning} className="error-text" role="alert">
+          {warning}
+        </p>
+      ))}
       </>
       )}
     </section>
