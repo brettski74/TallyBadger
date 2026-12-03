@@ -395,6 +395,35 @@ tbad status
 - If the new image fails to start, `upgrade` exits non-zero, reports the failure
   along with the previous image, and leaves the pre-upgrade Snapshot in place.
 
+**Upgrading an Instance installed before `tbad`:**
+
+Instances installed before HTTPS and sign-in (#322) are managed with
+`./tallybadger.sh` in the Instance directory and have no `tbad`. Upgrade one in
+two steps, as the Instance's user account:
+
+```sh
+cd ~/tallybadger-prod            # the Instance directory
+./tallybadger.sh upgrade 20261201-0300
+./tallybadger.sh status
+```
+
+1. The old `tallybadger.sh upgrade` takes its pre-upgrade Snapshot, copies the
+   new image's `compose.yml` and a transitional `tallybadger.sh`, and starts the
+   new Release. It already serves HTTPS on the same port, with a self-signed
+   certificate naming only the container; scheduled backups fail until step 2
+   adds the service API key.
+2. Any command of the transitional `tallybadger.sh` (for example `status`) runs
+   `finish-upgrade`: it adds `TALLYBADGER_TLS=native`, `TALLYBADGER_TLS_SANS`
+   (this host's names and addresses, as the installer detects them) and
+   `TALLYBADGER_SERVICE_API_KEY` to `.env` when missing, regenerates the
+   self-signed certificate for those names, writes `~/.local/bin/tbad` for this
+   Instance, restarts `app` and `backup`, offers `tbad create-admin` when no User
+   exists, and removes `tallybadger.sh`. Use `tbad` from then on.
+
+Each user account runs one Instance: `finish-upgrade` refuses, without changing
+anything, when the account's `tbad` already manages another Instance. Move that
+Instance to its own user account first.
+
 **Rolling back to the previous Release:**
 
 If an upgraded Release misbehaves or fails to start, roll back by running the

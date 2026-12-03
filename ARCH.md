@@ -50,6 +50,14 @@ a `complete` Snapshot before refreshing `compose.yml` and `~/.local/bin/tbad`, u
 and `backup` (which runs pending migrations on startup); rollback runs the
 previous Release and erase-reloads that pre-upgrade Snapshot. All three services
 restart unless stopped.
+Instances installed before #322 have `tallybadger.sh` instead of `tbad`. Their old
+`tallybadger.sh upgrade` copies the image's `compose.yml` and a transitional
+[`deploy/tallybadger.sh`](deploy/tallybadger.sh), and the new Release starts on the
+old `.env` (native TLS for the container's own name, no service API key). Any
+command of the transitional script runs `finish-upgrade`: it adds the missing TLS
+settings, SANs and service API key to `.env`, regenerates the self-signed
+certificate, installs `~/.local/bin/tbad` from the image, restarts the Instance,
+offers `create-admin`, and deletes itself.
 
 `TALLYBADGER_TLS` selects how the app serves BASE. `native` (the installer's
 default) has uvicorn serve TLS on container port 8080 with the Instance's

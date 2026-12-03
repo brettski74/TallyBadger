@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY --from=frontend /build/frontend/dist ./ui
 COPY sql ./sql
-COPY deploy/compose.yml deploy/tbad /opt/tallybadger/deploy/
+COPY deploy/compose.yml deploy/tbad deploy/tallybadger.sh /opt/tallybadger/deploy/
 
 EXPOSE 8080
 
