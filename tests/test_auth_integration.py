@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import connect
 
+from tallybadger.auth.passwords import PasswordPolicyError
 from tallybadger.auth.service import AuthService, get_auth_service
 from tallybadger.db import connect_database
 from tallybadger.main import app
@@ -17,6 +18,8 @@ pytestmark = pytest.mark.integration
 
 ORIGIN = {"Origin": "https://testserver"}
 PASSWORD = "correct horse battery"
+INSTANCE_NAME = "Maple Street Rentals"
+RESET_SECURITY_SETTINGS = "DELETE FROM security_settings; INSERT INTO security_settings (id) VALUES (1)"
 
 
 class Clock:
@@ -39,7 +42,10 @@ def clock() -> Clock:
 def auth(integration_db_url: str, clock: Clock) -> Iterator[AuthService]:
     with connect(integration_db_url) as conn:
         conn.execute("DELETE FROM users WHERE username <> 'system'")
-    service = AuthService(lambda: connect_database(integration_db_url), clock=clock)
+        conn.execute(RESET_SECURITY_SETTINGS)
+    service = AuthService(
+        lambda: connect_database(integration_db_url), clock=clock, instance_name=INSTANCE_NAME
+    )
     app.dependency_overrides[get_auth_service] = lambda: service
     yield service
     app.dependency_overrides.pop(get_auth_service, None)
@@ -177,9 +183,9 @@ def test_reset_password_forces_a_change_and_ends_sessions(auth: AuthService) -> 
     auth.create_user("alice", PASSWORD)
     with client() as c:
         login(c)
-        auth.reset_password("alice", "temporary password 1")
+        auth.reset_password("alice", "temporary violet tractor 1")
         assert c.get("/auth/me").status_code == 401
-        assert login(c, password="temporary password 1").json()["must_change_password"] is True
+        assert login(c, password="temporary violet tractor 1").json()["must_change_password"] is True
 
 
 @pytest.mark.parametrize("headers", [
@@ -222,6 +228,158 @@ def test_login_rehashes_a_hash_with_old_parameters(auth: AuthService, integratio
     with connect(integration_db_url) as conn:
         (current,) = conn.execute("SELECT password_hash FROM users WHERE username = 'alice'").fetchone()
     assert current != old and PasswordHasher().verify(current, PASSWORD)
+
+
+def change_password(c: TestClient, current: str, new: str):
+    return c.post("/auth/password", headers=ORIGIN, json={"current_password": current, "new_password": new})
+
+
+def set_security(c: TestClient, **changes):
+    return c.patch("/security-settings", headers=ORIGIN, json=changes)
+
+
+def test_changed_session_timeouts_apply_to_existing_sessions(auth: AuthService, clock: Clock) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        login(c)
+        assert set_security(c, session_idle_timeout="30m", session_max_lifetime="1h").status_code == 200
+        clock.advance(minutes=29)
+        assert c.get("/auth/me").status_code == 200
+        clock.advance(minutes=30, seconds=1)
+        assert c.get("/auth/me").status_code == 401
+
+        r = login(c)
+        assert "Max-Age=3600" in r.headers["set-cookie"]
+        clock.advance(minutes=25)
+        assert c.get("/auth/me").status_code == 200
+        clock.advance(minutes=25)
+        assert c.get("/auth/me").status_code == 200
+        clock.advance(minutes=10, seconds=1)
+        assert c.get("/auth/me").status_code == 401
+
+
+def test_password_check_gives_live_feedback(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        login(c)
+        weak = c.post("/auth/password-check", headers=ORIGIN, json={"password": "qwertyuiopasdf"})
+        strong = c.post("/auth/password-check", headers=ORIGIN, json={"password": "violet tractor 9 orbits"})
+    assert weak.status_code == 200
+    body = weak.json()
+    assert set(body) == {"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}
+    assert body["acceptable"] is False
+    assert body["required_log10"] == pytest.approx(11.976, abs=1e-3)
+    assert body["guesses_log10"] < body["required_log10"]
+    assert body["warning"] and body["suggestions"]
+    assert strong.json()["acceptable"] is True
+
+
+def test_password_check_counts_history_and_is_open_to_a_user_who_must_change(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD, must_change_password=True)
+    with client() as c:
+        login(c)
+        r = c.post("/auth/password-check", headers=ORIGIN, json={"password": PASSWORD})
+    assert r.status_code == 200
+    assert r.json()["acceptable"] is False
+
+
+def test_password_check_for_another_user_judges_their_username_but_not_their_history(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    auth.create_user("beatrix", "violet tractor 9 orbits")
+    with client() as c:
+        login(c)
+        def check(password: str, username: str | None = None) -> bool:
+            body = {"password": password} | ({"username": username} if username else {})
+            r = c.post("/auth/password-check", headers=ORIGIN, json=body)
+            assert r.status_code == 200
+            return r.json()["acceptable"]
+
+        assert check("beatrix2026beatrix") is True
+        assert check("beatrix2026beatrix", "beatrix") is False
+        assert check("violet tractor 9 orbits", "beatrix") is True
+        assert check(PASSWORD, "alice") is False
+
+
+def test_password_check_needs_a_session(auth: AuthService) -> None:
+    with client() as c:
+        assert c.post("/auth/password-check", headers=ORIGIN, json={"password": "x"}).status_code == 401
+
+
+@pytest.mark.parametrize("new", ["alice tallybadger 7", "Maple Street Rentals 1"])
+def test_passwords_built_from_the_username_or_instance_name_are_rejected(auth: AuthService, new) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        login(c)
+        r = change_password(c, PASSWORD, new)
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("Password is too easy to guess")
+
+
+def test_new_passwords_must_differ_from_the_last_n(auth: AuthService) -> None:
+    second, third = "violet tractor 9 orbits", "amber kettle 4 sings"
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        login(c)
+        assert change_password(c, PASSWORD, second).status_code == 200
+        assert change_password(c, second, third).status_code == 200
+        r = change_password(c, third, PASSWORD)
+        assert (r.status_code, r.json()["detail"]) == (
+            422, "Password was used recently: choose one not among your last 3."
+        )
+        assert set_security(c, password_history=2).status_code == 200
+        assert change_password(c, third, PASSWORD).status_code == 200
+        assert set_security(c, password_history=0).status_code == 200
+        assert change_password(c, PASSWORD, PASSWORD).status_code == 200
+
+
+def test_admin_reset_follows_the_policy(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    with pytest.raises(PasswordPolicyError, match="Password was used recently"):
+        auth.reset_password("alice", PASSWORD)
+    with pytest.raises(PasswordPolicyError, match="Password is too easy to guess"):
+        auth.reset_password("alice", "alicealice2026!")
+    with pytest.raises(PasswordPolicyError, match="at least 12 characters"):
+        auth.create_user("bob", "short")
+
+
+def test_security_settings_read_and_update(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        login(c)
+        r = c.get("/security-settings")
+        assert r.json() == {
+            "password_min_length": 12, "password_history": 3, "password_attacker": "identity-thief",
+            "password_crack_time": "3y", "session_idle_timeout": "8h", "session_max_lifetime": "7d",
+            "password_required_log10": pytest.approx(11.976, abs=1e-3),
+        }
+        r = set_security(c, password_attacker="Government", password_crack_time="100y", password_min_length=16)
+        assert r.status_code == 200
+        assert r.json()["password_attacker"] == "government"
+        assert r.json()["password_required_log10"] == pytest.approx(18.499, abs=1e-3)
+        assert c.get("/security-settings").json()["password_min_length"] == 16
+        r = change_password(c, PASSWORD, "violet tractor 9 orbits")
+        assert r.json()["detail"].startswith("Password is too easy to guess")
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({"password_min_length": 7}, "password_min_length must be a whole number from 8 to 128."),
+    ({"session_idle_timeout": "2d", "session_max_lifetime": "1d"},
+     "session_max_lifetime must be at least session_idle_timeout and at most 365d."),
+    ({"password_crack_time": "3w"},
+     "Invalid duration '3w': use a whole number above 0 followed by s, m, h, d or y."),
+])
+def test_security_settings_reject_invalid_values(auth: AuthService, changes, message) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        login(c)
+        r = set_security(c, **changes)
+        assert (r.status_code, r.json()["detail"]) == (422, message)
+        assert c.get("/security-settings").json()["session_max_lifetime"] == "7d"
+
+
+def test_security_settings_need_a_session(auth: AuthService) -> None:
+    with client() as c:
+        assert c.get("/security-settings").status_code == 401
 
 
 def client_from(ip: str) -> TestClient:

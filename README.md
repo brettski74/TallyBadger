@@ -176,8 +176,9 @@ Before the first Release or to test a branch, download the same installer from
 `https://raw.githubusercontent.com/brettski74/TallyBadger/<branch>/install.sh`.
 
 The installer ends by creating the first admin User: it asks for a username
-(default `admin`, or `--admin-user NAME`) and a password of at least 12
-characters. With `--yes` it skips this; run `tbad create-admin` before signing in.
+(default `admin`, or `--admin-user NAME`) and a password, asking again until the
+password policy accepts it (see [Password policy](#password-policy)). With `--yes`
+it skips this; run `tbad create-admin` before signing in.
 Everyone must sign in; see [docs/authentication.md](docs/authentication.md).
 After 5 failed sign-ins for a username or from an address, each further try
 waits longer, doubling up to 15 minutes; restarting the app (`tbad restart`)
@@ -186,6 +187,33 @@ To invite a bookkeeper or accountant, open **Configuration → Users**, create
 their User with a temporary password, and give it to them; they choose their
 own password at first sign-in. The same page disables Users and resets
 passwords.
+
+### Password policy
+
+Every new password (installer, `tbad create-admin`, `tbad reset-password`, and
+changing your own) must pass three rules, in order, and the first failure is
+reported:
+
+1. **Length**: at least the minimum (default 12, settable 8–128; never more than 1,024).
+2. **History**: not one of the User's last *n* passwords, counting the current one
+   (default 3; 0 turns it off).
+3. **Strength**: [zxcvbn](https://github.com/dwolfhub/zxcvbn-python) estimates how
+   many guesses would find the password (the username, the Instance name and
+   `tallybadger` count as easy guesses). It passes when that is at least the
+   attacker's guess rate × the crack time (default `identity-thief` × `3y` =
+   9.47×10¹¹ guesses).
+
+| Attacker | Guesses per second |
+|---|---|
+| `script-kiddie` | 100 |
+| `identity-thief` (default) | 10,000 |
+| `crime-ring` | 1,000,000 |
+| `government` | 1,000,000,000 |
+
+Change these, and the Session idle timeout and maximum lifetime, under
+**Configuration → Security settings**. Durations are a whole number above 0
+followed by `s`, `m`, `h`, `d` or `y` (a year is 365.24219 days). The UI shows
+live feedback, with zxcvbn's warning and suggestions, as a new password is typed.
 
 ### Configure an Instance
 

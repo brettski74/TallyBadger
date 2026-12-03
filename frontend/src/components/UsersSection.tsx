@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FilePlus2, KeyRound, RefreshCcw, SquareCheckBig, SquareX } from "lucide-react";
 
+import { PasswordFeedback } from "../auth/PasswordFeedback";
 import { createUser, listUsers, resetUserPassword, setUserActive, type User } from "../api/users";
 import { useAuth } from "../auth/AuthContext";
 import {
@@ -295,7 +296,8 @@ function TemporaryPasswordDialog({ mode, isMac, onSubmit, onClose }: DialogProps
             />
           </label>
         </div>
-        <p className="muted">At least 12 characters. The User chooses their own password at next sign-in.</p>
+        <PasswordFeedback password={password} username={mode.kind === "create" ? username : mode.username} />
+        <p className="muted">The User chooses their own password at next sign-in.</p>
         {error && (
           <p className="error-text" role="alert">
             {error}

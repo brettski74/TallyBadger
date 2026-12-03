@@ -1,4 +1,4 @@
-"""Sign in, sign out, who am I, and change my password (#327)."""
+"""Sign in, sign out, who am I, check and change my password (#327, #334)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from tallybadger.auth.access import (
 )
 from tallybadger.auth.passwords import PasswordPolicyError
 from tallybadger.auth.service import (
-    ABSOLUTE_TIMEOUT,
     AuthService,
     LoginThrottled,
     SignedInUser,
@@ -37,6 +36,19 @@ class Identity(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class PasswordCheckRequest(BaseModel):
+    password: str
+    username: str | None = None
+
+
+class PasswordCheckResult(BaseModel):
+    acceptable: bool
+    guesses_log10: float
+    required_log10: float
+    warning: str
+    suggestions: list[str]
 
 
 class PasswordChangeRequest(BaseModel):
@@ -71,7 +83,7 @@ def login(
     response.set_cookie(
         SESSION_COOKIE,
         token,
-        max_age=int(ABSOLUTE_TIMEOUT.total_seconds()),
+        max_age=int(auth.security_settings().max_lifetime.total_seconds()),
         path="/",
         httponly=True,
         samesite="strict",
@@ -109,3 +121,21 @@ def change_password(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     except PasswordPolicyError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/password-check", response_model=PasswordCheckResult)
+def check_password(
+    body: PasswordCheckRequest,
+    user: SignedInUser = Depends(signed_in_password_due),
+    auth: AuthService = Depends(get_auth_service),
+) -> dict:
+    """Live feedback on a new password: the same check every password write runs."""
+    target = (body.username or user.username).strip().lower()
+    result = auth.check_password(target, body.password, history=target == user.username)
+    return {
+        "acceptable": result.acceptable,
+        "guesses_log10": result.guesses_log10,
+        "required_log10": result.required_log10,
+        "warning": result.warning,
+        "suggestions": result.suggestions,
+    }

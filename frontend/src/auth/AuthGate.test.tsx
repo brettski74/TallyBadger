@@ -123,6 +123,52 @@ describe("AuthGate", () => {
     });
   });
 
+  it("gives live feedback on the new password, with zxcvbn's warning and suggestions", async () => {
+    const calls = serve({
+      "GET /auth/me": { status: 200, body: { ...ALICE, must_change_password: true } },
+      "POST /auth/password-check": (init) =>
+        JSON.parse(String(init?.body)).password === "qwertyuiop"
+          ? { status: 200, body: {
+            acceptable: false, guesses_log10: 3.2, required_log10: 11.98,
+            warning: "This is a top-10 common password.",
+            suggestions: ["Add another word or two. Uncommon words are better."],
+          } }
+          : { status: 200, body: {
+            acceptable: true, guesses_log10: 16.2, required_log10: 11.98, warning: "", suggestions: [],
+          } },
+    });
+    render(<AuthGate><Books /></AuthGate>);
+    fireEvent.change(await screen.findByLabelText(/^New password/), { target: { value: "qwertyuiop" } });
+    const feedback = await screen.findByTestId("password-feedback");
+    expect(feedback).toHaveTextContent("Not acceptable yet");
+    expect(feedback).toHaveTextContent("This is a top-10 common password.");
+    expect(feedback).toHaveTextContent("Add another word or two. Uncommon words are better.");
+
+    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "violet tractor 9 orbits" } });
+    await waitFor(() => expect(screen.getByTestId("password-feedback")).toHaveTextContent("Acceptable password"));
+    expect(screen.queryByText("This is a top-10 common password.")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.key === "POST /auth/password-check").map((c) => c.body)).toEqual([
+      { password: "qwertyuiop" }, { password: "violet tractor 9 orbits" },
+    ]);
+  });
+
+  it("gives the same live feedback in the header's Change password dialog", async () => {
+    serve({
+      "GET /auth/me": { status: 200, body: ALICE },
+      "POST /auth/password-check": { status: 200, body: {
+        acceptable: false, guesses_log10: 8.1, required_log10: 11.98,
+        warning: "", suggestions: ["Avoid years that are associated with you."],
+      } },
+    });
+    render(<AuthGate><Books /></AuthGate>);
+    fireEvent.click(await screen.findByRole("button", { name: "alice" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Change password" }));
+    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "alice2026alice" } });
+    const feedback = await screen.findByTestId("password-feedback");
+    expect(feedback).toHaveTextContent("Not acceptable yet");
+    expect(feedback).toHaveTextContent("Avoid years that are associated with you.");
+  });
+
   it("refuses mismatched new passwords without calling the API", async () => {
     const calls = serve({ "GET /auth/me": { status: 200, body: { ...ALICE, must_change_password: true } } });
     render(<AuthGate><Books /></AuthGate>);
