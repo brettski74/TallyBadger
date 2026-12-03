@@ -38,6 +38,8 @@ tbsave = _load_tbsave()
         ("configuration", "configuration"),
         ("fi", "financial"),
         ("financial", "financial"),
+        ("d", "data"),
+        ("data", "data"),
     ],
 )
 def test_tbsave_resolve_export_scope_accepts(raw: str, scope: str) -> None:
@@ -223,3 +225,11 @@ def test_api_key_header_never_appears_on_the_curl_command_line(monkeypatch: pyte
         tbsave.use_api_key(None)
     assert "tb_secret" not in " ".join(seen[0])
     assert tbsave._auth_curl_args == []
+
+
+def test_tbsave_export_type_flag_is_an_alias_for_scope() -> None:
+    assert tbsave.parse_args(["--export-type", "data"]).scope == "data"
+
+
+def test_tbsave_default_filename_for_data_scope() -> None:
+    assert tbsave.default_archive_filename("data").startswith("tallybadger-data-")

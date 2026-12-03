@@ -447,11 +447,15 @@ def import_snapshot_raw(
     *,
     restore_mode: str,
     content_type: str,
+    skip_user_data: bool = False,
     input_path: str | None = None,
     chunk_iter: Iterator[bytes] | None = None,
 ) -> dict[str, object]:
     """POST raw snapshot body to /backup/import?restore_mode=… (streaming when chunk_iter set)."""
-    query = urlencode({"restore_mode": restore_mode})
+    params = {"restore_mode": restore_mode}
+    if skip_user_data:
+        params["skip_user_data"] = "true"
+    query = urlencode(params)
     url = urljoin(base_url + "/", f"backup/import?{query}")
     curl_args = [
         "-sS",
@@ -501,6 +505,7 @@ def import_snapshot_raw_gzip(
     base_url: str,
     *,
     restore_mode: str,
+    skip_user_data: bool = False,
     input_path: str | None = None,
     chunk_iter: Iterator[bytes] | None = None,
 ) -> dict[str, object]:
@@ -508,6 +513,7 @@ def import_snapshot_raw_gzip(
     return import_snapshot_raw(
         base_url,
         restore_mode=restore_mode,
+        skip_user_data=skip_user_data,
         content_type="application/gzip",
         input_path=input_path,
         chunk_iter=chunk_iter,
@@ -519,6 +525,7 @@ def import_snapshot(
     *,
     restore_mode: str,
     container: str,
+    skip_user_data: bool = False,
     input_path: str | None = None,
     chunk_iter: Iterator[bytes] | None = None,
 ) -> dict[str, object]:
@@ -526,6 +533,7 @@ def import_snapshot(
         return import_snapshot_raw_gzip(
             base_url,
             restore_mode=restore_mode,
+            skip_user_data=skip_user_data,
             input_path=input_path,
             chunk_iter=chunk_iter,
         )
@@ -533,6 +541,7 @@ def import_snapshot(
         return import_snapshot_raw(
             base_url,
             restore_mode=restore_mode,
+            skip_user_data=skip_user_data,
             content_type="application/zip",
             input_path=input_path,
             chunk_iter=chunk_iter,
@@ -546,6 +555,10 @@ def report_success(data: dict[str, object]) -> None:
         value = data.get(key)
         if isinstance(value, str) and value.strip():
             print(value, file=sys.stderr)
+    warnings = data.get("warnings")
+    if isinstance(warnings, list):
+        for warning in warnings:
+            print(warning, file=sys.stderr)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -578,6 +591,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--mode",
         default="abort",
         help="Restore mode: abort, overwrite, or erase-reload (prefixes allowed; default: abort)",
+    )
+    parser.add_argument(
+        "--skip-user-data",
+        action="store_true",
+        help=(
+            "Complete snapshots only: restore data but leave this Instance's Users, Roles, "
+            "API keys and Security settings untouched"
+        ),
     )
     parser.add_argument(
         "-b",
@@ -694,6 +715,7 @@ def main(argv: list[str] | None = None) -> None:
         data = import_snapshot(
             base_url,
             restore_mode=mode,
+            skip_user_data=args.skip_user_data,
             container=container,
             input_path=input_path,
             chunk_iter=chunk_iter,
