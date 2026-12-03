@@ -42,7 +42,7 @@ def create_user(
         username = auth.create_user(body.username, body.password, must_change_password=True,
                                     role_id=body.role_id, by=user.username)
     except (UsernameError, PasswordPolicyError, RoleNotFoundError, SystemRoleError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except UserExistsError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return auth.get_user(username)
@@ -101,4 +101,4 @@ def _user_errors() -> Iterator[None]:
     except SystemUserError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except (PasswordPolicyError, RoleNotFoundError, SystemRoleError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

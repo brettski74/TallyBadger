@@ -205,11 +205,11 @@ def command_up(config: TbadConfig) -> int:
 
 
 def ensure_dev_user(config: TbadConfig) -> int:
-    """Give the dev User a random password, once, and write it to the credentials file."""
-    if config.credentials_file.exists():
-        print(f"Sign in as {DEV_USERNAME}: password in {config.credentials_file}")
-        return 0
-    password = secrets.token_urlsafe(18)
+    """Make sure the dev User exists, giving it a random password written to the credentials file.
+
+    An existing credentials file is kept while the dev User is still in the database; after a
+    database reset the User is re-created and the file refreshed.
+    """
     for attempt in range(DB_READY_ATTEMPTS):
         migrate = run_command(config.migrate_cmd)
         if migrate.returncode == 0:
@@ -218,6 +218,10 @@ def ensure_dev_user(config: TbadConfig) -> int:
             sys.stderr.write(migrate.stderr or migrate.stdout)
             return migrate.returncode
         time.sleep(1)
+    if config.credentials_file.exists() and _dev_user_exists(config):
+        print(f"Sign in as {DEV_USERNAME}: password in {config.credentials_file}")
+        return 0
+    password = secrets.token_urlsafe(18)
     result = subprocess.run(  # noqa: S603
         [*shlex.split(config.admin_cmd), "ensure-dev-user", DEV_USERNAME],
         input=password + "\n", capture_output=True, text=True, check=False,
@@ -232,6 +236,14 @@ def ensure_dev_user(config: TbadConfig) -> int:
     )
     print(f"Sign in as {DEV_USERNAME}: password written to {config.credentials_file}")
     return 0
+
+
+def _dev_user_exists(config: TbadConfig) -> bool:
+    result = subprocess.run(  # noqa: S603
+        [*shlex.split(config.admin_cmd), "users-exist", DEV_USERNAME],
+        capture_output=True, text=True, check=False,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "yes"
 
 
 def run_admin(config: TbadConfig, *args: str) -> int:

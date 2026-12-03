@@ -6,7 +6,7 @@ via ``from psycopg import connect`` still receive timezone-aware connections.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import os
 
 import psycopg
@@ -55,6 +55,9 @@ def http_client() -> Iterator[TestClient]:
     ``authenticate`` is overridden, so no Session or CSRF check runs but every
     route's Requirement still does. ``client_with_permissions`` narrows the Role. ``tests/test_auth_integration.py`` tests real sign-in.
 
+    Tests that need more than one client (a cookie jar per User), real sign-in,
+    or another app from ``create_app()`` use ``new_client`` instead.
+
     Exceptions that build their own client:
 
     - ``tests/test_health.py::test_built_ui_and_api_share_an_origin`` builds a
@@ -64,6 +67,29 @@ def http_client() -> Iterator[TestClient]:
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def new_client() -> Iterator[Callable[..., TestClient]]:
+    """``new_client(target=app, **kwargs)``: another HTTP test client, with its own cookie jar.
+
+    Unlike ``http_client`` it signs nobody in: requests authenticate for real
+    (Session cookie or Bearer API key) unless the test overrides ``authenticate``.
+    ``base_url`` defaults to ``https://testserver`` so Secure cookies are sent;
+    other keyword arguments (``headers``, ``cookies``, ``client``) go to ``TestClient``.
+    Clients are closed on teardown.
+    """
+    clients: list[TestClient] = []
+
+    def make(target=app, **kwargs) -> TestClient:
+        kwargs.setdefault("base_url", "https://testserver")
+        client = TestClient(target, **kwargs)
+        clients.append(client)
+        return client
+
+    yield make
+    for client in clients:
+        client.close()
 
 
 SIGNED_IN_USER = SignedInUser(
@@ -137,17 +163,11 @@ def create_key_tester(auth: AuthService, key_permissions, role_permissions, *, n
 
 
 @pytest.fixture
-def client_with_api_key(api_key_auth: AuthService) -> Iterator:
+def client_with_api_key(api_key_auth: AuthService, new_client) -> Callable[..., TestClient]:
     """``client_with_api_key(key_permissions, role_permissions)``: a client sending ``keytester``'s API key as Bearer."""
-    clients: list[TestClient] = []
 
     def make(key_permissions, role_permissions) -> TestClient:
         secret = create_key_tester(api_key_auth, key_permissions, role_permissions)
-        client = TestClient(app, base_url="https://testserver",
-                            headers={"Authorization": f"Bearer {secret}"})
-        clients.append(client)
-        return client
+        return new_client(headers={"Authorization": f"Bearer {secret}"})
 
-    yield make
-    for client in clients:
-        client.close()
+    return make

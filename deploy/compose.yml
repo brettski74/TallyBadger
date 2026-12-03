@@ -11,6 +11,7 @@ services:
       - TALLYBADGER_DATABASE_URL=postgresql://tallybadger:${TALLYBADGER_DB_PASSWORD:?Run install first}@db:5432/tallybadger
       - TALLYBADGER_INSTANCE_NAME=${TALLYBADGER_INSTANCE_NAME:?Set TALLYBADGER_INSTANCE_NAME in .env}
       - TALLYBADGER_INSTANCE_KIND=${TALLYBADGER_INSTANCE_KIND:?Run install first}
+      # native or proxy; the app and tbad refuse off (development only).
       - TALLYBADGER_TLS=${TALLYBADGER_TLS:-native}
       - TALLYBADGER_TLS_SANS=${TALLYBADGER_TLS_SANS:-}
       - TALLYBADGER_SERVICE_API_KEY=${TALLYBADGER_SERVICE_API_KEY:-}

@@ -226,7 +226,7 @@ function App() {
             <ConfigurationSection accounts={accounts} />
             {can("users:manage") && <UsersSection />}
             {can("roles:manage") && <RolesSection />}
-            {can("users:manage", "api-keys:create") && <ApiKeysSection />}
+            {can("users:manage") && <ApiKeysSection />}
             {can("security-settings:read") && <SecuritySettingsSection />}
           </>
         )}

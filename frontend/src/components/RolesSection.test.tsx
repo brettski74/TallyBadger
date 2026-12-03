@@ -160,7 +160,7 @@ describe("RolesSection", () => {
 
   it("keeps the dialog open with the server's message when saving fails", async () => {
     serveRoles([ADMINISTRATOR], {
-      "POST /roles": { status: 409, body: { detail: "Role Administrator already exists." } },
+      "POST /roles": { status: 409, body: { detail: "Role 'Administrator' already exists." } },
     });
     render(<RolesSection />);
     await screen.findByText("Administrator");
@@ -168,7 +168,7 @@ describe("RolesSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "New Role" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Administrator" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Role Administrator already exists.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Role 'Administrator' already exists.");
     expect(screen.getByRole("dialog", { name: "New Role" })).toBeInTheDocument();
   });
 });

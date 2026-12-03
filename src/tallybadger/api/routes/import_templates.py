@@ -63,7 +63,7 @@ def _to_out(row: ImportTemplateStored) -> ImportTemplateOut:
         default_import_normal_balance=bal if bal in ("debit", "credit") else None,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        **row.audit,
+        **row.audit.model_dump(),
     )
 
 

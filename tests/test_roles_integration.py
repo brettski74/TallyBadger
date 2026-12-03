@@ -63,17 +63,13 @@ def auth(integration_db_url: str) -> Iterator[AuthService]:
     app.dependency_overrides.pop(get_auth_service, None)
 
 
-def client() -> TestClient:
-    return TestClient(app, base_url="https://testserver")
-
-
 def login(c: TestClient, username: str, password: str = PASSWORD):
     return c.post("/auth/login", json={"username": username, "password": password}, headers=ORIGIN)
 
 
 @pytest.fixture
-def admin(auth: AuthService) -> Iterator[TestClient]:
-    with client() as c:
+def admin(auth: AuthService, new_client) -> Iterator[TestClient]:
+    with new_client() as c:
         assert login(c, "admin").status_code == 200
         yield c
 
@@ -88,13 +84,19 @@ def create_role(admin: TestClient, name: str, permissions: list[str]) -> dict:
     return r.json()
 
 
-def user_with_role(admin: TestClient, auth: AuthService, username: str, role: str) -> TestClient:
-    auth.create_user(username, PASSWORD)
-    r = admin.patch(f"/users/{username}", headers=ORIGIN, json={"role_id": role_id(admin, role)})
-    assert r.status_code == 200, r.text
-    c = client()
-    assert login(c, username).status_code == 200
-    return c
+@pytest.fixture
+def user_with_role(admin: TestClient, auth: AuthService, new_client):
+    """``user_with_role(username, role)``: a client signed in as a new User holding the Role named ``role``."""
+
+    def sign_in(username: str, role: str) -> TestClient:
+        auth.create_user(username, PASSWORD)
+        r = admin.patch(f"/users/{username}", headers=ORIGIN, json={"role_id": role_id(admin, role)})
+        assert r.status_code == 200, r.text
+        c = new_client()
+        assert login(c, username).status_code == 200
+        return c
+
+    return sign_in
 
 
 def test_the_admin_created_by_create_admin_is_an_administrator(admin: TestClient) -> None:
@@ -125,9 +127,9 @@ def test_built_in_roles_have_exactly_their_permissions(admin: TestClient) -> Non
 def test_built_in_roles_cannot_be_edited_or_deleted(admin: TestClient, name: str) -> None:
     rid = role_id(admin, name)
     r = admin.patch(f"/roles/{rid}", headers=ORIGIN, json={"permissions": ["accounts:read"]})
-    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name} can't be edited or deleted.")
+    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name!r} can't be edited or deleted.")
     r = admin.delete(f"/roles/{rid}", headers=ORIGIN)
-    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name} can't be edited or deleted.")
+    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name!r} can't be edited or deleted.")
 
 
 def test_custom_roles_can_be_created_and_edited(admin: TestClient) -> None:
@@ -143,7 +145,7 @@ def test_custom_roles_can_be_created_and_edited(admin: TestClient) -> None:
 
 
 @pytest.mark.parametrize("body,status,message", [
-    ({"name": "Viewer", "permissions": []}, 409, "Role Viewer already exists."),
+    ({"name": "Viewer", "permissions": []}, 409, "Role 'Viewer' already exists."),
     ({"name": "  ", "permissions": []}, 422, "Role name must be 1-64 characters (got 0)."),
     ({"name": "Odd", "permissions": ["accounts:fly"]}, 422, "Unknown permission accounts:fly."),
 ])
@@ -161,20 +163,20 @@ def test_an_unassigned_custom_role_can_be_deleted(admin: TestClient) -> None:
 
 
 def test_deleting_an_assigned_role_returns_409_naming_the_role_and_users(
-    admin: TestClient, auth: AuthService,
+    admin: TestClient, auth: AuthService, user_with_role,
 ) -> None:
     create_role(admin, "Accountant", ["reports:read"])
     for name in ("cara", "bea"):
-        user_with_role(admin, auth, name, "Accountant").close()
+        user_with_role(name, "Accountant").close()
     r = admin.delete(f"/roles/{role_id(admin, 'Accountant')}", headers=ORIGIN)
     assert (r.status_code, r.json()["detail"]) == (
         409, "Role Accountant is still assigned to Users bea, cara.",
     )
 
 
-def test_a_users_role_limits_what_they_can_do(admin: TestClient, auth: AuthService) -> None:
+def test_a_users_role_limits_what_they_can_do(admin: TestClient, auth: AuthService, user_with_role) -> None:
     create_role(admin, "Accountant", ["accounts:read", "reports:read"])
-    with user_with_role(admin, auth, "bea", "Accountant") as bea:
+    with user_with_role("bea", "Accountant") as bea:
         me = bea.get("/auth/me").json()
         assert (me["role"], me["permissions"]) == ("Accountant", ["accounts:read", "reports:read"])
         assert bea.get("/accounts").status_code == 200
@@ -185,30 +187,30 @@ def test_a_users_role_limits_what_they_can_do(admin: TestClient, auth: AuthServi
         assert bea.get("/date-range/resolve", params={"preset": "this-month"}).status_code != 403
 
 
-def test_editing_a_role_applies_to_its_users_at_once(admin: TestClient, auth: AuthService) -> None:
+def test_editing_a_role_applies_to_its_users_at_once(admin: TestClient, auth: AuthService, user_with_role) -> None:
     role = create_role(admin, "Accountant", ["reports:read"])
-    with user_with_role(admin, auth, "bea", "Accountant") as bea:
+    with user_with_role("bea", "Accountant") as bea:
         assert bea.get("/accounts").status_code == 403
         admin.patch(f"/roles/{role['id']}", headers=ORIGIN, json={"permissions": ["accounts:read"]})
         assert bea.get("/accounts").status_code == 200
 
 
-def test_a_role_change_ends_the_users_sessions(admin: TestClient, auth: AuthService) -> None:
-    with user_with_role(admin, auth, "bea", "Viewer") as bea:
+def test_a_role_change_ends_the_users_sessions(admin: TestClient, auth: AuthService, user_with_role) -> None:
+    with user_with_role("bea", "Viewer") as bea:
         r = admin.patch("/users/bea", headers=ORIGIN, json={"role_id": role_id(admin, "Bookkeeper")})
         assert (r.status_code, r.json()["role"]) == (200, "Bookkeeper")
         assert bea.get("/auth/me").status_code == 401
         assert login(bea, "bea").json()["role"] == "Bookkeeper"
 
 
-def test_reassigning_the_same_role_keeps_sessions(admin: TestClient, auth: AuthService) -> None:
-    with user_with_role(admin, auth, "bea", "Viewer") as bea:
+def test_reassigning_the_same_role_keeps_sessions(admin: TestClient, auth: AuthService, user_with_role) -> None:
+    with user_with_role("bea", "Viewer") as bea:
         admin.patch("/users/bea", headers=ORIGIN, json={"role_id": role_id(admin, "Viewer")})
         assert bea.get("/auth/me").status_code == 200
 
 
-def test_users_are_listed_with_their_role(admin: TestClient, auth: AuthService) -> None:
-    user_with_role(admin, auth, "bea", "Viewer").close()
+def test_users_are_listed_with_their_role(admin: TestClient, auth: AuthService, user_with_role) -> None:
+    user_with_role("bea", "Viewer").close()
     roles = {u["username"]: u["role"] for u in admin.get("/users").json()}
     assert roles == {"system": "System", "admin": "Administrator", "bea": "Viewer"}
 
@@ -246,14 +248,14 @@ def test_an_unknown_role_is_refused(admin: TestClient, auth: AuthService) -> Non
 
 
 def test_the_system_api_key_is_limited_by_the_system_role(
-    admin: TestClient, auth: AuthService, integration_db_url: str,
+    admin: TestClient, auth: AuthService, integration_db_url: str, new_client,
 ) -> None:
     key = new_secret()
     auth.ensure_system_key(key.secret)
     with connect(integration_db_url) as conn:
         conn.execute("UPDATE api_keys SET permissions = %s WHERE is_system", (EVERYTHING,))
     bearer = {"Authorization": f"Bearer {key.secret}"}
-    with client() as c:
+    with new_client() as c:
         r = c.get("/accounts", headers=bearer)
         assert (r.status_code, r.json()) == (403, {"detail": "Missing permission accounts:read."})
         assert c.post("/backup/export", headers=bearer).status_code == 200

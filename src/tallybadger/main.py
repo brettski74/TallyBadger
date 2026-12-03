@@ -164,9 +164,9 @@ def run(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=settings.port)
     args = parser.parse_args(argv)
     options: dict[str, object] = {}
-    if settings.tls == "off" and settings.instance_kind == "prod":
+    if settings.tls == "off" and (settings.release != "dev" or settings.instance_kind == "prod"):
         raise SystemExit(
-            "TALLYBADGER_TLS=off is for development only and is refused on a Prod Instance; "
+            "TALLYBADGER_TLS=off is for development only and is refused on a deployed Instance; "
             "use native or proxy."
         )
     if settings.tls == "native":
@@ -178,10 +178,8 @@ def run(argv: Sequence[str] | None = None) -> None:
             raise SystemExit(str(exc)) from exc
         if message:
             print(message, flush=True)
-        options = {
-            "ssl_certfile": str(settings.tls_dir / tls.CERT_NAME),
-            "ssl_keyfile": str(settings.tls_dir / tls.KEY_NAME),
-        }
+        cert, key = tls.serving_pair(settings.tls_dir)
+        options = {"ssl_certfile": str(cert), "ssl_keyfile": str(key)}
     uvicorn.run(
         "tallybadger.main:app",
         host=args.host,

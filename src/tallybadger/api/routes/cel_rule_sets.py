@@ -51,7 +51,7 @@ def _to_stored_out(row: CelRuleSetStored) -> CelRuleSetStoredOut:
         rule_set=row.rule_set,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        **row.audit,
+        **row.audit.model_dump(),
     )
 
 

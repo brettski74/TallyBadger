@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
-from tallybadger.audit import SYSTEM_USERNAME, Actor, acting_as
+from tallybadger.audit import SYSTEM_USERNAME, ActsAs
 from tallybadger.auth.api_keys import ApiKeySecretError, effective_permissions, new_secret, parse_secret
 from tallybadger.auth.permissions import (
     ADMINISTRATOR,
@@ -148,7 +148,9 @@ class SignedInUser:
         }
 
 
-class AuthService:
+class AuthService(ActsAs):
+    _connection_attribute = "_connect"
+
     def __init__(
         self,
         connection_factory: Callable[[], AbstractContextManager[Connection]] = get_connection,
@@ -161,10 +163,6 @@ class AuthService:
         self._instance_name = instance_name
         self._throttle = throttle if throttle is not None else LoginThrottle(clock)
 
-
-    def acting_as(self, actor: Actor) -> "AuthService":
-        """This service with its writes attributed to ``actor``."""
-        return acting_as(self, actor, "_connect")
     def security_settings(self) -> SecuritySettings:
         with self._connect() as conn:
             return load_security_settings(conn)
@@ -276,7 +274,7 @@ class AuthService:
                 (role_name, now, now),
             ).fetchone()
             if row is None:
-                raise RoleExistsError(f"Role {role_name} already exists.")
+                raise RoleExistsError(f"Role {role_name!r} already exists.")
             role_id = _first(row)
             _grant(conn, role_id, granted)
         logger.info("Created Role %s with %s%s", role_name, _describe_permissions(granted), _by(by))
@@ -295,7 +293,7 @@ class AuthService:
                 clash = conn.execute("SELECT 1 FROM roles WHERE name = %s AND id <> %s",
                                      (new_name, role_id)).fetchone()
                 if clash is not None:
-                    raise RoleExistsError(f"Role {new_name} already exists.")
+                    raise RoleExistsError(f"Role {new_name!r} already exists.")
                 conn.execute("UPDATE roles SET name = %s WHERE id = %s", (new_name, role_id))
             if granted is not None:
                 conn.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
@@ -531,21 +529,22 @@ class AuthService:
             row = _dict(conn.execute(
                 f"""
                 SELECT k.id AS key_row, k.name AS key_name, k.secret_hash, k.permissions, k.last_used_at,
-                       u.id, u.username, {_ROLE_OF_USER_SQL}
+                       k.is_system, u.id, u.username, u.must_change_password, {_ROLE_OF_USER_SQL}
                 FROM api_keys k JOIN users u ON u.id = k.user_id JOIN roles r ON r.id = u.role_id
                 WHERE k.key_id = %s AND k.revoked_at IS NULL
                   AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
                 """,
                 (key.key_id, now),
-            ).fetchone(), ("key_row", "key_name", "secret_hash", "permissions", "last_used_at", "id", "username",
-                           "role_name", "role_permissions"))
+            ).fetchone(), ("key_row", "key_name", "secret_hash", "permissions", "last_used_at", "is_system", "id",
+                           "username", "must_change_password", "role_name", "role_permissions"))
             if row is None or not key.matches(row["secret_hash"]):
                 return None
             if row["last_used_at"] is None or now - row["last_used_at"] >= LAST_SEEN_RESOLUTION:
                 conn.execute("UPDATE api_keys SET last_used_at = %s WHERE id = %s",
                              (now, row["key_row"]))
         key_permissions = frozenset(row["permissions"])
-        return SignedInUser(row["id"], row["username"], False,
+        password_due = row["must_change_password"] and not row["is_system"]
+        return SignedInUser(row["id"], row["username"], password_due,
                             api_key_permissions=key_permissions, role=row["role_name"],
                             api_key_name=row["key_name"],
                             permissions=effective_permissions(key_permissions, row["role_permissions"]))
@@ -566,11 +565,11 @@ class AuthService:
             )
         granted = check_permissions(permissions)
         if not granted:
-            raise ApiKeyInvalidError(f"API key {key_name} needs at least one permission.")
+            raise ApiKeyInvalidError(f"API key {key_name!r} needs at least one permission.")
         beyond = [p for p in granted if p not in owner.permissions]
         if beyond:
             raise ApiKeyInvalidError(
-                f"API key {key_name} can't have permissions your Role lacks: {', '.join(beyond)}."
+                f"API key {key_name!r} can't have permissions your Role lacks: {', '.join(beyond)}."
             )
         now = self._clock()
         if expires_at is not None and expires_at <= now:
@@ -584,7 +583,7 @@ class AuthService:
                 (owner.user_id, key_name),
             ).fetchone()
             if clash is not None:
-                raise ApiKeyExistsError(f"You already have an API key named {key_name}.")
+                raise ApiKeyExistsError(f"You already have an API key named {key_name!r}.")
             key_row = _first(conn.execute(
                 """
                 INSERT INTO api_keys (key_id, user_id, name, secret_hash, permissions, expires_at, created_at)
@@ -608,10 +607,10 @@ class AuthService:
             ).fetchall()
         return [_api_key_row(row) for row in rows]
 
-    def revoke_api_key(self, key_row: int, actor: SignedInUser) -> None:
+    def revoke_api_key(self, key_id: int, actor: SignedInUser) -> None:
         """Revoke a key: your own, or anyone's with ``users:manage``. The row stays; revoking twice changes nothing."""
         with self._connect() as conn:
-            key = self._api_key(conn, key_row)
+            key = self._api_key(conn, key_id)
             if key["user_id"] != actor.user_id and "users:manage" not in actor.permissions:
                 raise ApiKeyAccessError("Missing permission users:manage.")
             if key["is_system"]:
@@ -620,16 +619,16 @@ class AuthService:
                 )
             if key["revoked_at"] is not None:
                 return
-            conn.execute("UPDATE api_keys SET revoked_at = %s WHERE id = %s", (self._clock(), key_row))
+            conn.execute("UPDATE api_keys SET revoked_at = %s WHERE id = %s", (self._clock(), key_id))
         logger.info("Revoked API key %s of User %s%s", key["name"], key["username"], _by(actor.username))
 
-    def _api_key(self, conn: Connection, key_row: int) -> dict:
+    def _api_key(self, conn: Connection, key_id: int) -> dict:
         row = conn.execute(
             f"SELECT {_API_KEY_COLUMNS_SQL} FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.id = %s",
-            (key_row,),
+            (key_id,),
         ).fetchone()
         if row is None:
-            raise ApiKeyNotFoundError(f"No API key with id {key_row}.")
+            raise ApiKeyNotFoundError(f"No API key with id {key_id}.")
         return _api_key_row(row)
 
     def ensure_system_key(self, secret: str) -> None:
@@ -658,7 +657,7 @@ class AuthService:
     def _editable_role(self, conn: Connection, role_id: int) -> dict:
         role = self._role(conn, role_id)
         if role["is_builtin"]:
-            raise BuiltInRoleError(f"Built-in Role {role['name']} can't be edited or deleted.")
+            raise BuiltInRoleError(f"Built-in Role {role['name']!r} can't be edited or deleted.")
         return role
 
     def _assignable_role(self, conn: Connection, username: str, role_id: int | None) -> dict:

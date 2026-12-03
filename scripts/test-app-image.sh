@@ -159,6 +159,12 @@ if docker run --rm -e "TALLYBADGER_DATABASE_URL=$database_url" --network "$proje
   exit 1
 fi
 grep -Fq 'TALLYBADGER_TLS=off is for development only' "$fixture_dir/off-prod.log"
+if docker run --rm -e "TALLYBADGER_DATABASE_URL=$database_url" --network "$project" \
+  -e TALLYBADGER_TLS=off -e TALLYBADGER_INSTANCE_KIND=uat "$image" > "$fixture_dir/off-uat.log" 2>&1; then
+  echo "A UAT app unexpectedly started with TALLYBADGER_TLS=off." >&2
+  exit 1
+fi
+grep -Fq 'TALLYBADGER_TLS=off is for development only' "$fixture_dir/off-uat.log"
 
 printf "SELECT 'smoke migration failure'::integer;\n" > "$fixture_dir/999_smoke_failure.sql"
 printf "SELECT 'already applied migration was replayed'::integer;\n" > "$fixture_dir/001_placeholder.sql"
@@ -232,8 +238,8 @@ for kind in prod uat; do
   sans="$(read_env "$directory" | sed -n "s/^TALLYBADGER_TLS_SANS='\\(.*\\)'$/\\1/p")"
   [[ ",$sans," == ",$(hostname),"*",localhost,127.0.0.1,app," ]]
   served_certificate "127.0.0.1:$port" | grep -Fq "DNS:$(hostname),"
-  test "$(sudo stat -c '%a %U' "$directory/tls/key.pem")" = "600 $user"
-  test "$(sudo stat -c '%U' "$directory/tls/cert.pem")" = "$user"
+  test "$(sudo stat -L -c '%a %U' "$directory/tls/key.pem")" = "600 $user"
+  test "$(sudo stat -L -c '%U' "$directory/tls/cert.pem")" = "$user"
 
   db_id="$(deploy_compose "$directory" ps -q db)"
   app_id="$(deploy_compose "$directory" ps -q app)"
@@ -545,7 +551,7 @@ served_certificate "127.0.0.1:$uat_port" | grep -Fq ' DNS:other.example.com'
 uat_tbad install-cert --self-signed
 curl --fail --silent --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$uat_url/health" > /dev/null
 served_certificate "127.0.0.1:$uat_port" | grep -Fq " DNS:$(hostname),"
-test "$(sudo stat -c '%a %U' "$uat_dir/tls/key.pem")" = "600 $uat_user"
+test "$(sudo stat -L -c '%a %U' "$uat_dir/tls/key.pem")" = "600 $uat_user"
 echo "install-cert installed, rejected and regenerated UAT certificates."
 
 as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_TLS=proxy\n" >> "$1"' sh "$uat_env"
@@ -679,7 +685,7 @@ grep -Eq '^TALLYBADGER_SERVICE_API_KEY=tb_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$' <<< "
 legacy_sans="$(sed -n "s/^TALLYBADGER_TLS_SANS='\\(.*\\)'$/\\1/p" <<< "$legacy_env")"
 [[ ",$legacy_sans," == ",$(hostname),"*",localhost,127.0.0.1,app," ]]
 served_certificate "127.0.0.1:$legacy_port" | grep -Fq "DNS:$(hostname),"
-test "$(sudo stat -c '%a %U' "$legacy_dir/tls/key.pem")" = "600 $legacy_user"
+test "$(sudo stat -L -c '%a %U' "$legacy_dir/tls/key.pem")" = "600 $legacy_user"
 test "$(sudo stat -c '%a %U' "$legacy_dir/.env")" = "600 $legacy_user"
 grep -Fxq "Release: $release" <<< "$(as_user "$legacy_user" "$legacy_tbad" status)"
 grep -q '^Saved snapshot: ' <<< "$(as_user "$legacy_user" "$legacy_tbad" backup)"

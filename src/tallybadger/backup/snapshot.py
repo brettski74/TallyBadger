@@ -24,7 +24,9 @@ from psycopg.types.json import Json
 from tallybadger import __version__ as app_version
 from tallybadger.attachments.mime_detect import mime_type_to_snapshot_extension
 from tallybadger.audit import SYSTEM_USERNAME
-from tallybadger.auth.permissions import ALL_PERMISSIONS, BUILT_IN_ROLES, SYSTEM_ROLE
+from tallybadger.auth.permissions import (
+    ADMINISTRATOR, ALL_PERMISSIONS, BOOKKEEPER, BUILT_IN_ROLES, SYSTEM_ROLE, VIEWER,
+)
 from tallybadger.auth.service import ensure_system_key
 from tallybadger.core.config import get_settings
 from tallybadger.backup.errors import (
@@ -131,7 +133,10 @@ _USER_DATA_EXPORT_QUERIES: dict[str, str] = {
         "SELECT rp.* FROM role_permissions rp JOIN roles r ON r.id = rp.role_id "
         "WHERE NOT r.is_builtin ORDER BY rp.role_id, rp.permission"
     ),
-    "users": "SELECT * FROM users WHERE username <> 'system' ORDER BY id",
+    "users": (
+        "SELECT u.*, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id "
+        "WHERE u.username <> 'system' ORDER BY u.id"
+    ),
     "user_password_history": (
         "SELECT h.* FROM user_password_history h JOIN users u ON u.id = h.user_id "
         "WHERE u.username <> 'system' ORDER BY h.id"
@@ -1726,25 +1731,34 @@ def _apply_snapshot_import(
     return SnapshotImportResult(format_deprecation_warning(fmt), tuple(warnings))
 
 
+_SEEDED_BUILT_IN_ROLE_IDS = {1: ADMINISTRATOR, 2: BOOKKEEPER, 3: VIEWER}
+
+
 def _validate_user_data(conn: Connection, payloads: dict[str, list[dict[str, Any]]]) -> list[str]:
     """Check user-data references and drop Role permissions the catalogue no longer knows.
 
-    A User's Role is one in ``roles.json`` or a built-in Role of this Instance (built-in Role
-    ids are fixed by migration 038's seed order). Returns a warning per dropped permission.
+    A User's Role is one in ``roles.json`` or a built-in Role, named by the row's ``role`` and
+    re-pointed at this Instance's built-in Role of that name (ids differ between Instances).
+    Rows without ``role`` (archives from before it) name built-in Roles by migration 038's seed
+    ids. Returns a warning per dropped permission.
     """
     role_names = {int(r["id"]): str(r["name"]) for r in payloads["roles"]}
     with conn.cursor(row_factory=tuple_row) as cur:
-        cur.execute("SELECT id FROM roles WHERE is_builtin AND name <> %s", (SYSTEM_ROLE,))
-        builtin_ids = {int(row[0]) for row in cur.fetchall()}
+        cur.execute("SELECT name, id FROM roles WHERE is_builtin AND name <> %s", (SYSTEM_ROLE,))
+        builtin_ids = {str(row[0]): int(row[1]) for row in cur.fetchall()}
     user_ids = {int(u["id"]) for u in payloads["users"]}
     for user in payloads["users"]:
         if user.get("username") == SYSTEM_USERNAME:
             raise SnapshotValidationError("users.json must not contain the System user")
         role_id = int(user["role_id"])
-        if role_id not in role_names and role_id not in builtin_ids:
+        role_name = user.pop("role", None) or _SEEDED_BUILT_IN_ROLE_IDS.get(role_id)
+        if role_id in role_names:
+            continue
+        if role_name not in builtin_ids:
             raise SnapshotValidationError(
                 f"users.json: User {user.get('username')!r} references unknown role_id {role_id}"
             )
+        user["role_id"] = builtin_ids[role_name]
     for role in payloads["roles"]:
         if role.get("is_builtin"):
             raise SnapshotValidationError("roles.json must not contain built-in Roles")

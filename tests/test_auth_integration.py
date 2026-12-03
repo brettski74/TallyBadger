@@ -52,29 +52,25 @@ def auth(integration_db_url: str, clock: Clock) -> Iterator[AuthService]:
     app.dependency_overrides.pop(get_auth_service, None)
 
 
-def client() -> TestClient:
-    return TestClient(app, base_url="https://testserver")
-
-
 def login(c: TestClient, username: str = "alice", password: str = PASSWORD):
     return c.post("/auth/login", json={"username": username, "password": password}, headers=ORIGIN)
 
 
-def test_unauthenticated_requests_to_signed_in_routes_return_401(auth: AuthService) -> None:
-    with client() as c:
+def test_unauthenticated_requests_to_signed_in_routes_return_401(auth: AuthService, new_client) -> None:
+    with new_client() as c:
         r = c.get("/accounts")
     assert r.status_code == 401
     assert r.json() == {"detail": "Sign in required.", "users_exist": False}
 
 
-def test_public_routes_need_no_sign_in(auth: AuthService) -> None:
-    with client() as c:
+def test_public_routes_need_no_sign_in(auth: AuthService, new_client) -> None:
+    with new_client() as c:
         assert c.get("/health").status_code == 200
 
 
-def test_login_me_and_logout(auth: AuthService) -> None:
+def test_login_me_and_logout(auth: AuthService, new_client) -> None:
     auth.create_user("Alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         r = login(c, "ALICE")
         assert r.status_code == 200
         body = r.json()
@@ -91,9 +87,9 @@ def test_login_me_and_logout(auth: AuthService) -> None:
         assert c.get("/auth/me").status_code == 401
 
 
-def test_a_session_cookie_is_a_256_bit_token_not_stored_in_clear(auth: AuthService, integration_db_url: str) -> None:
+def test_a_session_cookie_is_a_256_bit_token_not_stored_in_clear(auth: AuthService, integration_db_url: str, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         token = c.cookies["tallybadger_session"]
     assert len(token) >= 43
@@ -105,20 +101,20 @@ def test_a_session_cookie_is_a_256_bit_token_not_stored_in_clear(auth: AuthServi
 @pytest.mark.parametrize("username,password", [
     ("alice", "wrong password here"), ("nobody", PASSWORD), ("system", ""), ("bob", PASSWORD),
 ])
-def test_failed_logins_do_not_reveal_which_usernames_exist(auth: AuthService, username, password) -> None:
+def test_failed_logins_do_not_reveal_which_usernames_exist(auth: AuthService, username, password, new_client) -> None:
     auth.create_user("alice", PASSWORD)
     auth.create_user("bob", PASSWORD)
     auth.set_active("bob", False)
-    with client() as c:
+    with new_client() as c:
         r = login(c, username, password)
     assert r.status_code == 401
     assert r.json() == {"detail": "Invalid username or password."}
     assert "set-cookie" not in r.headers
 
 
-def test_session_expires_after_8h_idle(auth: AuthService, clock: Clock) -> None:
+def test_session_expires_after_8h_idle(auth: AuthService, clock: Clock, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         clock.advance(hours=7, minutes=59)
         assert c.get("/auth/me").status_code == 200
@@ -128,9 +124,9 @@ def test_session_expires_after_8h_idle(auth: AuthService, clock: Clock) -> None:
         assert c.get("/auth/me").status_code == 401
 
 
-def test_session_expires_after_7_days_even_when_active(auth: AuthService, clock: Clock) -> None:
+def test_session_expires_after_7_days_even_when_active(auth: AuthService, clock: Clock, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         for _ in range(7 * 24 // 4 - 1):
             clock.advance(hours=4)
@@ -139,9 +135,9 @@ def test_session_expires_after_7_days_even_when_active(auth: AuthService, clock:
         assert c.get("/auth/me").status_code == 401
 
 
-def test_changing_own_password_ends_other_sessions_only(auth: AuthService) -> None:
+def test_changing_own_password_ends_other_sessions_only(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as desk, client() as laptop:
+    with new_client() as desk, new_client() as laptop:
         login(desk)
         login(laptop)
         r = desk.post("/auth/password", headers=ORIGIN, json={
@@ -159,17 +155,17 @@ def test_changing_own_password_ends_other_sessions_only(auth: AuthService) -> No
     (PASSWORD, "too short", 422, "Password must be at least 12 characters (got 9)."),
     (PASSWORD, "x" * 1025, 422, "Password must be at most 1024 characters (got 1025)."),
 ])
-def test_password_change_is_checked(auth: AuthService, current, new, status, message) -> None:
+def test_password_change_is_checked(auth: AuthService, current, new, status, message, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         r = c.post("/auth/password", headers=ORIGIN, json={"current_password": current, "new_password": new})
     assert (r.status_code, r.json()["detail"]) == (status, message)
 
 
-def test_must_change_password_allows_only_me_password_and_logout(auth: AuthService) -> None:
+def test_must_change_password_allows_only_me_password_and_logout(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD, must_change_password=True)
-    with client() as c:
+    with new_client() as c:
         assert login(c).json()["must_change_password"] is True
         r = c.get("/accounts")
         assert r.status_code == 403
@@ -182,9 +178,9 @@ def test_must_change_password_allows_only_me_password_and_logout(auth: AuthServi
         assert c.get("/accounts").status_code != 403
 
 
-def test_reset_password_forces_a_change_and_ends_sessions(auth: AuthService) -> None:
+def test_reset_password_forces_a_change_and_ends_sessions(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         auth.reset_password("alice", "temporary violet tractor 1")
         assert c.get("/auth/me").status_code == 401
@@ -194,9 +190,9 @@ def test_reset_password_forces_a_change_and_ends_sessions(auth: AuthService) -> 
 @pytest.mark.parametrize("headers", [
     {}, {"Origin": "https://evil.example"}, {"Referer": "https://evil.example/page"},
 ])
-def test_cross_origin_unsafe_cookie_requests_are_rejected(auth: AuthService, headers) -> None:
+def test_cross_origin_unsafe_cookie_requests_are_rejected(auth: AuthService, headers, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         r = c.post("/auth/logout", headers=headers)
         assert r.status_code == 403
@@ -205,28 +201,28 @@ def test_cross_origin_unsafe_cookie_requests_are_rejected(auth: AuthService, hea
         assert c.post("/auth/logout", headers={"Referer": "https://testserver/#journal"}).status_code == 204
 
 
-def test_login_refuses_a_foreign_origin(auth: AuthService) -> None:
+def test_login_refuses_a_foreign_origin(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         r = c.post("/auth/login", json={"username": "alice", "password": PASSWORD},
                    headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
 
 
-def test_401_reports_whether_any_user_exists(auth: AuthService) -> None:
+def test_401_reports_whether_any_user_exists(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         assert c.get("/auth/me").json() == {"detail": "Sign in required.", "users_exist": True}
 
 
-def test_login_rehashes_a_hash_with_old_parameters(auth: AuthService, integration_db_url: str) -> None:
+def test_login_rehashes_a_hash_with_old_parameters(auth: AuthService, integration_db_url: str, new_client) -> None:
     from argon2 import PasswordHasher
 
     auth.create_user("alice", PASSWORD)
     old = PasswordHasher(time_cost=1, memory_cost=8192).hash(PASSWORD)
     with connect(integration_db_url) as conn:
         conn.execute("UPDATE users SET password_hash = %s WHERE username = 'alice'", (old,))
-    with client() as c:
+    with new_client() as c:
         assert login(c).status_code == 200
     with connect(integration_db_url) as conn:
         (current,) = conn.execute("SELECT password_hash FROM users WHERE username = 'alice'").fetchone()
@@ -241,9 +237,9 @@ def set_security(c: TestClient, **changes):
     return c.patch("/security-settings", headers=ORIGIN, json=changes)
 
 
-def test_changed_session_timeouts_apply_to_existing_sessions(auth: AuthService, clock: Clock) -> None:
+def test_changed_session_timeouts_apply_to_existing_sessions(auth: AuthService, clock: Clock, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         assert set_security(c, session_idle_timeout="30m", session_max_lifetime="1h").status_code == 200
         clock.advance(minutes=29)
@@ -261,9 +257,9 @@ def test_changed_session_timeouts_apply_to_existing_sessions(auth: AuthService, 
         assert c.get("/auth/me").status_code == 401
 
 
-def test_password_check_gives_live_feedback(auth: AuthService) -> None:
+def test_password_check_gives_live_feedback(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         weak = c.post("/auth/password-check", headers=ORIGIN, json={"password": "qwertyuiopasdf"})
         strong = c.post("/auth/password-check", headers=ORIGIN, json={"password": "violet tractor 9 orbits"})
@@ -277,19 +273,19 @@ def test_password_check_gives_live_feedback(auth: AuthService) -> None:
     assert strong.json()["acceptable"] is True
 
 
-def test_password_check_counts_history_and_is_open_to_a_user_who_must_change(auth: AuthService) -> None:
+def test_password_check_counts_history_and_is_open_to_a_user_who_must_change(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD, must_change_password=True)
-    with client() as c:
+    with new_client() as c:
         login(c)
         r = c.post("/auth/password-check", headers=ORIGIN, json={"password": PASSWORD})
     assert r.status_code == 200
     assert r.json()["acceptable"] is False
 
 
-def test_password_check_for_another_user_judges_their_username_but_not_their_history(auth: AuthService) -> None:
+def test_password_check_for_another_user_judges_their_username_but_not_their_history(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
     auth.create_user("beatrix", "violet tractor 9 orbits")
-    with client() as c:
+    with new_client() as c:
         login(c)
         def check(password: str, username: str | None = None) -> bool:
             body = {"password": password} | ({"username": username} if username else {})
@@ -303,25 +299,39 @@ def test_password_check_for_another_user_judges_their_username_but_not_their_his
         assert check(PASSWORD, "alice") is False
 
 
-def test_password_check_needs_a_session(auth: AuthService) -> None:
-    with client() as c:
+def test_password_check_for_another_user_needs_users_manage(auth: AuthService, new_client) -> None:
+    viewer = next(r["id"] for r in auth.list_roles() if r["name"] == "Viewer")
+    auth.create_user("alice", PASSWORD, role_id=viewer)
+    auth.create_user("beatrix", "violet tractor 9 orbits")
+    with new_client() as c:
+        login(c)
+        other = c.post("/auth/password-check", headers=ORIGIN,
+                       json={"password": "beatrix2026beatrix", "username": "beatrix"})
+        own = c.post("/auth/password-check", headers=ORIGIN, json={"password": PASSWORD, "username": "Alice"})
+    assert other.status_code == 403
+    assert other.json()["detail"] == "Missing permission users:manage."
+    assert own.status_code == 200 and own.json()["acceptable"] is False
+
+
+def test_password_check_needs_a_session(auth: AuthService, new_client) -> None:
+    with new_client() as c:
         assert c.post("/auth/password-check", headers=ORIGIN, json={"password": "x"}).status_code == 401
 
 
 @pytest.mark.parametrize("new", ["alice tallybadger 7", "Maple Street Rentals 1"])
-def test_passwords_built_from_the_username_or_instance_name_are_rejected(auth: AuthService, new) -> None:
+def test_passwords_built_from_the_username_or_instance_name_are_rejected(auth: AuthService, new, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         r = change_password(c, PASSWORD, new)
     assert r.status_code == 422
     assert r.json()["detail"].startswith("Password is too easy to guess")
 
 
-def test_new_passwords_must_differ_from_the_last_n(auth: AuthService) -> None:
+def test_new_passwords_must_differ_from_the_last_n(auth: AuthService, new_client) -> None:
     second, third = "violet tractor 9 orbits", "amber kettle 4 sings"
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         assert change_password(c, PASSWORD, second).status_code == 200
         assert change_password(c, second, third).status_code == 200
@@ -345,9 +355,9 @@ def test_admin_reset_follows_the_policy(auth: AuthService) -> None:
         auth.create_user("bob", "short")
 
 
-def test_security_settings_read_and_update(auth: AuthService) -> None:
+def test_security_settings_read_and_update(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         r = c.get("/security-settings")
         settings = {k: v for k, v in r.json().items() if k not in AUDIT_COLUMNS}
@@ -373,22 +383,18 @@ def test_security_settings_read_and_update(auth: AuthService) -> None:
     ({"password_crack_time": "3w"},
      "Invalid duration '3w': use a whole number above 0 followed by s, m, h, d or y."),
 ])
-def test_security_settings_reject_invalid_values(auth: AuthService, changes, message) -> None:
+def test_security_settings_reject_invalid_values(auth: AuthService, changes, message, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         login(c)
         r = set_security(c, **changes)
         assert (r.status_code, r.json()["detail"]) == (422, message)
         assert c.get("/security-settings").json()["session_max_lifetime"] == "7d"
 
 
-def test_security_settings_need_a_session(auth: AuthService) -> None:
-    with client() as c:
+def test_security_settings_need_a_session(auth: AuthService, new_client) -> None:
+    with new_client() as c:
         assert c.get("/security-settings").status_code == 401
-
-
-def client_from(ip: str) -> TestClient:
-    return TestClient(app, base_url="https://testserver", client=(ip, 50000))
 
 
 def fail_logins(c: TestClient, times: int, username: str = "alice") -> None:
@@ -397,10 +403,10 @@ def fail_logins(c: TestClient, times: int, username: str = "alice") -> None:
 
 
 def test_after_5_failures_the_next_attempt_waits_a_second_even_with_the_right_password(
-    auth: AuthService, clock: Clock,
+    auth: AuthService, clock: Clock, new_client,
 ) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         fail_logins(c, 5)
         r = login(c)
         assert r.status_code == 429
@@ -411,9 +417,9 @@ def test_after_5_failures_the_next_attempt_waits_a_second_even_with_the_right_pa
         assert login(c).status_code == 200
 
 
-def test_each_further_failure_doubles_the_wait(auth: AuthService, clock: Clock) -> None:
+def test_each_further_failure_doubles_the_wait(auth: AuthService, clock: Clock, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         fail_logins(c, 5)
         for wait in (1, 2, 4, 8, 16):
             clock.advance(seconds=wait - 0.5)
@@ -423,9 +429,9 @@ def test_each_further_failure_doubles_the_wait(auth: AuthService, clock: Clock) 
             assert login(c, password="wrong password here").status_code == 401
 
 
-def test_the_wait_stops_doubling_at_15_minutes(auth: AuthService, clock: Clock) -> None:
+def test_the_wait_stops_doubling_at_15_minutes(auth: AuthService, clock: Clock, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as c:
+    with new_client() as c:
         fail_logins(c, 5)
         for wait in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 900, 900, 900):
             r = login(c, password="wrong password here")
@@ -438,9 +444,9 @@ def test_the_wait_stops_doubling_at_15_minutes(auth: AuthService, clock: Clock) 
         assert login(c).status_code == 200
 
 
-def test_a_successful_login_clears_the_usernames_count(auth: AuthService, clock: Clock) -> None:
+def test_a_successful_login_clears_the_usernames_count(auth: AuthService, clock: Clock, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client_from("10.0.0.1") as desk, client_from("10.0.0.2") as laptop:
+    with new_client(client=("10.0.0.1", 50000)) as desk, new_client(client=("10.0.0.2", 50000)) as laptop:
         fail_logins(desk, 5)
         clock.advance(seconds=1)
         assert login(laptop).status_code == 200
@@ -448,21 +454,21 @@ def test_a_successful_login_clears_the_usernames_count(auth: AuthService, clock:
         assert login(laptop).status_code == 429
 
 
-def test_counts_are_kept_per_username_and_per_ip_independently(auth: AuthService) -> None:
+def test_counts_are_kept_per_username_and_per_ip_independently(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
     auth.create_user("bob", PASSWORD)
-    with client_from("10.0.0.1") as desk, client_from("10.0.0.2") as laptop:
+    with new_client(client=("10.0.0.1", 50000)) as desk, new_client(client=("10.0.0.2", 50000)) as laptop:
         fail_logins(desk, 5, "ALICE")
         assert login(desk, "bob").status_code == 429
         assert login(laptop, "alice").status_code == 429
         assert login(laptop, "bob").status_code == 200
 
 
-def test_a_throttled_response_does_not_reveal_whether_the_username_exists(auth: AuthService) -> None:
+def test_a_throttled_response_does_not_reveal_whether_the_username_exists(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
     replies = []
     for n, username in enumerate(("alice", "nobody")):
-        with client_from(f"10.0.0.{n}") as c:
+        with new_client(client=(f"10.0.0.{n}", 50000)) as c:
             fail_logins(c, 5, username)
             r = login(c, username)
             replies.append((r.status_code, r.json(), r.headers["retry-after"]))
@@ -471,9 +477,9 @@ def test_a_throttled_response_does_not_reveal_whether_the_username_exists(auth: 
     )
 
 
-def test_throttling_only_slows_sign_in_not_signed_in_requests(auth: AuthService) -> None:
+def test_throttling_only_slows_sign_in_not_signed_in_requests(auth: AuthService, new_client) -> None:
     auth.create_user("alice", PASSWORD)
-    with client() as signed_in, client() as guesser:
+    with new_client() as signed_in, new_client() as guesser:
         assert login(signed_in).status_code == 200
         fail_logins(guesser, 5)
         assert login(guesser).status_code == 429
@@ -482,7 +488,7 @@ def test_throttling_only_slows_sign_in_not_signed_in_requests(auth: AuthService)
 
 
 def test_behind_a_proxy_failures_count_against_the_forwarded_ip(
-    auth: AuthService, monkeypatch: pytest.MonkeyPatch,
+    auth: AuthService, monkeypatch: pytest.MonkeyPatch, new_client,
 ) -> None:
     from tallybadger.core.config import get_settings
     from tallybadger.main import create_app
@@ -501,7 +507,7 @@ def test_behind_a_proxy_failures_count_against_the_forwarded_ip(
         return c.post("/auth/login", json={"username": username, "password": password},
                       headers={**ORIGIN, "X-Forwarded-For": f"203.0.113.9, {client_ip}"})
 
-    with TestClient(proxied, base_url="https://testserver", client=("127.0.0.1", 50000)) as c:
+    with new_client(proxied, client=("127.0.0.1", 50000)) as c:
         for _ in range(5):
             assert login_via_proxy(c, "alice", "wrong password here", "192.168.1.20").status_code == 401
         assert login_via_proxy(c, "bob", PASSWORD, "192.168.1.20").status_code == 429

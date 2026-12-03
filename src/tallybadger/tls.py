@@ -8,9 +8,11 @@ from datetime import datetime, timedelta, timezone
 import ipaddress
 import os
 from pathlib import Path
+import shutil
 import socket
 import ssl
 import sys
+import tempfile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -20,6 +22,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 TLS_DIR = Path("/app/tls")
 CERT_NAME = "cert.pem"
 KEY_NAME = "key.pem"
+CURRENT_NAME = "current"
+PAIR_PREFIX = "pair-"
 CONTAINER_PORT = 8080
 SELF_SIGNED_DAYS = 825
 EXPIRY_WARNING_DAYS = 30
@@ -160,17 +164,65 @@ def _write(path: Path, data: bytes, mode: int, owner: os.stat_result) -> None:
         staged.unlink(missing_ok=True)
 
 
+def _own(path: Path, owner: os.stat_result) -> None:
+    if os.geteuid() == 0:
+        os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
+
+
+def _link(path: Path, target: str, owner: os.stat_result) -> None:
+    """Point the symlink ``path`` at ``target`` in one rename."""
+    staged = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    staged.unlink(missing_ok=True)
+    try:
+        os.symlink(target, staged)
+        _own(staged, owner)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def _store(tls_dir: Path, cert_pem: bytes, key_pem: bytes) -> None:
+    """Write the pair into a new directory, then swap the ``current`` symlink to it atomically.
+
+    ``cert.pem`` and ``key.pem`` are symlinks through ``current``; the previous pair is kept
+    so a reader that resolved ``current`` just before the swap still reads a whole pair.
+    """
     owner = tls_dir.stat()
-    _write(tls_dir / KEY_NAME, key_pem, 0o600, owner)
-    _write(tls_dir / CERT_NAME, cert_pem, 0o644, owner)
+    current = tls_dir / CURRENT_NAME
+    previous = os.readlink(current) if current.is_symlink() else None
+    pair = Path(tempfile.mkdtemp(prefix=PAIR_PREFIX, dir=tls_dir))
+    os.chmod(pair, 0o755)
+    _own(pair, owner)
+    _write(pair / KEY_NAME, key_pem, 0o600, owner)
+    _write(pair / CERT_NAME, cert_pem, 0o644, owner)
+    _link(current, pair.name, owner)
+    for name in (CERT_NAME, KEY_NAME):
+        path, target = tls_dir / name, f"{CURRENT_NAME}/{name}"
+        if not (path.is_symlink() and os.readlink(path) == target):
+            _link(path, target, owner)
+    for stale in tls_dir.glob(f"{PAIR_PREFIX}*"):
+        if stale.name not in (pair.name, previous) and stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+
+
+def serving_pair(tls_dir: Path) -> tuple[Path, Path]:
+    """The certificate and key to serve, resolved once so both come from the same pair."""
+    pair = (tls_dir / CURRENT_NAME).resolve(strict=True)
+    return pair / CERT_NAME, pair / KEY_NAME
 
 
 def ensure_certificate(tls_dir: Path, sans: list[str], *, now: datetime | None = None) -> str | None:
-    """Generate a self-signed pair when both files are missing; return a message if one was made."""
+    """Generate a self-signed pair when both files are missing; return a message if one was made.
+
+    A pair stored as plain ``cert.pem`` and ``key.pem`` (before atomic swaps) moves into the
+    swappable layout unchanged.
+    """
+    if (tls_dir / CURRENT_NAME).is_dir():
+        return None
     cert_path, key_path = tls_dir / CERT_NAME, tls_dir / KEY_NAME
     present = [path for path in (cert_path, key_path) if path.exists()]
     if len(present) == 2:
+        _store(tls_dir, cert_path.read_bytes(), key_path.read_bytes())
         return None
     if present:
         missing = key_path if present[0] == cert_path else cert_path

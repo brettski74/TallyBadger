@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, Request
 
-from tallybadger.audit import Actor, acting_as
+from tallybadger.audit import Actor
 from tallybadger.auth.permissions import ALL_PERMISSIONS
 from tallybadger.auth.service import AuthService, SignedInUser, get_auth_service
 from tallybadger.core.config import get_settings
@@ -90,18 +90,13 @@ def acting_auth_service(
     return auth.acting_as(actor)
 
 
-def bound_to_actor(service, actor: Actor):
-    """``service`` acting as ``actor``; test stubs without ``acting_as`` pass through unchanged."""
-    bind = getattr(service, "acting_as", None)
-    return bind(actor) if bind is not None else service
-
-
 class SignedIn(Requirement):
-    def __init__(self, *permissions: str, allow_password_due: bool = False) -> None:
+    def __init__(self, *permissions: str, allow_password_due: bool = False, any_of: bool = False) -> None:
         self.permissions = permissions
         self.allow_password_due = allow_password_due
+        self.any_of = any_of
         if permissions:
-            self.name = " and ".join(permissions)
+            self.name = (" or " if any_of else " and ").join(permissions)
         else:
             self.name = "signed-in (password due allowed)" if allow_password_due else "signed-in"
 
@@ -115,7 +110,9 @@ class SignedIn(Requirement):
                 "Password change required: choose a new password before continuing."
             )
         missing = [p for p in self.permissions if p not in user.permissions]
-        if missing:
+        if self.any_of and len(missing) == len(self.permissions):
+            raise AccessRefused(f"Missing permission {' or '.join(missing)}.")
+        if missing and not self.any_of:
             raise AccessRefused(f"Missing permission {', '.join(missing)}.")
         return user
 
@@ -129,6 +126,17 @@ def requires(*permissions: str) -> SignedIn:
     if not permissions or unknown:
         raise ValueError(f"Not catalogued permissions: {unknown or permissions}")
     return _permission_requirements.setdefault(permissions, SignedIn(*permissions))
+
+
+_any_permission_requirements: dict[tuple[str, ...], SignedIn] = {}
+
+
+def requires_any(*permissions: str) -> SignedIn:
+    """The Requirement for a route that needs at least one of ``permissions``; the route checks which."""
+    unknown = [p for p in permissions if p not in ALL_PERMISSIONS]
+    if len(permissions) < 2 or unknown:
+        raise ValueError(f"Not catalogued permissions: {unknown or permissions}")
+    return _any_permission_requirements.setdefault(permissions, SignedIn(*permissions, any_of=True))
 
 
 def needs(*permissions: str) -> list:

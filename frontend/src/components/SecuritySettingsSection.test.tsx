@@ -80,4 +80,22 @@ describe("SecuritySettingsSection", () => {
     );
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
   });
+
+  it("saves with Ctrl+S", async () => {
+    const patches = serve((body) => ({ status: 200, body: { ...DEFAULTS, ...body } }));
+    render(<SecuritySettingsSection />);
+    fireEvent.change(await screen.findByLabelText("Crack time"), { target: { value: "10y" } });
+    fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+    expect(await screen.findByRole("status")).toHaveTextContent("Security settings saved.");
+    expect(patches[0]).toMatchObject({ password_crack_time: "10y" });
+  });
+
+  it("discards unsaved changes with Ctrl+Shift+D", async () => {
+    const patches = serve(() => ({ status: 500, body: {} }));
+    render(<SecuritySettingsSection />);
+    fireEvent.change(await screen.findByLabelText("Crack time"), { target: { value: "10y" } });
+    fireEvent.keyDown(document, { key: "D", ctrlKey: true, shiftKey: true });
+    expect(screen.getByLabelText("Crack time")).toHaveValue("3y");
+    expect(patches).toEqual([]);
+  });
 });

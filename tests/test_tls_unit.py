@@ -111,7 +111,45 @@ def test_install_swaps_in_a_valid_chain_and_reports_it(tmp_path):
     assert (tls_dir / "key.pem").read_bytes() == key_pem
     assert info.names == ["books.lan"]
     assert info.not_after == NOW + timedelta(days=90)
-    assert sorted(path.name for path in tls_dir.iterdir()) == ["cert.pem", "key.pem"]
+    pair = (tls_dir / "current").resolve()
+    assert sorted(path.name for path in pair.iterdir()) == ["cert.pem", "key.pem"]
+    assert tls.serving_pair(tls_dir) == (pair / "cert.pem", pair / "key.pem")
+
+
+def test_install_swaps_the_pair_in_one_step_and_keeps_the_previous_pair_whole(tmp_path):
+    tls_dir = tmp_path / "tls"
+    tls_dir.mkdir()
+    tls.ensure_certificate(tls_dir, SANS, now=NOW)
+    first_cert, first_key = tls.serving_pair(tls_dir)
+    old = (first_cert.read_bytes(), first_key.read_bytes())
+    cert_pem, key_pem = make_pair(["books"])
+    cert_path, key_path = write_pair(tmp_path / "in", cert_pem, key_pem)
+
+    tls.install_certificate(tls_dir, cert_path, key_path, SANS, now=NOW)
+
+    assert (tls_dir / "current").is_symlink()
+    assert (tls_dir / "cert.pem").read_bytes() == cert_pem
+    assert (tls_dir / "key.pem").read_bytes() == key_pem
+    assert (first_cert.read_bytes(), first_key.read_bytes()) == old
+    tls.install_self_signed(tls_dir, SANS, now=NOW)
+    tls.install_self_signed(tls_dir, SANS, now=NOW)
+    assert len([p for p in tls_dir.iterdir() if p.is_dir() and not p.is_symlink()]) == 2
+    assert not first_cert.exists()
+
+
+def test_startup_moves_an_existing_flat_pair_into_the_swappable_layout(tmp_path):
+    cert_pem, key_pem = make_pair(["books"])
+    tls_dir = tmp_path / "tls"
+    tls_dir.mkdir()
+    (tls_dir / "cert.pem").write_bytes(cert_pem)
+    (tls_dir / "key.pem").write_bytes(key_pem)
+
+    assert tls.ensure_certificate(tls_dir, SANS, now=NOW) is None
+
+    cert, key = tls.serving_pair(tls_dir)
+    assert (cert.read_bytes(), key.read_bytes()) == (cert_pem, key_pem)
+    assert (tls_dir / "cert.pem").is_symlink() and (tls_dir / "key.pem").is_symlink()
+    assert key.stat().st_mode & 0o077 == 0
 
 
 @pytest.mark.parametrize("case,message", [

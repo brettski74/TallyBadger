@@ -1,7 +1,7 @@
 """User API keys (#333): create, list and revoke keys that let programs act for a User.
 
-Every route needs ``api-keys:create``; everyone's keys (``?all=true``, revoking
-another User's key) also need ``users:manage``.
+Creating and listing your own keys needs ``api-keys:create``; everyone's keys
+(``?all=true``, revoking another User's key) need ``users:manage``, which alone suffices.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
-from tallybadger.auth.access import acting_auth_service, requires
+from tallybadger.auth.access import acting_auth_service, requires, requires_any
 from tallybadger.auth.permissions import UnknownPermissionError
 from tallybadger.auth.service import (
     ApiKeyAccessError,
@@ -42,7 +42,7 @@ def create_api_key(
     try:
         return _public(auth.create_api_key(user, body.name, body.permissions, body.expires_at))
     except (ApiKeyInvalidError, UnknownPermissionError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except ApiKeyExistsError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
@@ -50,18 +50,19 @@ def create_api_key(
 @router.get("")
 def list_api_keys(
     all: bool = False,
-    user: SignedInUser = Depends(requires("api-keys:create")),
+    user: SignedInUser = Depends(requires_any("api-keys:create", "users:manage")),
     auth: AuthService = Depends(acting_auth_service),
 ) -> list[dict]:
-    if all and "users:manage" not in user.permissions:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission users:manage.")
+    needed = "users:manage" if all else "api-keys:create"
+    if needed not in user.permissions:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission {needed}.")
     return [_public(k) for k in auth.list_api_keys(None if all else user.user_id)]
 
 
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_api_key(
     key_id: int,
-    user: SignedInUser = Depends(requires("api-keys:create")),
+    user: SignedInUser = Depends(requires_any("api-keys:create", "users:manage")),
     auth: AuthService = Depends(acting_auth_service),
 ) -> Response:
     try:

@@ -1,4 +1,4 @@
-"""`tallybadger-admin` create-admin / reset-password / users-exist against Postgres (#327)."""
+"""`tallybadger-admin` create-admin / reset-password / users-exist / ensure-dev-user against Postgres (#327)."""
 
 from __future__ import annotations
 
@@ -36,11 +36,11 @@ def admin(integration_db_url: str):
 
 
 @pytest.fixture
-def web(integration_db_url: str):
+def web(integration_db_url: str, new_client):
     app.dependency_overrides[get_auth_service] = lambda: AuthService(
         lambda: connect_database(integration_db_url)
     )
-    yield TestClient(app, base_url="https://testserver")
+    yield new_client()
     app.dependency_overrides.pop(get_auth_service, None)
 
 
@@ -55,6 +55,14 @@ def test_create_admin_then_sign_in(admin, web) -> None:
     assert "Created User owner" in r.stdout
     assert admin("users-exist").stdout == "yes\n"
     assert _login(web, "owner", "owner violet tractor").json()["must_change_password"] is False
+
+
+def test_users_exist_names_one_user(admin) -> None:
+    assert admin("users-exist", "dev").stdout == "no\n"
+    assert admin("ensure-dev-user", "dev", stdin="dev violet tractor orbit\n").returncode == 0
+    assert admin("users-exist", "dev").stdout == "yes\n"
+    assert admin("users-exist", "Dev").stdout == "yes\n"
+    assert admin("users-exist", "owner").stdout == "no\n"
 
 
 def test_create_admin_defaults_to_admin(admin, web) -> None:

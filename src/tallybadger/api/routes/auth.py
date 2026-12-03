@@ -130,8 +130,14 @@ def check_password(
     user: SignedInUser = Depends(signed_in_password_due),
     auth: AuthService = Depends(get_auth_service),
 ) -> dict:
-    """Live feedback on a new password: the same check every password write runs."""
+    """Live feedback on a new password: the same check every password write runs.
+
+    ``username`` scores the password for another User (an admin's password reset) and needs
+    ``users:manage``; naming yourself is always allowed.
+    """
     target = (body.username or user.username).strip().lower()
+    if target != user.username and "users:manage" not in user.permissions:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission users:manage.")
     result = auth.check_password(target, body.password, history=target == user.username)
     return {
         "acceptable": result.acceptable,

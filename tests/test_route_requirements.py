@@ -107,9 +107,9 @@ PERMISSIONS = {
     ("POST", "/roles"): ("roles:manage",),
     ("PATCH", "/roles/{role_id}"): ("roles:manage",),
     ("DELETE", "/roles/{role_id}"): ("roles:manage",),
-    ("GET", "/api-keys"): ("api-keys:create",),
+    ("GET", "/api-keys"): ("any of", "api-keys:create", "users:manage"),
     ("POST", "/api-keys"): ("api-keys:create",),
-    ("DELETE", "/api-keys/{key_id}"): ("api-keys:create",),
+    ("DELETE", "/api-keys/{key_id}"): ("any of", "api-keys:create", "users:manage"),
     ("GET", "/security-settings"): ("security-settings:read",),
     ("PATCH", "/security-settings"): ("security-settings:update",),
 }
@@ -149,6 +149,8 @@ def _declared(requirement: Requirement) -> object:
         return "signed-in (password due allowed)"
     if requirement is signed_in:
         return "signed-in"
+    if requirement.any_of:
+        return ("any of", *requirement.permissions)
     return requirement.permissions
 
 
@@ -182,7 +184,7 @@ def test_every_route_declares_exactly_one_requirement(tmp_path: Path) -> None:
 def test_every_expected_route_exists_and_names_catalogued_permissions(tmp_path: Path) -> None:
     registered = {(method, route.path) for method, route in _endpoints(_deployed_app(tmp_path))}
     assert set(PERMISSIONS) - registered == set()
-    used = {p for permissions in PERMISSIONS.values() for p in permissions}
+    used = {p for permissions in PERMISSIONS.values() for p in permissions if p != "any of"}
     assert used - set(ALL_PERMISSIONS) == set()
 
 

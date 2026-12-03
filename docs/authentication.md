@@ -20,7 +20,7 @@ The cookie holds 256 random bits; the database keeps only its SHA-256 hash, with
 | `GET /auth/me` | The signed-in User, same shape as login |
 | `POST /auth/logout` | End this Session |
 | `POST /auth/password` | `{"current_password", "new_password"}`; ends the User's other Sessions. 422 with the first policy failure |
-| `POST /auth/password-check` | `{"password"}` → `{"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}`: the policy verdict for the signed-in User and zxcvbn's feedback, for live UI hints. An optional `"username"` judges another User's temporary password with their username, skipping the history rule so it reveals nothing about their passwords |
+| `POST /auth/password-check` | `{"password"}` → `{"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}`: the policy verdict for the signed-in User and zxcvbn's feedback, for live UI hints. An optional `"username"` judges another User's temporary password with their username, skipping the history rule so it reveals nothing about their passwords; naming another User needs `users:manage` (403 `Missing permission users:manage.` otherwise) |
 
 ## Sign-in throttling
 
@@ -38,7 +38,7 @@ Without a live Session every other route answers 401 `{"detail": "Sign in requir
 | --- | --- |
 | `GET /users` | Every User (`username`, `is_system`, `is_active`, `must_change_password`, `password_changed_at`, `created_at`, `updated_at`, `role_id`, `role`), the System user first |
 | `POST /users` | `{"username", "password", "role_id"}` creates a User with that Role, that temporary password and `must_change_password`; 201 |
-| `PATCH /users/{username}` | `{"is_active": false}` disables the User and ends all their Sessions; `true` enables them again. You can't disable yourself (409). `{"role_id"}` gives them another Role and ends all their Sessions (re-assigning the same Role changes nothing) |
+| `PATCH /users/{username}` | `{"is_active": false}` disables the User and ends all their Sessions; `true` enables them again. You can't disable yourself (409 `You can't disable your own User.`). `{"role_id"}` gives them another Role and ends all their Sessions (re-assigning the same Role changes nothing) |
 | `POST /users/{username}/password` | `{"password"}` sets a new temporary password, ends all the User's Sessions and requires a change at next sign-in |
 
 Users are never deleted, so their name stays on what they did. A disabled User can't sign in. The System user can't be edited or disabled (409 `The System user can't be edited or disabled.`). An unknown username answers 404, a taken one 409, and a bad username or password 422 with the reason. An unknown `role_id` answers 422 `No Role with id 7.`, and the System Role 422 `The System Role belongs to the System user and can't be assigned to bea.`. The log records each creation, disable, enable, reset and Role change with who did it, never the password. Temporary passwords follow the [password policy](#password-policy), with live feedback in the dialog.
@@ -51,7 +51,7 @@ A signed-in User or API key without the route's Permission gets 403 `{"detail": 
 
 The UI reads `permissions` from `/auth/me` (`useCan` in `frontend/src/auth/permissions.ts`) and shows only what the User may do; the server still checks every request, so a page opened before a Role change still shows the 403 message. A tab shows with its resource's `read`: Settlements with `settlements:create`, CSV import with `import-batches:read` or `imports:execute`, and Configuration with any of `ledger-settings:read`, `backup:export`, `backup:import`, `users:manage`, `roles:manage` or `security-settings:read`. A tab the User can't see opens their first visible one instead. Inside a tab, create, edit (`update`) and delete controls and their keyboard shortcuts show only with that action; without `update`, rows offer View where the page has one. Configuration shows Users with `users:manage`, Roles with `roles:manage`, API keys with `users:manage` and `api-keys:create`, Security settings with `security-settings:read` (read-only without `security-settings:update`), ledger settings with `ledger-settings:read` (Save needs `update`), Download backup with `backup:export` and Restore from backup with `backup:import`. So a Viewer sees every readable tab with no write controls, and a Bookkeeper sees no Users, Roles, Security settings Save or Snapshot restore.
 
-A User whose password was reset (`must_change_password`) may only use `/auth/me`, `/auth/password`, `/auth/password-check` and `/auth/logout`; other routes answer 403 until they choose a new password.
+A User whose password was reset (`must_change_password`) may only use `/auth/me`, `/auth/password`, `/auth/password-check` and `/auth/logout`; other routes answer 403 until they choose a new password. The same holds for their API keys, which can reach none of those routes; the System API key is exempt.
 
 ## Roles and Permissions
 
@@ -81,7 +81,7 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `api-keys` | create | your own keys; everyone's also needs `users:manage` |
 | `security-settings` | read, update | |
 
-Each User has exactly one Role. Four are built in, seeded by migration `038_roles_and_permissions`, and can't be edited or deleted (409 `Built-in Role Viewer can't be edited or deleted.`):
+Each User has exactly one Role. Four are built in, seeded by migration `038_roles_and_permissions`, and can't be edited or deleted (409 `Built-in Role 'Viewer' can't be edited or deleted.`):
 
 | Role | Permissions |
 | --- | --- |
@@ -101,7 +101,7 @@ Users who existed before Roles became Administrators; `tbad create-admin` and th
 | `PATCH /roles/{id}` | `{"name"?, "permissions"?}` renames it and/or replaces its Permissions |
 | `DELETE /roles/{id}` | Deletes it; 204. While Users hold it, 409 `Role Accountant is still assigned to Users bea, cara.` |
 
-A Role name is 1–64 characters and unique (409 `Role Viewer already exists.`); an unknown Permission answers 422 `Unknown permission accounts:fly.`. The log records each Role created, updated and deleted, and each User's Role change, with who did it.
+A Role name is 1–64 characters and unique (409 `Role 'Viewer' already exists.`); an unknown Permission answers 422 `Unknown permission accounts:fly.`. The log records each Role created, updated and deleted, and each User's Role change, with who did it.
 
 ## Password policy
 
@@ -151,9 +151,9 @@ An API key acts for its User with **key Permissions ∩ the User's current Role*
 
 | Route (all `api-keys:create`) | Effect |
 | --- | --- |
-| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named phone.` |
-| `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at` and the [audit fields](#audit-attribution)), never a secret. `?all=true` lists every User's and also needs `users:manage` |
-| `DELETE /api-keys/{id}` | Revokes your key, or anyone's with `users:manage` (otherwise 403); 204, and revoking again changes nothing. The System API key answers 409 |
+| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named 'phone'.` |
+| `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at` and the [audit fields](#audit-attribution)), never a secret. Needs `api-keys:create`. `?all=true` lists every User's and needs `users:manage` instead |
+| `DELETE /api-keys/{id}` | Revokes your key (`api-keys:create`), or anyone's with `users:manage` alone (otherwise 403); 204, and revoking again changes nothing. The System API key answers 409 |
 
 Creating and revoking a key are logged with its name, its User and who acted, never the secret.
 
@@ -190,6 +190,6 @@ Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests must send an `
 | `tbad status` | Includes `Users: yes`/`no` |
 | `tbad rotate-service-key` | Replace the System API key and recreate `app` and `backup` |
 
-The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists; the transitional `tallybadger.sh` offers to run it when it finishes upgrading an Instance installed before #322. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
+The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists; the transitional `tallybadger.sh` offers to run it when it finishes upgrading an Instance installed before #322. Dev `tbad up` makes sure a `dev` User exists and writes its password to `local/dev-credentials`; when the database has lost `dev` (for example after a reset), it re-creates the User and refreshes the file.
 
 The image command behind these is `tallybadger-admin`.
