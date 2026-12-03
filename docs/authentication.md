@@ -1,6 +1,6 @@
 # Authentication
 
-People sign in with a username and password; the app then knows which **User** makes each request. Programs such as the nightly backup use an **API key** instead (below). Each User has one **Role**, a named set of **Permissions** that decides what they may do (below). User API keys and audit attribution build on this later (spec [#322](https://github.com/brettski74/TallyBadger/issues/322)).
+People sign in with a username and password; the app then knows which **User** makes each request. Programs such as the nightly backup use an **API key** instead (below). Each User has one **Role**, a named set of **Permissions** that decides what they may do (below). Changes are attributed to the acting User and, when an API key is used, the key's name (below).
 
 ## Users
 
@@ -137,7 +137,7 @@ A duration is a whole number above 0 followed by `s`, `m`, `h`, `d` or `y`; a ye
 
 ## API keys
 
-A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<random>`: 16 hex digits naming the key, then 43 base64url characters (32 random bytes). The database keeps only the SHA-256 of the whole secret, looked up by key id and compared in constant time, with the owning User, a name, its Permissions, and `expires_at`, `last_used_at` (written at most once a minute) and `revoked_at`. API keys are never in Snapshots.
+A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<random>`: 16 hex digits naming the key, then 43 base64url characters (32 random bytes). The database keeps only the SHA-256 of the whole secret, looked up by key id and compared in constant time, with the owning User, a name, its Permissions, and `expires_at`, `last_used_at` (written at most once a minute) and `revoked_at`. User API key rows (hashes only, never secrets) are included in `complete` Snapshots; System API keys are never in Snapshots.
 
 - An unknown, malformed, revoked or expired key, or one whose User is inactive, answers 401 `{"detail": "Invalid API key: unknown, revoked or expired."}`.
 - A Bearer request never reads or sets the Session cookie, never creates a Session and skips the cross-site check below. API keys cannot sign in at `/auth/login`.
