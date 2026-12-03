@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   ATTACKERS,
@@ -30,6 +30,7 @@ export function SecuritySettingsSection() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     getSecuritySettings()
@@ -39,6 +40,32 @@ export function SecuritySettingsSection() {
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, []);
+
+  function discard() {
+    if (!saved) return;
+    setDraft(draftOf(saved));
+    setError(null);
+    setMessage(null);
+  }
+
+  useEffect(() => {
+    if (!canUpdate) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const saveChord =
+        (e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+      const discardChord =
+        (e.key === "d" || e.key === "D") && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey;
+      if (saveChord) {
+        e.preventDefault();
+        formRef.current?.requestSubmit();
+      } else if (discardChord) {
+        e.preventDefault();
+        discard();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [saved, canUpdate]);
 
   function edit<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((d) => (d ? { ...d, [key]: value } : d));
@@ -71,7 +98,7 @@ export function SecuritySettingsSection() {
         Sessions already signed in.
       </p>
       {draft && saved && (
-        <form className="security-settings-form" onSubmit={submit}>
+        <form ref={formRef} className="security-settings-form" onSubmit={submit}>
           <label htmlFor="sec-min-length">Minimum password length (8–128)</label>
           <input disabled={!canUpdate} id="sec-min-length" type="number" min={8} max={128} value={draft.password_min_length}
             onChange={(e) => edit("password_min_length", Number(e.target.value))} />

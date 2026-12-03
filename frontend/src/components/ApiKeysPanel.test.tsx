@@ -111,6 +111,13 @@ describe("My API keys", () => {
 });
 
 describe("Configuration → API keys", () => {
+  it("shows every User's keys with users:manage alone", async () => {
+    const calls = serveKeys([apiKey(2, "script", { username: "bea" })]);
+    renderAs(<ApiKeysSection />, ["users:manage"]);
+    expect(await screen.findByRole("button", { name: "Revoke script" })).toBeTruthy();
+    expect(calls[0].key).toBe("GET /api-keys?all=true");
+  });
+
   it("is hidden without users:manage", () => {
     serveKeys([]);
     const { container } = renderAs(<ApiKeysSection />, ["api-keys:create"]);

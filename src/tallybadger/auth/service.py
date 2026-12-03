@@ -529,21 +529,22 @@ class AuthService(ActsAs):
             row = _dict(conn.execute(
                 f"""
                 SELECT k.id AS key_row, k.name AS key_name, k.secret_hash, k.permissions, k.last_used_at,
-                       u.id, u.username, {_ROLE_OF_USER_SQL}
+                       k.is_system, u.id, u.username, u.must_change_password, {_ROLE_OF_USER_SQL}
                 FROM api_keys k JOIN users u ON u.id = k.user_id JOIN roles r ON r.id = u.role_id
                 WHERE k.key_id = %s AND k.revoked_at IS NULL
                   AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
                 """,
                 (key.key_id, now),
-            ).fetchone(), ("key_row", "key_name", "secret_hash", "permissions", "last_used_at", "id", "username",
-                           "role_name", "role_permissions"))
+            ).fetchone(), ("key_row", "key_name", "secret_hash", "permissions", "last_used_at", "is_system", "id",
+                           "username", "must_change_password", "role_name", "role_permissions"))
             if row is None or not key.matches(row["secret_hash"]):
                 return None
             if row["last_used_at"] is None or now - row["last_used_at"] >= LAST_SEEN_RESOLUTION:
                 conn.execute("UPDATE api_keys SET last_used_at = %s WHERE id = %s",
                              (now, row["key_row"]))
         key_permissions = frozenset(row["permissions"])
-        return SignedInUser(row["id"], row["username"], False,
+        password_due = row["must_change_password"] and not row["is_system"]
+        return SignedInUser(row["id"], row["username"], password_due,
                             api_key_permissions=key_permissions, role=row["role_name"],
                             api_key_name=row["key_name"],
                             permissions=effective_permissions(key_permissions, row["role_permissions"]))
@@ -568,7 +569,7 @@ class AuthService(ActsAs):
         beyond = [p for p in granted if p not in owner.permissions]
         if beyond:
             raise ApiKeyInvalidError(
-                f"API key {key_name} can't have permissions your Role lacks: {', '.join(beyond)}."
+                f"API key {key_name!r} can't have permissions your Role lacks: {', '.join(beyond)}."
             )
         now = self._clock()
         if expires_at is not None and expires_at <= now:

@@ -299,6 +299,20 @@ def test_password_check_for_another_user_judges_their_username_but_not_their_his
         assert check(PASSWORD, "alice") is False
 
 
+def test_password_check_for_another_user_needs_users_manage(auth: AuthService, new_client) -> None:
+    viewer = next(r["id"] for r in auth.list_roles() if r["name"] == "Viewer")
+    auth.create_user("alice", PASSWORD, role_id=viewer)
+    auth.create_user("beatrix", "violet tractor 9 orbits")
+    with new_client() as c:
+        login(c)
+        other = c.post("/auth/password-check", headers=ORIGIN,
+                       json={"password": "beatrix2026beatrix", "username": "beatrix"})
+        own = c.post("/auth/password-check", headers=ORIGIN, json={"password": PASSWORD, "username": "Alice"})
+    assert other.status_code == 403
+    assert other.json()["detail"] == "Missing permission users:manage."
+    assert own.status_code == 200 and own.json()["acceptable"] is False
+
+
 def test_password_check_needs_a_session(auth: AuthService, new_client) -> None:
     with new_client() as c:
         assert c.post("/auth/password-check", headers=ORIGIN, json={"password": "x"}).status_code == 401

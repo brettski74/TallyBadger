@@ -188,3 +188,16 @@ def test_bearer_requests_are_never_throttled(auth: AuthService, new_client) -> N
         for _ in range(10):
             assert c.post(EXPORT, headers=bearer(new_secret().secret)).status_code == 401
         assert c.post(EXPORT, headers=bearer(key.secret)).status_code == 200
+
+
+def test_system_key_ignores_a_password_change_flag(auth: AuthService, db_url: str, new_client) -> None:
+    key = new_secret()
+    auth.ensure_system_key(key.secret)
+    with connect(db_url) as conn:
+        conn.execute("UPDATE users SET must_change_password = TRUE WHERE username = 'system'")
+    try:
+        with new_client() as c:
+            assert c.post(EXPORT, headers=bearer(key.secret)).status_code == 200
+    finally:
+        with connect(db_url) as conn:
+            conn.execute("UPDATE users SET must_change_password = FALSE WHERE username = 'system'")

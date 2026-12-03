@@ -5,7 +5,7 @@ import { ApiKeysPanel } from "./ApiKeysPanel";
 export function ApiKeysSection() {
   const auth = useAuth();
   const permissions = auth?.user.permissions ?? [];
-  if (!permissions.includes("users:manage") || !permissions.includes("api-keys:create")) return null;
+  if (!permissions.includes("users:manage")) return null;
   return (
     <section className="card journal-card-wide api-keys-section">
       <h2>API keys</h2>

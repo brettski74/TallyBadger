@@ -89,7 +89,7 @@ def test_names_are_unique_per_user(api_key_auth: AuthService, signed_in) -> None
     ({"name": "k", "permissions": []}, "API key 'k' needs at least one permission."),
     ({"name": "k", "permissions": ["accounts:fly"]}, "Unknown permission accounts:fly."),
     ({"name": "k", "permissions": ["accounts:read", "users:manage"]},
-     "API key k can't have permissions your Role lacks: users:manage."),
+     "API key 'k' can't have permissions your Role lacks: users:manage."),
     ({"name": "k", "permissions": ["accounts:read"], "expires_at": "2020-01-01T00:00:00Z"},
      "API key k expiry 2020-01-01T00:00:00+00:00 is not in the future."),
 ])
@@ -202,3 +202,37 @@ def test_key_create_and_revoke_are_logged(api_key_auth: AuthService, caplog: pyt
     assert "Created API key phone for User admin with accounts:read" in caplog.text
     assert "Revoked API key phone of User admin (by admin)" in caplog.text
     assert key["secret"] not in caplog.text
+
+
+def test_users_manage_alone_sees_and_revokes_everyones_keys(api_key_auth: AuthService, signed_in) -> None:
+    api_key_auth.create_role("Key auditor", ["users:manage"])
+    with signed_in("bea", "Bookkeeper") as bea, signed_in("aud", "Key auditor") as auditor:
+        key = create(bea, "phone", ["accounts:read"])
+        everyone = auditor.get("/api-keys?all=true")
+        assert everyone.status_code == 200, everyone.text
+        assert [k["name"] for k in everyone.json() if not k["is_system"]] == ["phone"]
+        assert auditor.delete(f"/api-keys/{key['id']}").status_code == 204
+        r = auditor.post("/api-keys", json={"name": "mine", "permissions": ["users:manage"]})
+        assert r.status_code == 403 and r.json()["detail"] == "Missing permission api-keys:create."
+        r = auditor.get("/api-keys")
+        assert r.status_code == 403 and r.json()["detail"] == "Missing permission api-keys:create."
+
+
+def test_neither_permission_is_refused_on_api_keys(api_key_auth: AuthService, signed_in) -> None:
+    with signed_in("val", "Viewer") as viewer:
+        r = viewer.get("/api-keys?all=true")
+        assert r.status_code == 403
+        assert r.json()["detail"] == "Missing permission api-keys:create or users:manage."
+
+
+def test_a_password_due_users_keys_are_refused_until_the_password_changes(
+    api_key_auth: AuthService, client_with_api_key,
+) -> None:
+    with client_with_api_key(["accounts:read"], ["accounts:read", "api-keys:create"]) as c:
+        assert c.get("/accounts").status_code == 200
+        api_key_auth.reset_password(KEY_TESTER, "temporary horse battery staple")
+        r = c.get("/accounts")
+        assert r.status_code == 403
+        assert r.json()["detail"] == "Password change required: choose a new password before continuing."
+        api_key_auth.set_password(KEY_TESTER, "brand new horse battery staple")
+        assert c.get("/accounts").status_code == 200
