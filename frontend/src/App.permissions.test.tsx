@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import App from "./App";
 import { ADMINISTRATOR, BOOKKEEPER, VIEWER, renderSignedInAs } from "./test/signedInAs";
@@ -13,6 +14,13 @@ beforeEach(() => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     if (input.toString().endsWith("/health")) {
       return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
+    }
+    if (input.toString().endsWith("/security-settings")) {
+      return Response.json({
+        password_min_length: 12, password_history: 3, password_attacker: "identity-thief",
+        password_crack_time: "3y", session_idle_timeout: "8h", session_max_lifetime: "7d",
+        password_required_log10: 11.976,
+      });
     }
     return Response.json([]);
   });
@@ -60,5 +68,34 @@ describe("Permission-aware tabs", () => {
     await screen.findByRole("navigation", { name: "Main" });
     const urls = vi.mocked(fetch).mock.calls.map(([input]) => input.toString());
     expect(urls.some((u) => u.endsWith("/accounts") || u.endsWith("/parties"))).toBe(false);
+  });
+});
+
+describe("Permission-aware Configuration", () => {
+  async function openConfiguration(permissions: string[]) {
+    renderSignedInAs(permissions, <App />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Configuration" }));
+  }
+
+  it("an Administrator sees Users, Roles and editable Security settings", async () => {
+    await openConfiguration(ADMINISTRATOR);
+    expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Roles" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Save security settings" })).toBeInTheDocument();
+  });
+
+  it("a Bookkeeper sees Security settings read-only, and no Users or Roles", async () => {
+    await openConfiguration(BOOKKEEPER);
+    expect(await screen.findByLabelText("Minimum password length (8–128)")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save security settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Users" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Roles" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restore from backup…" })).not.toBeInTheDocument();
+  });
+
+  it("hides Security settings without their read", async () => {
+    await openConfiguration(["ledger-settings:read"]);
+    expect(await screen.findByRole("heading", { name: "Configuration" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Security settings" })).not.toBeInTheDocument();
   });
 });

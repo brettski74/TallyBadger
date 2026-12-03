@@ -26,6 +26,7 @@ import { csvFileRowNumber, parseCsv } from "../lib/csvParse";
 import { saveActionTooltip, saveAriaKeyShortcuts } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { readFileAsText } from "../lib/readFileAsText";
+import { useCan } from "../auth/permissions";
 
 type Step = "start" | "preview";
 
@@ -159,17 +160,28 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
   const [unloadingBatchId, setUnloadingBatchId] = useState<number | null>(null);
   const [unloadError, setUnloadError] = useState<string | null>(null);
 
+  const can = useCan();
+  const canReadTemplates = can("import-templates:read");
+  const canReadRuleSets = can("cel-rule-sets:read");
+  const canReadBatches = can("import-batches:read");
+  const canExecute = can("imports:execute");
+  const canSaveTemplate = can("import-templates:create") || can("import-templates:update");
+
   const loadLists = useCallback(async () => {
     setListError(null);
     try {
-      const [t, r, b] = await Promise.all([listImportTemplates(), listCelRuleSets(), listImportBatches()]);
+      const [t, r, b] = await Promise.all([
+        canReadTemplates ? listImportTemplates() : [],
+        canReadRuleSets ? listCelRuleSets() : [],
+        canReadBatches ? listImportBatches() : [],
+      ]);
       setTemplates(t);
       setRuleSets(r);
       setImportBatches(b);
     } catch (err) {
       setListError(err instanceof Error ? err.message : "Failed to load templates or rule sets");
     }
-  }, []);
+  }, [canReadTemplates, canReadRuleSets, canReadBatches]);
 
   useEffect(() => {
     void loadLists();
@@ -242,7 +254,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
     const onKeyDown = (e: KeyboardEvent) => {
       const saveChord =
         (e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-      if (saveChord && !saveDisabled) {
+      if (saveChord && canSaveTemplate && !saveDisabled) {
         e.preventDefault();
         saveFormRef.current?.requestSubmit();
       }
@@ -539,7 +551,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
       setExecuteResult(result);
       setDuplicateImportPrompt(null);
       try {
-        setImportBatches(await listImportBatches());
+        if (canReadBatches) setImportBatches(await listImportBatches());
       } catch {
         /* list refresh is best-effort */
       }
@@ -634,6 +646,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
           </p>
         )}
 
+        {canReadBatches && (
         <div className="csv-import-loaded-batches">
           <h3>Loaded CSV imports</h3>
           <p className="muted">
@@ -667,6 +680,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
                       ) : null}
                     </td>
                     <td>
+                      {can("import-batches:delete") && (
                       <button
                         type="button"
                         className="button-secondary"
@@ -676,6 +690,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
                       >
                         {unloadingBatchId === b.id ? "Unloading…" : "Unload"}
                       </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -683,8 +698,9 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
             </table>
           )}
         </div>
+        )}
 
-        {step === "start" && (
+        {canExecute && step === "start" && (
           <form className="csv-import-start" onSubmit={(e) => void handleContinue(e)}>
             <label>
               Import template (optional)
@@ -759,7 +775,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
           </form>
         )}
 
-        {step === "preview" && (
+        {canExecute && step === "preview" && (
           <div className="csv-import-preview">
             <div className="csv-preview-toolbar">
               <button type="button" className="button-secondary" onClick={handleBack}>
@@ -993,6 +1009,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
               ) : null}
 
               <div className="form-actions-inline">
+                {canSaveTemplate && (
                 <button
                   type="submit"
                   disabled={saveDisabled}
@@ -1002,6 +1019,7 @@ export function CsvImportSection({ accounts, onImportSucceeded }: CsvImportSecti
                 >
                   {saving ? "Saving…" : "Save template"}
                 </button>
+                )}
                 <button type="button" onClick={() => void handleExecuteImport()} disabled={executing || columns.length === 0}>
                   {executing ? "Executing…" : "Execute import"}
                 </button>

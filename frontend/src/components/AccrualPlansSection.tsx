@@ -40,6 +40,7 @@ import { JournalFilterMultiDropdown } from "./JournalFilterMultiDropdown";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { ScanDialog, type ScanDialogAccrualParams } from "./ScanDialog";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { useCan } from "../auth/permissions";
 
 const DAY_OPTIONS = [
   { label: "Monday", value: 0 },
@@ -82,6 +83,9 @@ interface AccrualPlansSectionProps {
 }
 
 export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionProps) {
+  const can = useCan();
+  const canCreate = can("accrual-plans:create");
+  const canUpdate = can("accrual-plans:update");
   const [plans, setPlans] = useState<AccrualPlan[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -707,7 +711,7 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
     onCreateReturnToForm: returnToCreateForm,
     onEditReturnToForm: returnToEditForm,
     onCreateRevertForm: restoreCreateFormBaseline,
-    onNewPlan: handleNewPlan,
+    onNewPlan: canCreate ? handleNewPlan : undefined,
   });
 
   function formatAmount(value: string): string {
@@ -1094,6 +1098,7 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
         <div className="cheque-register-toolbar">
           <h2>Accrual plans</h2>
           <div className="cheque-register-actions">
+            {canCreate && (
             <TableRowIconButton
               type="button"
               aria-label={newEntityAriaLabel("New accrual plan", isMac)}
@@ -1103,6 +1108,8 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
             >
               <FilePlus2 size={18} strokeWidth={2} aria-hidden />
             </TableRowIconButton>
+            )}
+            {canCreate && can("scanner:use") && (
             <TableRowIconButton
               type="button"
               aria-label="Scan bill into accrual"
@@ -1111,6 +1118,7 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
             >
               <FileScan size={18} strokeWidth={2} aria-hidden />
             </TableRowIconButton>
+            )}
             <TableRowIconButton
               type="button"
               aria-label="Refresh list"
@@ -1232,6 +1240,17 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
                       <div className="table-row-actions">
                         {isUnsettledPlan(p) ? (
                           <>
+                            {!canUpdate && (
+                            <TableRowIconButton
+                              type="button"
+                              aria-label={`View plan ${p.name}`}
+                              title="View plan"
+                              onClick={() => openViewPlan(p)}
+                            >
+                              <Eye size={18} strokeWidth={2} aria-hidden />
+                            </TableRowIconButton>
+                            )}
+                            {canUpdate && (
                             <TableRowIconButton
                               type="button"
                               aria-label={`Edit plan ${p.name}`}
@@ -1240,6 +1259,8 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
                             >
                               <Pencil size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            )}
+                            {canCreate && (
                             <TableRowIconButton
                               type="button"
                               aria-label={`Duplicate plan ${p.name}`}
@@ -1248,6 +1269,8 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
                             >
                               <BookCopy size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            )}
+                            {can("accrual-plans:delete") && (
                             <TableRowIconButton
                               type="button"
                               aria-label={`Cancel plan ${p.name}`}
@@ -1257,6 +1280,7 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
                             >
                               <Trash2 size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            )}
                           </>
                         ) : (
                           <>
@@ -1268,6 +1292,7 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
                             >
                               <Eye size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            {canCreate && (
                             <TableRowIconButton
                               type="button"
                               aria-label={`Duplicate plan ${p.name}`}
@@ -1276,6 +1301,7 @@ export function AccrualPlansSection({ accounts, parties }: AccrualPlansSectionPr
                             >
                               <BookCopy size={18} strokeWidth={2} aria-hidden />
                             </TableRowIconButton>
+                            )}
                           </>
                         )}
                       </div>

@@ -32,6 +32,7 @@ import {
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { useCan } from "../auth/permissions";
 
 /** Excerpt for the rules list body (wraps; CSS limits block to ~two lines). */
 function expressionPreviewDisplay(expr: string): string {
@@ -158,6 +159,8 @@ export function CelRuleSetsSection() {
 
   const [selectKey, setSelectKey] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
+  const can = useCan();
+  const canSave = can(editingId == null ? "cel-rule-sets:create" : "cel-rule-sets:update");
   const [draftName, setDraftName] = useState("");
   const [draftRules, setDraftRules] = useState<CelRule[]>([]);
   const [baseline, setBaseline] = useState("");
@@ -268,8 +271,8 @@ export function CelRuleSetsSection() {
     createFormRef: formRef,
     editFormRef: formRef,
     editingId,
-    canSubmitCreate: dirty && draftName.trim().length > 0,
-    canSubmitEdit: dirty && draftName.trim().length > 0,
+    canSubmitCreate: canSave && dirty && draftName.trim().length > 0,
+    canSubmitEdit: canSave && dirty && draftName.trim().length > 0,
     createSubmitting: saving,
     editSubmitting: saving,
     requestCreateSubmit: () => {
@@ -516,7 +519,7 @@ export function CelRuleSetsSection() {
             disabled={listLoading}
           >
             <option value="__pick__">Choose a rule set…</option>
-            <option value="new">New rule set…</option>
+            {can("cel-rule-sets:create") && <option value="new">New rule set…</option>}
             {summaries.map((s) => (
               <option key={s.id} value={String(s.id)}>
                 {s.name}
@@ -550,6 +553,8 @@ export function CelRuleSetsSection() {
               />
             </label>
             <div className="rule-sets-actions">
+              {canSave && (
+              <>
               <button
                 type="submit"
                 disabled={saving || !dirty}
@@ -568,7 +573,9 @@ export function CelRuleSetsSection() {
               >
                 Revert
               </button>
-              {editingId != null ? (
+              </>
+              )}
+              {editingId != null && can("cel-rule-sets:delete") ? (
                 <button
                   type="button"
                   className="button-danger"

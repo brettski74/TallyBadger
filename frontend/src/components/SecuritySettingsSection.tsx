@@ -7,6 +7,7 @@ import {
   type SecuritySettingsUpdate,
   updateSecuritySettings,
 } from "../api/security";
+import { useCan } from "../auth/permissions";
 
 type Draft = Required<SecuritySettingsUpdate>;
 
@@ -21,8 +22,9 @@ function draftOf(settings: SecuritySettings): Draft {
   };
 }
 
-/** Security settings: the password policy and Session lifetimes (any signed-in User until Roles land). */
+/** Security settings: the password policy and Session lifetimes; editable with `security-settings:update`. */
 export function SecuritySettingsSection() {
+  const canUpdate = useCan()("security-settings:update");
   const [saved, setSaved] = useState<SecuritySettings | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,34 +73,36 @@ export function SecuritySettingsSection() {
       {draft && saved && (
         <form className="security-settings-form" onSubmit={submit}>
           <label htmlFor="sec-min-length">Minimum password length (8–128)</label>
-          <input id="sec-min-length" type="number" min={8} max={128} value={draft.password_min_length}
+          <input disabled={!canUpdate} id="sec-min-length" type="number" min={8} max={128} value={draft.password_min_length}
             onChange={(e) => edit("password_min_length", Number(e.target.value))} />
           <label htmlFor="sec-history">Password history (0–24, 0 turns it off)</label>
-          <input id="sec-history" type="number" min={0} max={24} value={draft.password_history}
+          <input disabled={!canUpdate} id="sec-history" type="number" min={0} max={24} value={draft.password_history}
             onChange={(e) => edit("password_history", Number(e.target.value))} />
           <label htmlFor="sec-attacker">Attacker</label>
-          <select id="sec-attacker" value={draft.password_attacker}
+          <select disabled={!canUpdate} id="sec-attacker" value={draft.password_attacker}
             onChange={(e) => edit("password_attacker", e.target.value)}>
             {ATTACKERS.map((a) => (
               <option key={a.name} value={a.name}>{`${a.name} (${a.rate})`}</option>
             ))}
           </select>
           <label htmlFor="sec-crack-time">Crack time</label>
-          <input id="sec-crack-time" value={draft.password_crack_time}
+          <input disabled={!canUpdate} id="sec-crack-time" value={draft.password_crack_time}
             onChange={(e) => edit("password_crack_time", e.target.value)} />
           <label htmlFor="sec-idle">Session idle timeout (5m–30d)</label>
-          <input id="sec-idle" value={draft.session_idle_timeout}
+          <input disabled={!canUpdate} id="sec-idle" value={draft.session_idle_timeout}
             onChange={(e) => edit("session_idle_timeout", e.target.value)} />
           <label htmlFor="sec-lifetime">Session max lifetime (idle timeout–365d)</label>
-          <input id="sec-lifetime" value={draft.session_max_lifetime}
+          <input disabled={!canUpdate} id="sec-lifetime" value={draft.session_max_lifetime}
             onChange={(e) => edit("session_max_lifetime", e.target.value)} />
           <span>Required guesses</span>
           <span data-testid="required-guesses">
             10<sup>{saved.password_required_log10.toFixed(1)}</sup>
           </span>
-          <div className="form-actions-inline">
-            <button type="submit" disabled={busy}>Save security settings</button>
-          </div>
+          {canUpdate && (
+            <div className="form-actions-inline">
+              <button type="submit" disabled={busy}>Save security settings</button>
+            </div>
+          )}
         </form>
       )}
       {error && <p className="error-text" role="alert">{error}</p>}
