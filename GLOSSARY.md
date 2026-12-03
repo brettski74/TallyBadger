@@ -2,6 +2,11 @@
 
 Double-entry bookkeeping for a small rental-property portfolio, run by its owner on their own hardware.
 
+## Development
+
+**Smart Zone**:
+The first 40% of the total context window available to a model. Assume 400k tokens for common models available today with a 1M token context window.
+
 ## Operations
 
 **Instance**:
