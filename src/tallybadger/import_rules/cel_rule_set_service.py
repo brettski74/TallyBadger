@@ -9,7 +9,7 @@ from typing import Any
 from psycopg import errors
 from psycopg.rows import dict_row
 
-from tallybadger.audit import Actor, acting_as
+from tallybadger.audit import ActsAs, Audited, audit_columns_sql
 from tallybadger.db import get_connection
 from tallybadger.import_rules.cel_models import CelRuleSet
 from tallybadger.import_rules.cel_rule_set_validation import validate_cel_rule_set
@@ -36,14 +36,14 @@ class CelRuleSetStored:
         rule_set: CelRuleSet,
         created_at: datetime,
         updated_at: datetime,
-        audit: dict[str, str | None] | None = None,
+        audit: Audited | None = None,
     ) -> None:
         self.id = id
         self.name = name
         self.rule_set = rule_set
         self.created_at = created_at
         self.updated_at = updated_at
-        self.audit = audit or {}
+        self.audit = audit or Audited()
 
 
 class CelRuleSetListItem:
@@ -65,21 +65,17 @@ def _row_to_stored(row: dict[str, Any]) -> CelRuleSetStored:
         rule_set=CelRuleSet.model_validate(definition),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
-        audit={c: row[c] for c in ("created_by", "created_via", "updated_by", "updated_via")},
+        audit=Audited.model_validate(row),
     )
 
 
-class CelRuleSetService:
+class CelRuleSetService(ActsAs):
     def __init__(
         self,
         connection_factory: Callable[[], AbstractContextManager] = get_connection,
     ) -> None:
         self._connection_factory = connection_factory
 
-
-    def acting_as(self, actor: Actor) -> "CelRuleSetService":
-        """This service with its writes attributed to ``actor``."""
-        return acting_as(self, actor, "_connection_factory")
     def list_rule_sets(self) -> list[CelRuleSetListItem]:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -100,8 +96,8 @@ class CelRuleSetService:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """
-                    SELECT id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                    f"""
+                    SELECT id, name, definition, {audit_columns_sql()}
                     FROM cel_rule_sets
                     WHERE id = %s
                     """,
@@ -123,10 +119,10 @@ class CelRuleSetService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             INSERT INTO cel_rule_sets (name, definition)
                             VALUES (%s, %s::jsonb)
-                            RETURNING id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                            RETURNING id, name, definition, {audit_columns_sql()}
                             """,
                             (clean, json.dumps(payload)),
                         )
@@ -162,14 +158,14 @@ class CelRuleSetService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             UPDATE cel_rule_sets
                             SET
                               name = COALESCE(%s, name),
                               definition = COALESCE(%s::jsonb, definition),
                               updated_at = NOW()
                             WHERE id = %s
-                            RETURNING id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                            RETURNING id, name, definition, {audit_columns_sql()}
                             """,
                             (clean_name, definition_json, rule_set_id),
                         )

@@ -81,7 +81,7 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `api-keys` | create | your own keys; everyone's also needs `users:manage` |
 | `security-settings` | read, update | |
 
-Each User has exactly one Role. Four are built in, seeded by migration `038_roles_and_permissions`, and can't be edited or deleted (409 `Built-in Role Viewer can't be edited or deleted.`):
+Each User has exactly one Role. Four are built in, seeded by migration `038_roles_and_permissions`, and can't be edited or deleted (409 `Built-in Role 'Viewer' can't be edited or deleted.`):
 
 | Role | Permissions |
 | --- | --- |
@@ -101,7 +101,7 @@ Users who existed before Roles became Administrators; `tbad create-admin` and th
 | `PATCH /roles/{id}` | `{"name"?, "permissions"?}` renames it and/or replaces its Permissions |
 | `DELETE /roles/{id}` | Deletes it; 204. While Users hold it, 409 `Role Accountant is still assigned to Users bea, cara.` |
 
-A Role name is 1–64 characters and unique (409 `Role Viewer already exists.`); an unknown Permission answers 422 `Unknown permission accounts:fly.`. The log records each Role created, updated and deleted, and each User's Role change, with who did it.
+A Role name is 1–64 characters and unique (409 `Role 'Viewer' already exists.`); an unknown Permission answers 422 `Unknown permission accounts:fly.`. The log records each Role created, updated and deleted, and each User's Role change, with who did it.
 
 ## Password policy
 
@@ -151,7 +151,7 @@ An API key acts for its User with **key Permissions ∩ the User's current Role*
 
 | Route (all `api-keys:create`) | Effect |
 | --- | --- |
-| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named phone.` |
+| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named 'phone'.` |
 | `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at` and the [audit fields](#audit-attribution)), never a secret. `?all=true` lists every User's and also needs `users:manage` |
 | `DELETE /api-keys/{id}` | Revokes your key, or anyone's with `users:manage` (otherwise 403); 204, and revoking again changes nothing. The System API key answers 409 |
 

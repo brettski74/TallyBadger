@@ -13,7 +13,7 @@ import copy
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, Self, TypeVar
 
 from pydantic import BaseModel
 
@@ -71,6 +71,18 @@ def acting_as(service: S, actor: Actor, attribute: str = "_connection_factory") 
     bound = copy.copy(service)
     setattr(bound, attribute, acting_connections(getattr(service, attribute), actor))
     return bound
+
+
+class ActsAs:
+    """Mixin for services: ``acting_as(actor)`` is a copy whose writes are attributed to ``actor``.
+
+    The service keeps its connection factory in ``_connection_attribute`` (``_connection_factory``).
+    """
+
+    _connection_attribute = "_connection_factory"
+
+    def acting_as(self, actor: Actor) -> Self:
+        return acting_as(self, actor, self._connection_attribute)
 
 
 class Audited(BaseModel):

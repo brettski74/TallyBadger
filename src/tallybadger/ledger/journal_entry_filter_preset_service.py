@@ -11,7 +11,7 @@ from typing import Any
 from psycopg import errors
 from psycopg.rows import dict_row
 
-from tallybadger.audit import AUDIT_COLUMNS, Actor, acting_as
+from tallybadger.audit import AUDIT_COLUMNS, ActsAs, audit_columns_sql
 from tallybadger.db import get_connection
 from tallybadger.ledger.models import (
     JournalEntryFilterPresetDefinition,
@@ -39,23 +39,19 @@ def _row_to_out(row: dict[str, Any]) -> JournalEntryFilterPresetOut:
     )
 
 
-class JournalEntryFilterPresetService:
+class JournalEntryFilterPresetService(ActsAs):
     def __init__(
         self,
         connection_factory: Callable[[], AbstractContextManager] = get_connection,
     ) -> None:
         self._connection_factory = connection_factory
 
-
-    def acting_as(self, actor: Actor) -> "JournalEntryFilterPresetService":
-        """This service with its writes attributed to ``actor``."""
-        return acting_as(self, actor, "_connection_factory")
     def list_presets(self) -> list[JournalEntryFilterPresetOut]:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """
-                    SELECT id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                    f"""
+                    SELECT id, name, definition, {audit_columns_sql()}
                     FROM journal_entry_filter_presets
                     ORDER BY name ASC
                     """
@@ -67,8 +63,8 @@ class JournalEntryFilterPresetService:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """
-                    SELECT id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                    f"""
+                    SELECT id, name, definition, {audit_columns_sql()}
                     FROM journal_entry_filter_presets
                     WHERE id = %s
                     """,
@@ -96,10 +92,10 @@ class JournalEntryFilterPresetService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             INSERT INTO journal_entry_filter_presets (name, definition)
                             VALUES (%s, %s::jsonb)
-                            RETURNING id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                            RETURNING id, name, definition, {audit_columns_sql()}
                             """,
                             (clean, json.dumps(payload)),
                         )
@@ -138,14 +134,14 @@ class JournalEntryFilterPresetService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             UPDATE journal_entry_filter_presets
                             SET
                               name = COALESCE(%s, name),
                               definition = COALESCE(%s::jsonb, definition),
                               updated_at = NOW()
                             WHERE id = %s
-                            RETURNING id, name, definition, created_by, created_via, created_at, updated_by, updated_via, updated_at
+                            RETURNING id, name, definition, {audit_columns_sql()}
                             """,
                             (clean_name, definition_json, preset_id),
                         )

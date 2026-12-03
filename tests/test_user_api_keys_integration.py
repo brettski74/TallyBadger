@@ -80,13 +80,13 @@ def test_names_are_unique_per_user(api_key_auth: AuthService, signed_in) -> None
     with signed_in("alice") as alice, signed_in("bob") as bob:
         create(alice, "phone", ["accounts:read"])
         r = alice.post("/api-keys", json={"name": " phone ", "permissions": ["accounts:read"]})
-        assert r.status_code == 409 and r.json()["detail"] == "You already have an API key named phone."
+        assert r.status_code == 409 and r.json()["detail"] == "You already have an API key named 'phone'."
         create(bob, "phone", ["accounts:read"])
 
 
 @pytest.mark.parametrize("body,detail", [
     ({"name": "", "permissions": ["accounts:read"]}, "API key name must be 1-100 characters (got 0)."),
-    ({"name": "k", "permissions": []}, "API key k needs at least one permission."),
+    ({"name": "k", "permissions": []}, "API key 'k' needs at least one permission."),
     ({"name": "k", "permissions": ["accounts:fly"]}, "Unknown permission accounts:fly."),
     ({"name": "k", "permissions": ["accounts:read", "users:manage"]},
      "API key k can't have permissions your Role lacks: users:manage."),

@@ -127,9 +127,9 @@ def test_built_in_roles_have_exactly_their_permissions(admin: TestClient) -> Non
 def test_built_in_roles_cannot_be_edited_or_deleted(admin: TestClient, name: str) -> None:
     rid = role_id(admin, name)
     r = admin.patch(f"/roles/{rid}", headers=ORIGIN, json={"permissions": ["accounts:read"]})
-    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name} can't be edited or deleted.")
+    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name!r} can't be edited or deleted.")
     r = admin.delete(f"/roles/{rid}", headers=ORIGIN)
-    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name} can't be edited or deleted.")
+    assert (r.status_code, r.json()["detail"]) == (409, f"Built-in Role {name!r} can't be edited or deleted.")
 
 
 def test_custom_roles_can_be_created_and_edited(admin: TestClient) -> None:
@@ -145,7 +145,7 @@ def test_custom_roles_can_be_created_and_edited(admin: TestClient) -> None:
 
 
 @pytest.mark.parametrize("body,status,message", [
-    ({"name": "Viewer", "permissions": []}, 409, "Role Viewer already exists."),
+    ({"name": "Viewer", "permissions": []}, 409, "Role 'Viewer' already exists."),
     ({"name": "  ", "permissions": []}, 422, "Role name must be 1-64 characters (got 0)."),
     ({"name": "Odd", "permissions": ["accounts:fly"]}, 422, "Unknown permission accounts:fly."),
 ])
