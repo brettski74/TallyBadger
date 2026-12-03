@@ -27,6 +27,7 @@ import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./Regis
 import { AccountStatementReportDialog } from "./AccountStatementReportDialog";
 import { AccountStatementSettingsDialog } from "./AccountStatementSettingsDialog";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { AuditLine } from "./AuditLine";
 import { useCan } from "../auth/permissions";
 
 const ACCOUNT_TYPES: AccountType[] = ["asset", "liability", "equity", "revenue", "expense", "suspense"];
@@ -620,16 +621,10 @@ export function AccountsSection({
                         </div>
                       </td>
                     </tr>
-                    <tr
-                      className={
-                        editError
-                          ? "accounts-inline-feedback-row"
-                          : "accounts-inline-feedback-row accounts-inline-feedback-row--empty"
-                      }
-                      aria-hidden={!editError}
-                    >
+                    <tr className="accounts-inline-feedback-row">
                       <td colSpan={4}>
                         <div className="accounts-inline-feedback-cell">
+                          <AuditLine record={account} />
                           {editError ? (
                             <p className="error" role="alert">
                               {editError}

@@ -220,6 +220,10 @@ Change these, and the Session idle timeout and maximum lifetime, under
 followed by `s`, `m`, `h`, `d` or `y` (a year is 365.24219 days). The UI shows
 live feedback, with zxcvbn's warning and suggestions, as a new password is typed.
 
+### Who changed what
+
+Each record remembers who created and last updated it, and through which API key if one was used; changes made by the app itself, and everything from before Users existed, show as `system`. The journal entry and attachments dialogs and the cheque, account and party edit forms show it as `Created by X[ via K] on D · Updated by …`. Snapshots carry it across Instances unchanged. Details: [docs/authentication.md](docs/authentication.md#audit-attribution).
+
 ### Configure an Instance
 
 The installer runs on Linux with Docker, the Docker Compose plugin, curl, and

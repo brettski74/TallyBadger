@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from tallybadger.auth.access import (
     SESSION_COOKIE,
+    acting_auth_service,
     public,
     refuse_cross_origin,
     signed_in_password_due,
@@ -113,7 +114,7 @@ def me(user: SignedInUser = Depends(signed_in_password_due)) -> dict:
 def change_password(
     body: PasswordChangeRequest,
     user: SignedInUser = Depends(signed_in_password_due),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     try:
         return auth.change_own_password(user, body.current_password, body.new_password).identity()

@@ -1,3 +1,4 @@
+from functools import lru_cache
 """Persisted CSV import template CRUD (#38)."""
 
 from datetime import datetime
@@ -6,7 +7,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 
-from tallybadger.auth.access import needs
+from tallybadger.audit import Actor, Audited
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.import_templates.models import ImportTemplateColumn
 from tallybadger.import_templates.service import (
     ImportTemplateConflictError,
@@ -19,8 +21,13 @@ from tallybadger.import_templates.service import (
 router = APIRouter(prefix="", tags=["import-templates"])
 
 
-def get_import_template_service() -> ImportTemplateService:
+@lru_cache
+def _import_template_service() -> ImportTemplateService:
     return ImportTemplateService()
+
+
+def get_import_template_service(actor: Actor = Depends(request_actor)) -> ImportTemplateService:
+    return _import_template_service().acting_as(actor)
 
 
 class ImportTemplateSummaryOut(BaseModel):
@@ -32,7 +39,7 @@ class ImportTemplateSummaryOut(BaseModel):
 ImportNormalBalance = Literal["debit", "credit"]
 
 
-class ImportTemplateOut(BaseModel):
+class ImportTemplateOut(Audited):
     id: int
     name: str
     has_header_row: bool
@@ -56,6 +63,7 @@ def _to_out(row: ImportTemplateStored) -> ImportTemplateOut:
         default_import_normal_balance=bal if bal in ("debit", "credit") else None,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        **row.audit,
     )
 
 

@@ -46,6 +46,7 @@ import { JournalFilterMultiDropdown } from "./JournalFilterMultiDropdown";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { SubtypeCombobox } from "./SubtypeCombobox";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { AuditLine } from "./AuditLine";
 import { useCan } from "../auth/permissions";
 
 const PARTY_ROLES: PartyRole[] = ["customer", "vendor", "both", "other"];
@@ -1073,6 +1074,7 @@ export function PartiesSection({ accounts, onPartyCreated, onPartyUpdated }: Par
           </div>
           <form ref={editFormRef} onSubmit={(e) => void handleEditSave(e)}>
             {renderPartyFields("edit")}
+            <AuditLine record={editingParty} />
             <div className="dialog-actions">
               <button type="button" className="button-secondary" onClick={closeEditDialog}>
                 Cancel

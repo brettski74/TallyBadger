@@ -1,8 +1,9 @@
+import type { AuditFields } from "./audit";
 import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
-export interface JournalEntryAttachmentOut {
+export interface JournalEntryAttachmentOut extends AuditFields {
   id: number;
   summary: string;
   external_reference: string | null;

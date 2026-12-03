@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
-from tallybadger.auth.access import needs, requires
+from tallybadger.auth.access import acting_auth_service, needs, requires
 from tallybadger.auth.permissions import UnknownPermissionError, catalogue
 from tallybadger.auth.service import (
     AuthService,
@@ -18,7 +18,6 @@ from tallybadger.auth.service import (
     RoleNameError,
     RoleNotFoundError,
     SignedInUser,
-    get_auth_service,
 )
 
 router = APIRouter(tags=["roles"])
@@ -30,7 +29,7 @@ def list_permissions() -> list[dict]:
 
 
 @router.get("/roles", dependencies=needs("roles:manage"))
-def list_roles(auth: AuthService = Depends(get_auth_service)) -> list[dict]:
+def list_roles(auth: AuthService = Depends(acting_auth_service)) -> list[dict]:
     return auth.list_roles()
 
 
@@ -43,7 +42,7 @@ class RoleCreateRequest(BaseModel):
 def create_role(
     body: RoleCreateRequest,
     user: SignedInUser = Depends(requires("roles:manage")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     with _role_errors():
         return auth.create_role(body.name, body.permissions, by=user.username)
@@ -59,7 +58,7 @@ def update_role(
     role_id: int,
     body: RoleUpdateRequest,
     user: SignedInUser = Depends(requires("roles:manage")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     with _role_errors():
         return auth.update_role(role_id, name=body.name, permissions=body.permissions, by=user.username)
@@ -69,7 +68,7 @@ def update_role(
 def delete_role(
     role_id: int,
     user: SignedInUser = Depends(requires("roles:manage")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> Response:
     with _role_errors():
         auth.delete_role(role_id, by=user.username)

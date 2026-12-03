@@ -15,7 +15,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
-from tallybadger.auth.access import needs
+from tallybadger.audit import Actor
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.import_dates import parse_import_date_string, parse_import_datetime_string
 from tallybadger.import_rules.cel_engine import evaluate_cel
 from tallybadger.import_rules.cel_models import CelDebugEvent
@@ -55,12 +56,12 @@ router = APIRouter(prefix="", tags=["import-csv"])
 _CURRENCY_PREFIX_RE = re.compile(r"^[^\d+\-(]+")
 
 
-def get_ledger_service() -> LedgerService:
-    return LedgerService()
+def get_ledger_service(actor: Actor = Depends(request_actor)) -> LedgerService:
+    return LedgerService().acting_as(actor)
 
 
-def get_cel_rule_set_service() -> CelRuleSetService:
-    return CelRuleSetService()
+def get_cel_rule_set_service(actor: Actor = Depends(request_actor)) -> CelRuleSetService:
+    return CelRuleSetService().acting_as(actor)
 
 
 ImportNormalBalance = Literal["debit", "credit"]

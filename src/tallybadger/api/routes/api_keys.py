@@ -11,7 +11,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
-from tallybadger.auth.access import requires
+from tallybadger.auth.access import acting_auth_service, requires
 from tallybadger.auth.permissions import UnknownPermissionError
 from tallybadger.auth.service import (
     ApiKeyAccessError,
@@ -21,7 +21,6 @@ from tallybadger.auth.service import (
     AuthService,
     SignedInUser,
     SystemApiKeyError,
-    get_auth_service,
 )
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
@@ -37,7 +36,7 @@ class ApiKeyCreateRequest(BaseModel):
 def create_api_key(
     body: ApiKeyCreateRequest,
     user: SignedInUser = Depends(requires("api-keys:create")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     """The response carries ``secret`` this once; only its SHA-256 is stored."""
     try:
@@ -52,7 +51,7 @@ def create_api_key(
 def list_api_keys(
     all: bool = False,
     user: SignedInUser = Depends(requires("api-keys:create")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> list[dict]:
     if all and "users:manage" not in user.permissions:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission users:manage.")
@@ -63,7 +62,7 @@ def list_api_keys(
 def revoke_api_key(
     key_id: int,
     user: SignedInUser = Depends(requires("api-keys:create")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> Response:
     try:
         auth.revoke_api_key(key_id, user)

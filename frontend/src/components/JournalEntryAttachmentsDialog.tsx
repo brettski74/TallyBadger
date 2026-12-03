@@ -15,6 +15,7 @@ import {
 } from "../api/journalEntryAttachments";
 import { getLedgerSettings } from "../api/settlements";
 import { ScanDialog } from "./ScanDialog";
+import { AuditLine } from "./AuditLine";
 import { useCan } from "../auth/permissions";
 
 const UNLINK_CONFIRM =
@@ -427,6 +428,7 @@ export function JournalEntryAttachmentsDialog({ entryId, onDismiss }: JournalEnt
                         {att.external_reference && (
                           <span className="muted attachments-external-ref">Ref: {att.external_reference}</span>
                         )}
+                        <AuditLine record={att} />
                       </td>
                       <td>
                         <div className="attachments-row-actions">

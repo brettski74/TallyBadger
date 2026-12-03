@@ -1839,3 +1839,41 @@ def test_backup_import_raw_body_integrity_failure_rolls_back(
         assert after == before
     finally:
         core_config.get_settings.cache_clear()
+
+
+def test_complete_round_trip_preserves_archive_audit_attribution(
+    integration_db_url: str,
+    ledger_service: LedgerService,
+) -> None:
+    from tallybadger.audit import AUDIT_COLUMNS, Actor, stamp_connection
+
+    _seed_minimal_ledger(ledger_service)
+    with connect(integration_db_url, row_factory=dict_row) as conn:
+        stamp_connection(conn, Actor("alice", "phone"))
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO accounts (name, type) VALUES ('Audited cash', 'asset')")
+            cur.execute("UPDATE journal_entries SET summary = summary || ' (edited)'")
+        conn.commit()
+
+    columns = ", ".join(AUDIT_COLUMNS)
+    query_accounts = f"SELECT name, {columns} FROM accounts ORDER BY name"
+    query_entries = f"SELECT id, {columns} FROM journal_entries ORDER BY id"
+    with connect(integration_db_url, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(query_accounts)
+            accounts_before = cur.fetchall()
+            cur.execute(query_entries)
+            entries_before = cur.fetchall()
+        archive = export_complete_snapshot(conn)
+
+    assert {"alice"} <= {row["created_by"] for row in accounts_before}
+    assert {(row["updated_by"], row["updated_via"]) for row in entries_before} == {("alice", "phone")}
+
+    _truncate_all_data(integration_db_url)
+    with connect(integration_db_url, row_factory=dict_row) as conn:
+        import_complete_snapshot(conn, archive)
+        with conn.cursor() as cur:
+            cur.execute(query_accounts)
+            assert cur.fetchall() == accounts_before
+            cur.execute(query_entries)
+            assert cur.fetchall() == entries_before

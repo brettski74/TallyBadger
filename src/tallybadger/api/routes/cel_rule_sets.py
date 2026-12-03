@@ -1,3 +1,4 @@
+from functools import lru_cache
 """Persisted CEL rule set CRUD (#37)."""
 
 from datetime import datetime
@@ -6,7 +7,8 @@ from typing import Annotated, Self
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 
-from tallybadger.auth.access import needs
+from tallybadger.audit import Actor, Audited
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.import_rules.cel_models import CelRuleSet
 from tallybadger.import_rules.cel_rule_set_service import (
     CelRuleSetConflictError,
@@ -19,8 +21,13 @@ from tallybadger.import_rules.cel_rule_set_validation import CelRuleSetValidatio
 router = APIRouter(prefix="", tags=["import-rules-cel"])
 
 
-def get_cel_rule_set_service() -> CelRuleSetService:
+@lru_cache
+def _cel_rule_set_service() -> CelRuleSetService:
     return CelRuleSetService()
+
+
+def get_cel_rule_set_service(actor: Actor = Depends(request_actor)) -> CelRuleSetService:
+    return _cel_rule_set_service().acting_as(actor)
 
 
 class CelRuleSetSummaryOut(BaseModel):
@@ -29,7 +36,7 @@ class CelRuleSetSummaryOut(BaseModel):
     updated_at: datetime
 
 
-class CelRuleSetStoredOut(BaseModel):
+class CelRuleSetStoredOut(Audited):
     id: int
     name: str
     rule_set: CelRuleSet
@@ -44,6 +51,7 @@ def _to_stored_out(row: CelRuleSetStored) -> CelRuleSetStoredOut:
         rule_set=row.rule_set,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        **row.audit,
     )
 
 
