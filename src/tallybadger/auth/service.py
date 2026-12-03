@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
+from tallybadger.auth.api_keys import ApiKeySecretError, parse_secret
 from tallybadger.auth.passwords import (
     check_password_policy,
     hash_password,
@@ -26,6 +27,8 @@ from tallybadger.db import get_connection
 logger = logging.getLogger("tallybadger.auth")
 
 SYSTEM_USERNAME = "system"
+SYSTEM_KEY_NAME = "System API key"
+SYSTEM_KEY_PERMISSIONS = ("backup:export",)
 IDLE_TIMEOUT = timedelta(hours=8)
 ABSOLUTE_TIMEOUT = timedelta(days=7)
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
@@ -71,6 +74,8 @@ class SignedInUser:
     username: str
     must_change_password: bool
     session_token_hash: bytes | None = None
+    api_key_permissions: frozenset[str] | None = None
+    """Set when the request carried an API key instead of a Session cookie."""
 
     def identity(self) -> dict:
         """The /auth/me and /auth/login response; Roles arrive in #331."""
@@ -285,6 +290,64 @@ class AuthService:
             )
         logger.info("User %s changed their password", user.username)
         return SignedInUser(user.user_id, user.username, False, user.session_token_hash)
+
+    def user_for_api_key(self, secret: str) -> SignedInUser | None:
+        """The User behind a live API key; None when malformed, unknown, revoked or expired."""
+        try:
+            key = parse_secret(secret)
+        except ApiKeySecretError:
+            return None
+        now = self._clock()
+        with self._connect() as conn:
+            row = _dict(conn.execute(
+                """
+                SELECT k.id AS key_row, k.secret_hash, k.permissions, k.last_used_at,
+                       u.id, u.username
+                FROM api_keys k JOIN users u ON u.id = k.user_id
+                WHERE k.key_id = %s AND k.revoked_at IS NULL
+                  AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
+                """,
+                (key.key_id, now),
+            ).fetchone(), ("key_row", "secret_hash", "permissions", "last_used_at", "id", "username"))
+            if row is None or not key.matches(row["secret_hash"]):
+                return None
+            if row["last_used_at"] is None or now - row["last_used_at"] >= LAST_SEEN_RESOLUTION:
+                conn.execute("UPDATE api_keys SET last_used_at = %s WHERE id = %s",
+                             (now, row["key_row"]))
+        return SignedInUser(row["id"], row["username"], False,
+                            api_key_permissions=frozenset(row["permissions"]))
+
+    def ensure_system_key(self, secret: str) -> None:
+        """Make ``secret`` the one live System API key; revoke every other System key.
+
+        The Instance .env is the source of truth (ADR-0005), so this runs at startup.
+        """
+        key = parse_secret(secret)
+        now = self._clock()
+        with self._connect() as conn:
+            system_id = _first(conn.execute(
+                "SELECT id FROM users WHERE username = %s", (SYSTEM_USERNAME,)
+            ).fetchone())
+            revoked = conn.execute(
+                """
+                UPDATE api_keys SET revoked_at = %s
+                WHERE is_system AND revoked_at IS NULL AND key_id <> %s
+                """,
+                (now, key.key_id),
+            ).rowcount
+            conn.execute(
+                """
+                INSERT INTO api_keys (key_id, user_id, name, secret_hash, permissions, is_system)
+                VALUES (%s, %s, %s, %s, %s, TRUE)
+                ON CONFLICT (key_id) DO UPDATE SET
+                  user_id = EXCLUDED.user_id, name = EXCLUDED.name,
+                  secret_hash = EXCLUDED.secret_hash, permissions = EXCLUDED.permissions,
+                  is_system = TRUE, expires_at = NULL, revoked_at = NULL
+                """,
+                (key.key_id, system_id, SYSTEM_KEY_NAME, key.hash, list(SYSTEM_KEY_PERMISSIONS)),
+            )
+        if revoked:
+            logger.info("Revoked %d stale System API key(s)", revoked)
 
     def _user_id(self, conn: Connection, username: str) -> int:
         name = username.strip().lower()

@@ -1,7 +1,9 @@
 """FastAPI application entrypoint."""
 
 import argparse
-from collections.abc import Sequence
+import logging
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -10,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from tallybadger import __version__, tls
 from tallybadger.api.routes import (
@@ -33,10 +36,16 @@ from tallybadger.auth.access import (
     REQUIRE_PUBLIC,
     REQUIRE_SIGNED_IN,
     AccessRefused,
+    InvalidApiKey,
     SignInRequired,
 )
+from tallybadger.auth.api_keys import ApiKeySecretError
+from tallybadger.auth.service import get_auth_service
 from tallybadger.core.config import get_settings
 from tallybadger.core.forwarded import ForwardedByOneProxy
+
+logger = logging.getLogger(__name__)
+
 
 def root() -> dict[str, str]:
     return {
@@ -45,8 +54,23 @@ def root() -> dict[str, str]:
     }
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    secret = get_settings().service_api_key
+    if secret:
+        auth_service = app.dependency_overrides.get(get_auth_service, get_auth_service)()
+        try:
+            await run_in_threadpool(auth_service.ensure_system_key, secret)
+        except ApiKeySecretError as exc:
+            logger.error("TALLYBADGER_SERVICE_API_KEY is unusable: %s", exc)
+    else:
+        logger.warning("TALLYBADGER_SERVICE_API_KEY is not set; the backup service cannot sign in.")
+    yield
+
+
 def create_app(ui_dir: Path | None = None) -> FastAPI:
     app = FastAPI(
+        lifespan=_lifespan,
         title="TallyBadger",
         description="Double-entry accounting API for small rental portfolios.",
         version=__version__,
@@ -67,7 +91,7 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
     )
 
     app.include_router(auth.router)
-    app.include_router(backup.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(backup.router)
     app.include_router(cheques.router, dependencies=REQUIRE_SIGNED_IN)
     app.include_router(cheque_register_filter_presets.router, dependencies=REQUIRE_SIGNED_IN)
     app.include_router(date_range.router, dependencies=REQUIRE_SIGNED_IN)
@@ -86,6 +110,13 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
     def _sign_in_required(_: Request, exc: SignInRequired) -> JSONResponse:
         return JSONResponse(
             {"detail": "Sign in required.", "users_exist": exc.users_exist}, status_code=401,
+        )
+
+    @app.exception_handler(InvalidApiKey)
+    def _invalid_api_key(_: Request, __: InvalidApiKey) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "Invalid API key: unknown, revoked or expired."}, status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     @app.exception_handler(AccessRefused)

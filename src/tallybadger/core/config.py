@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     base_port: int = Field(default=9080, ge=1, le=65526)
     database_url: str = ""
+    service_api_key: str = ""
     frontend_host: str = "127.0.0.1"
     cors_allowed_origins: list[str] = []
     scan_backend: ScanBackendKind = "stub"

@@ -236,6 +236,7 @@ they were deliberately stopped.
 | `tbad logs [-f] [app\|db\|backup]` | Show recent logs for all services or one |
 | `tbad install` | Re-apply `.env` and start the Instance |
 | `tbad backup` | Take a `complete` Snapshot now |
+| `tbad rotate-service-key` | Replace the backup service's System API key, then recreate `app` and `backup` |
 | `tbad reset-uat [snapshot]` | Replace a UAT Instance's books with a Snapshot |
 | `tbad upgrade <tag>` | Snapshot, then move the Instance to another image tag |
 | `tbad install-cert [--force] <cert.pem> <key.pem>` | Check and install a certificate, then restart `app` |
@@ -287,7 +288,10 @@ attachments and can be loaded into newer Releases.
   `03:00` local time), and deletes `tallybadger-complete-*.tar.gz` Snapshots
   older than `TALLYBADGER_BACKUP_RETENTION_DAYS` (default `30`). Expired files
   are only pruned after the new Snapshot succeeds; unrelated files in the
-  directory are left untouched.
+  directory are left untouched. The service signs in with the System API key,
+  `TALLYBADGER_SERVICE_API_KEY` in `.env`, which `tbad` generates; run
+  `tbad rotate-service-key` to replace it (see
+  [docs/authentication.md](docs/authentication.md#api-keys)).
 - **Manual backup:** Take an on-demand `complete` Snapshot at any time (for
   example, before risky changes):
 

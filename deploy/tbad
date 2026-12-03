@@ -23,7 +23,7 @@ env_file="$bundle_dir/.env"
 tbad_path="$HOME/.local/bin/tbad"
 
 usage() {
-    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed|create-admin [--username NAME]|reset-password <username>}" >&2
+    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed|create-admin [--username NAME]|reset-password <username>|rotate-service-key}" >&2
     exit 2
 }
 
@@ -32,7 +32,7 @@ compose() (
     unset TALLYBADGER_PORT TALLYBADGER_FRONTEND_PORT TALLYBADGER_DB_PORT
     unset TALLYBADGER_DB_PASSWORD TALLYBADGER_INSTANCE_NAME TALLYBADGER_INSTANCE_KIND TZ
     unset TALLYBADGER_BACKUP_DIR TALLYBADGER_BACKUP_RETENTION_DAYS TALLYBADGER_BACKUP_TIME
-    unset TALLYBADGER_TLS TALLYBADGER_TLS_SANS
+    unset TALLYBADGER_TLS TALLYBADGER_TLS_SANS TALLYBADGER_SERVICE_API_KEY
     if [ "$tls_mode" = proxy ]; then
         TALLYBADGER_PUBLISH_APP="127.0.0.1:$base"
     else
@@ -229,6 +229,30 @@ refresh_deploy_files() (
     mv -f -- "$stage/tbad.installed" "$tbad_path"
 )
 
+# The System API key the backup service sends as a Bearer token: tb_<key id>_<base64url of 32 bytes>.
+new_service_key() {
+    key_id=$(od -An -v -N8 -tx1 /dev/urandom | tr -d '[:space:]')
+    random=$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr '+/' '-_' | tr -d '=[:space:]')
+    if [ "${#key_id}" -ne 16 ] || [ "${#random}" -ne 43 ]; then
+        echo "Could not generate a service API key." >&2
+        return 1
+    fi
+    printf 'tb_%s_%s\n' "$key_id" "$random"
+}
+
+ensure_service_key() {
+    has_setting TALLYBADGER_SERVICE_API_KEY && return 0
+    key=$(new_service_key) || exit 1
+    printf '\nTALLYBADGER_SERVICE_API_KEY=%s\n' "$key" >> "$env_file"
+}
+
+rotate_service_key() {
+    key=$(new_service_key) || return 1
+    set_setting TALLYBADGER_SERVICE_API_KEY "$key" || { echo "Could not write $env_file." >&2; return 1; }
+    compose up -d --wait --wait-timeout 120 --force-recreate app backup || return 1
+    echo "Service API key rotated; the previous key no longer works."
+}
+
 install() {
     chmod 600 "$env_file"
     if ! has_setting TALLYBADGER_DB_PASSWORD; then
@@ -254,6 +278,7 @@ install() {
 }
 
 up() {
+    ensure_service_key
     ensure_backup_dir
     mkdir -p "$bundle_dir/tls"
     compose up -d --wait --wait-timeout 120
@@ -434,6 +459,7 @@ upgrade() {
         exit 1
     fi
     printf '%s\n' "$snapshot_output"
+    ensure_service_key
     snapshot_name=$(printf '%s\n' "$snapshot_output" | sed -n 's/^Saved snapshot: //p' | head -n 1)
 
     if ! refresh_deploy_files "$new_image" ||
@@ -515,7 +541,7 @@ install_cert() {
 
 case "$#:${1-}" in
     1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat) ;;
-    [123]:logs|[1234]:install-cert|1:create-admin|3:create-admin|2:reset-password) ;;
+    [123]:logs|[1234]:install-cert|1:create-admin|3:create-admin|2:reset-password|1:rotate-service-key) ;;
     *) usage ;;
 esac
 
@@ -553,5 +579,6 @@ case "$cmd" in
     logs) logs "$@" ;;
     create-admin) create_admin "$@" ;;
     reset-password) reset_password "$@" ;;
+    rotate-service-key) rotate_service_key ;;
     *) "$cmd" "$@" ;;
 esac

@@ -26,6 +26,8 @@ DEFAULT_RETENTION_DAYS = 30
 DEFAULT_BACKUP_TIME = "03:00"
 CHUNK_SIZE = 64 * 1024
 
+SERVICE_API_KEY_ENV = "TALLYBADGER_SERVICE_API_KEY"
+
 
 class BackupRunnerError(Exception):
     """Raised when a backup export or configuration check fails."""
@@ -83,13 +85,24 @@ def take_snapshot(
     api_url: str,
     backup_dir: Path,
     *,
+    api_key: str | None,
     timeout: float = 300.0,
     now: datetime | None = None,
 ) -> Path:
-    """Stream a complete snapshot from the app API and atomically save it to backup_dir."""
+    """Stream a complete snapshot from the app API and atomically save it to backup_dir.
+
+    ``api_key`` is the System API key, sent as ``Authorization: Bearer``.
+    """
+    if not api_key:
+        raise BackupRunnerError(
+            f"no service API key: set {SERVICE_API_KEY_ENV} in the Instance .env "
+            "(tbad rotate-service-key creates one)"
+        )
     backup_dir.mkdir(parents=True, exist_ok=True)
     export_url = f"{api_url.rstrip('/')}/backup/export?export_type=complete"
-    request = Request(export_url, data=b"", method="POST")
+    request = Request(
+        export_url, data=b"", method="POST", headers={"Authorization": f"Bearer {api_key}"}
+    )
 
     tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tallybadger-backup-", suffix=".tmp", dir=backup_dir)
     tmp_path = Path(tmp_name)
@@ -169,11 +182,12 @@ def run_backup_once(
     backup_dir: Path,
     retention_days: int,
     *,
+    api_key: str | None,
     timeout: float = 300.0,
     now: datetime | None = None,
 ) -> tuple[Path, list[Path]]:
     """Take a complete snapshot, then prune expired snapshots only if export succeeded."""
-    created = take_snapshot(api_url, backup_dir, timeout=timeout, now=now)
+    created = take_snapshot(api_url, backup_dir, api_key=api_key, timeout=timeout, now=now)
     now_ts = now.timestamp() if now is not None else None
     pruned = prune_expired_snapshots(backup_dir, retention_days, now=now_ts, keep=created)
     return created, pruned
@@ -199,6 +213,7 @@ def run_daemon(
     retention_days: int,
     backup_time: tuple[int, int],
     *,
+    api_key: str | None,
     timeout: float = 300.0,
     stop_event: threading.Event | None = None,
     now_fn: Callable[[], datetime] | None = None,
@@ -213,6 +228,12 @@ def run_daemon(
         f"retention {retention_days} day(s).",
         flush=True,
     )
+    if not api_key:
+        print(
+            f"Warning: no service API key ({SERVICE_API_KEY_ENV}); scheduled backups will fail.",
+            file=sys.stderr,
+            flush=True,
+        )
     while not event.is_set():
         delay = seconds_until_next_run(get_now(), hour, minute)
         if event.wait(timeout=delay):
@@ -222,6 +243,7 @@ def run_daemon(
                 api_url,
                 backup_dir,
                 retention_days,
+                api_key=api_key,
                 timeout=timeout,
             )
             print(
@@ -253,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     api_url = os.environ.get("TALLYBADGER_BACKUP_API_URL", "").strip() or tls.internal_url("app")
+    api_key = os.environ.get(SERVICE_API_KEY_ENV, "").strip()
     backup_dir = Path(
         os.environ.get("TALLYBADGER_BACKUP_DIR", DEFAULT_BACKUP_DIR).strip() or DEFAULT_BACKUP_DIR
     )
@@ -272,7 +295,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "once":
         try:
-            created, pruned = run_backup_once(api_url, backup_dir, retention_days)
+            created, pruned = run_backup_once(
+                api_url, backup_dir, retention_days, api_key=api_key
+            )
         except BackupRunnerError as exc:
             print(str(exc), file=sys.stderr)
             return 1
@@ -291,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
 
     stop_event = threading.Event()
     _install_signal_handlers(stop_event)
-    run_daemon(api_url, backup_dir, retention_days, backup_time, stop_event=stop_event)
+    run_daemon(
+        api_url, backup_dir, retention_days, backup_time, api_key=api_key, stop_event=stop_event
+    )
     return 0
 
 
