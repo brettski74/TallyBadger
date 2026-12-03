@@ -40,6 +40,7 @@ class LoginRequest(BaseModel):
 
 class PasswordCheckRequest(BaseModel):
     password: str
+    username: str | None = None
 
 
 class PasswordCheckResult(BaseModel):
@@ -129,7 +130,8 @@ def check_password(
     auth: AuthService = Depends(get_auth_service),
 ) -> dict:
     """Live feedback on a new password: the same check every password write runs."""
-    result = auth.check_password(user.username, body.password)
+    target = (body.username or user.username).strip().lower()
+    result = auth.check_password(target, body.password, history=target == user.username)
     return {
         "acceptable": result.acceptable,
         "guesses_log10": result.guesses_log10,

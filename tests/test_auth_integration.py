@@ -283,6 +283,23 @@ def test_password_check_counts_history_and_is_open_to_a_user_who_must_change(aut
     assert r.json()["acceptable"] is False
 
 
+def test_password_check_for_another_user_judges_their_username_but_not_their_history(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    auth.create_user("beatrix", "violet tractor 9 orbits")
+    with client() as c:
+        login(c)
+        def check(password: str, username: str | None = None) -> bool:
+            body = {"password": password} | ({"username": username} if username else {})
+            r = c.post("/auth/password-check", headers=ORIGIN, json=body)
+            assert r.status_code == 200
+            return r.json()["acceptable"]
+
+        assert check("beatrix2026beatrix") is True
+        assert check("beatrix2026beatrix", "beatrix") is False
+        assert check("violet tractor 9 orbits", "beatrix") is True
+        assert check(PASSWORD, "alice") is False
+
+
 def test_password_check_needs_a_session(auth: AuthService) -> None:
     with client() as c:
         assert c.post("/auth/password-check", headers=ORIGIN, json={"password": "x"}).status_code == 401

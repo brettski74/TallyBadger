@@ -57,12 +57,13 @@ export async function updateSecuritySettings(changes: SecuritySettingsUpdate): P
 }
 
 /** The server's verdict on a candidate password, for live feedback while it is typed. */
-export async function checkPassword(password: string): Promise<PasswordCheck> {
+/** The policy verdict for the signed-in User, or for ``username`` (judged without their history). */
+export async function checkPassword(password: string, username?: string): Promise<PasswordCheck> {
   return json(
     await apiFetch(`${getApiBase()}/auth/password-check`, {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(username ? { password, username } : { password }),
     }),
   );
 }

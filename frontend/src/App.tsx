@@ -9,6 +9,7 @@ import { AccountsSection } from "./components/AccountsSection";
 import { JournalEntriesPanel } from "./components/JournalEntriesPanel";
 import { PartiesSection } from "./components/PartiesSection";
 import { ConfigurationSection } from "./components/ConfigurationSection";
+import { UsersSection } from "./components/UsersSection";
 import { SecuritySettingsSection } from "./components/SecuritySettingsSection";
 import { SettlementsSection } from "./components/SettlementsSection";
 import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
@@ -243,6 +244,7 @@ function App() {
         {tab === "configuration" && (
           <>
             <ConfigurationSection accounts={accounts} />
+            <UsersSection />
             <SecuritySettingsSection />
           </>
         )}

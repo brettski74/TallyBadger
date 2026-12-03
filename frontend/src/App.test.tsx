@@ -279,6 +279,7 @@ describe("App", () => {
           }),
           { status: 200 },
         ),
+      () => new Response(JSON.stringify([]), { status: 200 }),
     ]);
 
     render(<App />);
@@ -287,6 +288,7 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "Configuration" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Save configuration/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Security settings" })).toBeInTheDocument();
   });
 

@@ -5,7 +5,7 @@ import { checkPassword, type PasswordCheck } from "../api/security";
 const CHECK_DELAY_MS = 250;
 
 /** Live policy feedback for a new password: acceptable or not, how strong, and zxcvbn's hints. */
-export function PasswordFeedback({ password }: { password: string }) {
+export function PasswordFeedback({ password, username }: { password: string; username?: string }) {
   const [check, setCheck] = useState<PasswordCheck | null>(null);
 
   useEffect(() => {
@@ -13,7 +13,7 @@ export function PasswordFeedback({ password }: { password: string }) {
     if (!password) return undefined;
     let current = true;
     const timer = window.setTimeout(() => {
-      checkPassword(password)
+      checkPassword(password, username)
         .then((result) => {
           if (current) setCheck(result);
         })
@@ -23,7 +23,7 @@ export function PasswordFeedback({ password }: { password: string }) {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [password]);
+  }, [password, username]);
 
   if (!check) return null;
   return (

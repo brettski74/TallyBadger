@@ -52,6 +52,10 @@ class UserExistsError(ValueError):
     """A User with that username already exists."""
 
 
+class SystemUserError(ValueError):
+    """The System user can't be edited or disabled."""
+
+
 class WrongPasswordError(ValueError):
     """The current password given is wrong."""
 
@@ -108,12 +112,18 @@ class AuthService:
         logger.info("Security settings changed: %s", ", ".join(sorted(changes)) or "nothing")
         return settings
 
-    def check_password(self, username: str, password: str) -> PasswordCheck:
-        """The policy verdict and zxcvbn feedback for ``username`` choosing ``password``."""
+    def check_password(self, username: str, password: str, *, history: bool = True) -> PasswordCheck:
+        """The policy verdict and zxcvbn feedback for ``username`` choosing ``password``.
+
+        ``history=False`` skips the history rule, so checking another User's
+        password reveals nothing about the passwords they have used.
+        """
         with self._connect() as conn:
             settings = load_security_settings(conn)
-            user_id = _first(conn.execute("SELECT id FROM users WHERE username = %s",
-                                          (username.strip().lower(),)).fetchone())
+            user_id = None
+            if history:
+                user_id = _first(conn.execute("SELECT id FROM users WHERE username = %s",
+                                              (username.strip().lower(),)).fetchone())
             return self._check(conn, settings, user_id, username, password)
 
     def users_exist(self) -> bool:
@@ -124,7 +134,9 @@ class AuthService:
             ).fetchone()
         return bool(_first(row))
 
-    def create_user(self, username: str, password: str, *, must_change_password: bool = False) -> str:
+    def create_user(
+        self, username: str, password: str, *, must_change_password: bool = False, by: str | None = None,
+    ) -> str:
         name = normalize_username(username)
         if name == SYSTEM_USERNAME:
             raise UserExistsError(f"Username {SYSTEM_USERNAME!r} is reserved for the System user.")
@@ -147,16 +159,38 @@ class AuthService:
                 self._remember(conn, settings, _first(row), password_hash, now)
         if row is None:
             raise UserExistsError(f"User {name!r} already exists.")
-        logger.info("Created User %s", name)
+        logger.info("Created User %s%s", name, _by(by))
         return name
 
-    def set_active(self, username: str, active: bool) -> None:
+    def list_users(self) -> list[dict]:
+        """Every User, the System user first, then by username."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_USER_COLUMNS_SQL} FROM users ORDER BY username <> %s, username",
+                (SYSTEM_USERNAME,),
+            ).fetchall()
+        return [_user_row(row) for row in rows]
+
+    def get_user(self, username: str) -> dict:
+        with self._connect() as conn:
+            row = conn.execute(
+                f"SELECT {_USER_COLUMNS_SQL} FROM users WHERE username = %s",
+                (username.strip().lower(),),
+            ).fetchone()
+        if row is None:
+            raise UserNotFoundError(f"No User named {username.strip().lower()!r}.")
+        return _user_row(row)
+
+    def set_active(self, username: str, active: bool, *, by: str | None = None) -> None:
+        """Enable or disable a User; disabling ends all their Sessions."""
+        _refuse_system_user(username)
         with self._connect() as conn:
             user_id = self._user_id(conn, username)
             conn.execute("UPDATE users SET is_active = %s, updated_at = %s WHERE id = %s",
                          (active, self._clock(), user_id))
             if not active:
                 conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+        logger.info("%s User %s%s", "Enabled" if active else "Disabled", username.strip().lower(), _by(by))
 
     def set_password(self, username: str, password: str) -> None:
         """Set a password without forcing a change (dev bootstrap only)."""
@@ -165,14 +199,15 @@ class AuthService:
             user_id = self._user_id(conn, username)
             self._write_password(conn, user_id, username, password, now, must_change=False)
 
-    def reset_password(self, username: str, password: str) -> None:
+    def reset_password(self, username: str, password: str, *, by: str | None = None) -> None:
         """Set a temporary password the User must change; ends all their Sessions."""
+        _refuse_system_user(username)
         now = self._clock()
         with self._connect() as conn:
             user_id = self._user_id(conn, username)
             self._write_password(conn, user_id, username, password, now, must_change=True)
             conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
-        logger.info("Reset password for User %s", username)
+        logger.info("Reset password for User %s%s", username.strip().lower(), _by(by))
 
     def login(
         self, username: str, password: str, *, ip: str | None, user_agent: str | None
@@ -330,6 +365,26 @@ class AuthService:
         if row is None:
             raise UserNotFoundError(f"No User named {name!r}.")
         return _first(row)
+
+
+_USER_COLUMNS = (
+    "username", "is_active", "must_change_password", "password_changed_at", "created_at", "updated_at",
+)
+_USER_COLUMNS_SQL = ", ".join(_USER_COLUMNS)
+
+
+def _user_row(row) -> dict:
+    user = _dict(row, _USER_COLUMNS)
+    return {**user, "is_system": user["username"] == SYSTEM_USERNAME}
+
+
+def _refuse_system_user(username: str) -> None:
+    if username.strip().lower() == SYSTEM_USERNAME:
+        raise SystemUserError("The System user can't be edited or disabled.")
+
+
+def _by(actor: str | None) -> str:
+    return f" (by {actor})" if actor else ""
 
 
 def _describe(wait: timedelta) -> str:

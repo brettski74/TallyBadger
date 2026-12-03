@@ -20,7 +20,7 @@ The cookie holds 256 random bits; the database keeps only its SHA-256 hash, with
 | `GET /auth/me` | The signed-in User, same shape as login |
 | `POST /auth/logout` | End this Session |
 | `POST /auth/password` | `{"current_password", "new_password"}`; ends the User's other Sessions. 422 with the first policy failure |
-| `POST /auth/password-check` | `{"password"}` → `{"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}`: the policy verdict for the signed-in User and zxcvbn's feedback, for live UI hints |
+| `POST /auth/password-check` | `{"password"}` → `{"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}`: the policy verdict for the signed-in User and zxcvbn's feedback, for live UI hints. An optional `"username"` judges another User's temporary password with their username, skipping the history rule so it reveals nothing about their passwords |
 
 ## Sign-in throttling
 
@@ -30,6 +30,19 @@ With `TALLYBADGER_TLS=proxy` the client IP is the last `X-Forwarded-For` entry, 
 
 Without a live Session every other route answers 401 `{"detail": "Sign in required.", "users_exist": …}`. `users_exist` lets the UI show "Run `tbad create-admin`" on a fresh Instance.
 
+## Users admin
+
+**Configuration → Users** lets any signed-in User invite and manage other Users without the shell (Roles will put it behind `users:manage`). It lists every User with their status: Active, Must change password, Disabled, or System user (read-only).
+
+| Route | Effect |
+| --- | --- |
+| `GET /users` | Every User (`username`, `is_system`, `is_active`, `must_change_password`, `password_changed_at`, `created_at`, `updated_at`), the System user first |
+| `POST /users` | `{"username", "password"}` creates a User with that temporary password and `must_change_password`; 201 |
+| `PATCH /users/{username}` | `{"is_active": false}` disables the User and ends all their Sessions; `true` enables them again. You can't disable yourself (409) |
+| `POST /users/{username}/password` | `{"password"}` sets a new temporary password, ends all the User's Sessions and requires a change at next sign-in |
+
+Users are never deleted, so their name stays on what they did. A disabled User can't sign in. The System user can't be edited or disabled (409 `The System user can't be edited or disabled.`). An unknown username answers 404, a taken one 409, and a bad username or password 422 with the reason. The log records each creation, disable, enable and reset with who did it, never the password. Temporary passwords follow the [password policy](#password-policy), with live feedback in the dialog.
+
 ## Route access
 
 Each route declares exactly one requirement as a FastAPI dependency (`tallybadger.auth.access`): `public` (`/health`, `/auth/login`, the static UI) or `signed_in`. `tests/test_route_requirements.py` walks every route and fails when one has none, or more than one.
@@ -38,7 +51,7 @@ A User whose password was reset (`must_change_password`) may only use `/auth/me`
 
 ## Password policy
 
-`tallybadger.auth.policy` applies three rules in order and reports the first failure, on every password write: changing your own, an admin reset, `create-admin`, `reset-password` and the installer prompt.
+`tallybadger.auth.policy` applies three rules in order and reports the first failure, on every password write: changing your own, creating or resetting a User under Configuration → Users, `create-admin`, `reset-password` and the installer prompt.
 
 1. **Length**: at least `password_min_length` characters (and never more than 1,024): `Password must be at least 12 characters (got 9).`
 2. **History**: not among the User's last `password_history` passwords, counting the current one (0 turns it off): `Password was used recently: choose one not among your last 3.` `user_password_history` keeps that many hashes per User.
