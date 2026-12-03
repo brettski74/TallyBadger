@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tallybadger import __version__, tls
 from tallybadger.api.routes import (
+    api_keys,
     auth,
     backup,
     cel_rule_sets,
@@ -92,6 +93,7 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    app.include_router(api_keys.router)
     app.include_router(auth.router)
     app.include_router(backup.router)
     app.include_router(cheques.router)

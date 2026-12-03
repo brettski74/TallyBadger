@@ -11,6 +11,7 @@ import { PartiesSection } from "./components/PartiesSection";
 import { ConfigurationSection } from "./components/ConfigurationSection";
 import { UsersSection } from "./components/UsersSection";
 import { RolesSection } from "./components/RolesSection";
+import { ApiKeysSection } from "./components/ApiKeysSection";
 import { SecuritySettingsSection } from "./components/SecuritySettingsSection";
 import { SettlementsSection } from "./components/SettlementsSection";
 import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
@@ -247,6 +248,7 @@ function App() {
             <ConfigurationSection accounts={accounts} />
             <UsersSection />
             <RolesSection />
+            <ApiKeysSection />
             <SecuritySettingsSection />
           </>
         )}
