@@ -307,8 +307,119 @@ class AuthService:
         logger.info("User %s changed their password", user.username)
         return SignedInUser(user.user_id, user.username, False, user.session_token_hash)
 
-SYSTEM_KEY_NAME = "System API key"
-SYSTEM_KEY_PERMISSIONS = ("backup:export",)
+    def _write_password(self, conn: Connection, user_id: int, username: str, password: str,
+                        now: datetime, *, must_change: bool) -> None:
+        settings = load_security_settings(conn)
+        self._enforce(conn, settings, user_id, username, password)
+        password_hash = hash_password(password)
+        conn.execute(
+            """
+            UPDATE users SET password_hash = %s, must_change_password = %s,
+                             password_changed_at = %s, updated_at = %s
+            WHERE id = %s
+            """,
+            (password_hash, must_change, now, now, user_id),
+        )
+        self._remember(conn, settings, user_id, password_hash, now)
+
+    def _check(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
+               username: str, password: str) -> PasswordCheck:
+        history: list[str] = []
+        if user_id is not None and settings.password_history > 0:
+            history = [_first(r) for r in conn.execute(
+                """
+                SELECT password_hash FROM user_password_history WHERE user_id = %s
+                ORDER BY created_at DESC, id DESC LIMIT %s
+                """,
+                (user_id, settings.password_history),
+            ).fetchall()]
+        instance = self._instance_name if self._instance_name is not None else get_settings().instance_name
+        return check_password(
+            password, settings.policy,
+            user_inputs=[username.strip().lower(), instance, INSTANCE_USER_INPUT],
+            history_hashes=history,
+        )
+
+    def _enforce(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
+                 username: str, password: str) -> None:
+        result = self._check(conn, settings, user_id, username, password)
+        if not result.acceptable:
+            raise PasswordPolicyError(result.failure)
+
+    def _remember(self, conn: Connection, settings: SecuritySettings, user_id: int,
+                  password_hash: str, now: datetime) -> None:
+        """Add the new current password to the User's history and keep only the last N."""
+        conn.execute(
+            "INSERT INTO user_password_history (user_id, password_hash, created_at) VALUES (%s, %s, %s)",
+            (user_id, password_hash, now),
+        )
+        conn.execute(
+            """
+            DELETE FROM user_password_history WHERE user_id = %s AND id NOT IN (
+              SELECT id FROM user_password_history WHERE user_id = %s
+              ORDER BY created_at DESC, id DESC LIMIT %s)
+            """,
+            (user_id, user_id, settings.password_history),
+        )
+
+    def user_for_api_key(self, secret: str) -> SignedInUser | None:
+        """The User behind a live API key; None when malformed, unknown, revoked or expired."""
+        try:
+            key = parse_secret(secret)
+        except ApiKeySecretError:
+            return None
+        now = self._clock()
+        with self._connect() as conn:
+            row = _dict(conn.execute(
+                """
+                SELECT k.id AS key_row, k.secret_hash, k.permissions, k.last_used_at,
+                       u.id, u.username
+                FROM api_keys k JOIN users u ON u.id = k.user_id
+                WHERE k.key_id = %s AND k.revoked_at IS NULL
+                  AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
+                """,
+                (key.key_id, now),
+            ).fetchone(), ("key_row", "secret_hash", "permissions", "last_used_at", "id", "username"))
+            if row is None or not key.matches(row["secret_hash"]):
+                return None
+            if row["last_used_at"] is None or now - row["last_used_at"] >= LAST_SEEN_RESOLUTION:
+                conn.execute("UPDATE api_keys SET last_used_at = %s WHERE id = %s",
+                             (now, row["key_row"]))
+        return SignedInUser(row["id"], row["username"], False,
+                            api_key_permissions=frozenset(row["permissions"]))
+
+    def ensure_system_key(self, secret: str) -> None:
+        """Make ``secret`` the one live System API key; revoke every other System key.
+
+        The Instance .env is the source of truth (ADR-0005), so this runs at startup.
+        """
+        key = parse_secret(secret)
+        now = self._clock()
+        with self._connect() as conn:
+            system_id = _first(conn.execute(
+                "SELECT id FROM users WHERE username = %s", (SYSTEM_USERNAME,)
+            ).fetchone())
+            revoked = conn.execute(
+                """
+                UPDATE api_keys SET revoked_at = %s
+                WHERE is_system AND revoked_at IS NULL AND key_id <> %s
+                """,
+                (now, key.key_id),
+            ).rowcount
+            conn.execute(
+                """
+                INSERT INTO api_keys (key_id, user_id, name, secret_hash, permissions, is_system)
+                VALUES (%s, %s, %s, %s, %s, TRUE)
+                ON CONFLICT (key_id) DO UPDATE SET
+                  user_id = EXCLUDED.user_id, name = EXCLUDED.name,
+                  secret_hash = EXCLUDED.secret_hash, permissions = EXCLUDED.permissions,
+                  is_system = TRUE, expires_at = NULL, revoked_at = NULL
+                """,
+                (key.key_id, system_id, SYSTEM_KEY_NAME, key.hash, list(SYSTEM_KEY_PERMISSIONS)),
+            )
+        if revoked:
+            logger.info("Revoked %d stale System API key(s)", revoked)
+
     def _user_id(self, conn: Connection, username: str) -> int:
         name = username.strip().lower()
         row = conn.execute(
