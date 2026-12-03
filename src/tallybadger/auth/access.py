@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, Request
 
+from tallybadger.audit import Actor, acting_as
 from tallybadger.auth.permissions import ALL_PERMISSIONS
 from tallybadger.auth.service import AuthService, SignedInUser, get_auth_service
 from tallybadger.core.config import get_settings
@@ -75,6 +76,24 @@ def authenticate(request: Request, auth: AuthService = Depends(get_auth_service)
             refuse_cross_origin(request, required=True)
     request.state.user = user
     return user
+
+
+def request_actor(user: SignedInUser = Depends(authenticate)) -> Actor:
+    """Who the request's changes are attributed to: the User, and the API key name when one was used."""
+    return Actor(user.username, user.api_key_name)
+
+
+def acting_auth_service(
+    actor: Actor = Depends(request_actor), auth: AuthService = Depends(get_auth_service),
+) -> AuthService:
+    """The AuthService whose writes are attributed to the request's Actor."""
+    return auth.acting_as(actor)
+
+
+def bound_to_actor(service, actor: Actor):
+    """``service`` acting as ``actor``; test stubs without ``acting_as`` pass through unchanged."""
+    bind = getattr(service, "acting_as", None)
+    return bind(actor) if bind is not None else service
 
 
 class SignedIn(Requirement):

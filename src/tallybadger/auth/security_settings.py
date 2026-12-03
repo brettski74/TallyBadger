@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from psycopg import Connection
 
+from tallybadger.audit import AUDIT_COLUMNS, SYSTEM_USERNAME
 from tallybadger.auth.policy import PasswordPolicy, attacker_rate, parse_duration
 
 MIN_LENGTH_RANGE = (8, 128)
@@ -93,6 +94,14 @@ def load_security_settings(conn: Connection) -> SecuritySettings:
         return SecuritySettings()
     values = row if isinstance(row, dict) else dict(zip(COLUMNS, row))
     return SecuritySettings(**{c: values[c] for c in COLUMNS})
+
+
+def load_security_settings_audit(conn: Connection) -> dict:
+    """The six audit fields of the stored settings; the defaults read as created by system."""
+    row = conn.execute(f"SELECT {', '.join(AUDIT_COLUMNS)} FROM security_settings WHERE id = 1").fetchone()
+    if row is None:
+        return {c: SYSTEM_USERNAME if c.endswith("_by") else None for c in AUDIT_COLUMNS}
+    return row if isinstance(row, dict) else dict(zip(AUDIT_COLUMNS, row))
 
 
 def save_security_settings(conn: Connection, settings: SecuritySettings, now: datetime) -> None:

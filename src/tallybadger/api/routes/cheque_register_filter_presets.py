@@ -5,7 +5,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from tallybadger.auth.access import needs
+from tallybadger.audit import Actor
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.ledger.cheque_register_filter_preset_service import (
     ChequeRegisterFilterPresetConflictError,
     ChequeRegisterFilterPresetNotFoundError,
@@ -21,8 +22,12 @@ router = APIRouter(prefix="", tags=["cheque-register-filter-presets"])
 
 
 @lru_cache
-def get_cheque_register_filter_preset_service() -> ChequeRegisterFilterPresetService:
+def _cheque_register_filter_preset_service() -> ChequeRegisterFilterPresetService:
     return ChequeRegisterFilterPresetService()
+
+
+def get_cheque_register_filter_preset_service(actor: Actor = Depends(request_actor)) -> ChequeRegisterFilterPresetService:
+    return _cheque_register_filter_preset_service().acting_as(actor)
 
 
 @router.get(

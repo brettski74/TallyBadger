@@ -5,7 +5,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from tallybadger.auth.access import needs
+from tallybadger.audit import Actor
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.ledger.journal_entry_filter_preset_service import (
     JournalEntryFilterPresetConflictError,
     JournalEntryFilterPresetNotFoundError,
@@ -21,8 +22,12 @@ router = APIRouter(prefix="", tags=["journal-entry-filter-presets"])
 
 
 @lru_cache
-def get_journal_entry_filter_preset_service() -> JournalEntryFilterPresetService:
+def _journal_entry_filter_preset_service() -> JournalEntryFilterPresetService:
     return JournalEntryFilterPresetService()
+
+
+def get_journal_entry_filter_preset_service(actor: Actor = Depends(request_actor)) -> JournalEntryFilterPresetService:
+    return _journal_entry_filter_preset_service().acting_as(actor)
 
 
 @router.get(

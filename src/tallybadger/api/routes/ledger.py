@@ -10,7 +10,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from starlette.responses import StreamingResponse
 
-from tallybadger.auth.access import needs
+from tallybadger.audit import Actor
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.api.upload_limits import (
     UploadTooLargeError,
     read_upload_part_limited,
@@ -68,8 +69,12 @@ def _attachment_content_disposition(filename: str) -> str:
 
 
 @lru_cache
-def get_ledger_service() -> LedgerService:
+def _ledger_service() -> LedgerService:
     return LedgerService()
+
+
+def get_ledger_service(actor: Actor = Depends(request_actor)) -> LedgerService:
+    return _ledger_service().acting_as(actor)
 
 
 def get_scan_backend_dep(

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
+from tallybadger.audit import SYSTEM_USERNAME, Actor, acting_as
 from tallybadger.auth.api_keys import ApiKeySecretError, effective_permissions, new_secret, parse_secret
 from tallybadger.auth.permissions import (
     ADMINISTRATOR,
@@ -31,6 +32,7 @@ from tallybadger.auth.policy import INSTANCE_USER_INPUT, PasswordCheck, check_pa
 from tallybadger.auth.security_settings import (
     SecuritySettings,
     load_security_settings,
+    load_security_settings_audit,
     save_security_settings,
 )
 from tallybadger.core.config import get_settings
@@ -39,7 +41,6 @@ from tallybadger.db import get_connection
 
 logger = logging.getLogger("tallybadger.auth")
 
-SYSTEM_USERNAME = "system"
 SYSTEM_KEY_NAME = "System API key"
 SYSTEM_KEY_PERMISSIONS = ("backup:export",)
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
@@ -134,6 +135,8 @@ class SignedInUser:
     role: str | None = None
     permissions: frozenset[str] = frozenset()
     """What the request may do: the Role's Permissions, intersected with the key's for an API key."""
+    api_key_name: str | None = None
+    """The API key's name, for audit attribution; set with ``api_key_permissions``."""
 
     def identity(self) -> dict:
         """The /auth/me and /auth/login response."""
@@ -158,9 +161,18 @@ class AuthService:
         self._instance_name = instance_name
         self._throttle = throttle if throttle is not None else LoginThrottle(clock)
 
+
+    def acting_as(self, actor: Actor) -> "AuthService":
+        """This service with its writes attributed to ``actor``."""
+        return acting_as(self, actor, "_connect")
     def security_settings(self) -> SecuritySettings:
         with self._connect() as conn:
             return load_security_settings(conn)
+
+    def security_settings_audit(self) -> dict:
+        """Who created and last updated the Security settings: the six audit fields."""
+        with self._connect() as conn:
+            return load_security_settings_audit(conn)
 
     def update_security_settings(self, **changes) -> SecuritySettings:
         """Apply and store Security settings; raises SecuritySettingsError and stores nothing when invalid."""
@@ -518,14 +530,14 @@ class AuthService:
         with self._connect() as conn:
             row = _dict(conn.execute(
                 f"""
-                SELECT k.id AS key_row, k.secret_hash, k.permissions, k.last_used_at,
+                SELECT k.id AS key_row, k.name AS key_name, k.secret_hash, k.permissions, k.last_used_at,
                        u.id, u.username, {_ROLE_OF_USER_SQL}
                 FROM api_keys k JOIN users u ON u.id = k.user_id JOIN roles r ON r.id = u.role_id
                 WHERE k.key_id = %s AND k.revoked_at IS NULL
                   AND (k.expires_at IS NULL OR k.expires_at > %s) AND u.is_active
                 """,
                 (key.key_id, now),
-            ).fetchone(), ("key_row", "secret_hash", "permissions", "last_used_at", "id", "username",
+            ).fetchone(), ("key_row", "key_name", "secret_hash", "permissions", "last_used_at", "id", "username",
                            "role_name", "role_permissions"))
             if row is None or not key.matches(row["secret_hash"]):
                 return None
@@ -535,6 +547,7 @@ class AuthService:
         key_permissions = frozenset(row["permissions"])
         return SignedInUser(row["id"], row["username"], False,
                             api_key_permissions=key_permissions, role=row["role_name"],
+                            api_key_name=row["key_name"],
                             permissions=effective_permissions(key_permissions, row["role_permissions"]))
 
     def get_user_id(self, username: str) -> int:
@@ -687,34 +700,35 @@ class AuthService:
         return role
 
 
+_AUDITORS = ("created_by", "created_via", "updated_by", "updated_via")
 _USER_COLUMNS = (
     "username", "is_active", "must_change_password", "password_changed_at", "created_at", "updated_at",
-    "role_id", "role",
+    "role_id", "role", *_AUDITORS,
 )
 _USER_COLUMNS_SQL = (
     "u.username, u.is_active, u.must_change_password, u.password_changed_at, u.created_at, "
-    "u.updated_at, u.role_id, r.name AS role"
+    "u.updated_at, u.role_id, r.name AS role, u.created_by, u.created_via, u.updated_by, u.updated_via"
 )
 _ROLE_OF_USER_SQL = (
     "r.name AS role_name, "
     "ARRAY(SELECT permission FROM role_permissions WHERE role_id = u.role_id) AS role_permissions"
 )
-_ROLE_COLUMNS = ("id", "name", "is_builtin", "permissions", "users", "created_at", "updated_at")
+_ROLE_COLUMNS = ("id", "name", "is_builtin", "permissions", "users", "created_at", "updated_at", *_AUDITORS)
 _ROLE_COLUMNS_SQL = (
     "r.id, r.name, r.is_builtin, "
     "ARRAY(SELECT permission FROM role_permissions WHERE role_id = r.id) AS permissions, "
     "ARRAY(SELECT username FROM users WHERE role_id = r.id ORDER BY username) AS users, "
-    "r.created_at, r.updated_at"
+    "r.created_at, r.updated_at, r.created_by, r.created_via, r.updated_by, r.updated_via"
 )
 ROLE_NAME_MAX = 64
 API_KEY_NAME_MAX = 100
 _API_KEY_COLUMNS = (
     "id", "name", "user_id", "username", "permissions", "is_system", "created_at", "last_used_at",
-    "expires_at", "revoked_at",
+    "expires_at", "revoked_at", "updated_at", *_AUDITORS,
 )
 _API_KEY_COLUMNS_SQL = (
     "k.id, k.name, k.user_id, u.username, k.permissions, k.is_system, k.created_at, k.last_used_at, "
-    "k.expires_at, k.revoked_at"
+    "k.expires_at, k.revoked_at, k.updated_at, k.created_by, k.created_via, k.updated_by, k.updated_via"
 )
 
 

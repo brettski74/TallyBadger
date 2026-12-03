@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from tallybadger.auth.access import needs, requires
+from tallybadger.auth.access import acting_auth_service, needs, requires
 from tallybadger.auth.passwords import PasswordPolicyError, UsernameError
 from tallybadger.auth.service import (
     AuthService,
@@ -21,7 +21,6 @@ from tallybadger.auth.service import (
     SystemUserError,
     UserExistsError,
     UserNotFoundError,
-    get_auth_service,
 )
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -37,7 +36,7 @@ class UserCreateRequest(BaseModel):
 def create_user(
     body: UserCreateRequest,
     user: SignedInUser = Depends(requires("users:manage")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     try:
         username = auth.create_user(body.username, body.password, must_change_password=True,
@@ -50,7 +49,7 @@ def create_user(
 
 
 @router.get("", dependencies=needs("users:manage"))
-def list_users(auth: AuthService = Depends(get_auth_service)) -> list[dict]:
+def list_users(auth: AuthService = Depends(acting_auth_service)) -> list[dict]:
     return auth.list_users()
 
 
@@ -64,7 +63,7 @@ def update_user(
     username: str,
     body: UserUpdateRequest,
     user: SignedInUser = Depends(requires("users:manage")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     """Enable or disable a User and/or change their Role; a Role change ends their Sessions."""
     if body.is_active is False and username.strip().lower() == user.username:
@@ -86,7 +85,7 @@ def reset_password(
     username: str,
     body: PasswordResetRequest,
     user: SignedInUser = Depends(requires("users:manage")),
-    auth: AuthService = Depends(get_auth_service),
+    auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     with _user_errors():
         auth.reset_password(username, body.password, by=user.username)
