@@ -30,6 +30,7 @@ from tallybadger.api.routes import (
     ledger,
     reports,
     scanner,
+    users,
 )
 from tallybadger.auth.access import (
     REQUIRE_PUBLIC,
@@ -103,6 +104,7 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
     app.include_router(ledger.router, dependencies=REQUIRE_SIGNED_IN)
     app.include_router(reports.router, dependencies=REQUIRE_SIGNED_IN)
     app.include_router(scanner.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(users.router)
 
     @app.exception_handler(SignInRequired)
     def _sign_in_required(_: Request, exc: SignInRequired) -> JSONResponse:
