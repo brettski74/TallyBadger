@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tallybadger import __version__, tls
 from tallybadger.api.routes import (
+    api_keys,
     auth,
     backup,
     cel_rule_sets,
@@ -29,6 +30,7 @@ from tallybadger.api.routes import (
     journal_entry_filter_presets,
     ledger,
     reports,
+    roles,
     scanner,
     security_settings,
     users,
@@ -91,21 +93,23 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    app.include_router(api_keys.router)
     app.include_router(auth.router)
     app.include_router(backup.router)
-    app.include_router(cheques.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(cheque_register_filter_presets.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(cheques.router)
+    app.include_router(cheque_register_filter_presets.router)
     app.include_router(date_range.router, dependencies=REQUIRE_SIGNED_IN)
     app.include_router(health.router, dependencies=REQUIRE_PUBLIC)
-    app.include_router(import_rules_cel.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(cel_rule_sets.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(import_templates.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(import_csv.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(journal_entry_filter_presets.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(ledger.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(reports.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(scanner.router, dependencies=REQUIRE_SIGNED_IN)
-    app.include_router(security_settings.router, dependencies=REQUIRE_SIGNED_IN)
+    app.include_router(import_rules_cel.router)
+    app.include_router(cel_rule_sets.router)
+    app.include_router(import_templates.router)
+    app.include_router(import_csv.router)
+    app.include_router(journal_entry_filter_presets.router)
+    app.include_router(ledger.router)
+    app.include_router(reports.router)
+    app.include_router(roles.router)
+    app.include_router(scanner.router)
+    app.include_router(security_settings.router)
     app.include_router(users.router)
 
     @app.exception_handler(SignInRequired)

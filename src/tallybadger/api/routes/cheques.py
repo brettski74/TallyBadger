@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from tallybadger.auth.access import needs
 from tallybadger.api.routes.ledger import get_ledger_service
 from tallybadger.ledger.models import (
     ChequeCreate,
@@ -28,7 +29,7 @@ router = APIRouter(prefix="", tags=["cheques"])
 ChequeListStatusParam = Literal["open", "cleared", "void", "all"]
 
 
-@router.get("/cheques", response_model=ChequeListResponse)
+@router.get("/cheques", dependencies=needs("cheques:read"), response_model=ChequeListResponse)
 def list_cheques(
     list_status: Annotated[
         ChequeListStatusParam | None,
@@ -92,14 +93,14 @@ def list_cheques(
     return ChequeListResponse(cheques=cheques)
 
 
-@router.get("/cheques/filter-options", response_model=ChequeFilterOptionsResponse)
+@router.get("/cheques/filter-options", dependencies=needs("cheques:read"), response_model=ChequeFilterOptionsResponse)
 def list_cheque_filter_options(
     service: LedgerService = Depends(get_ledger_service),
 ) -> ChequeFilterOptionsResponse:
     return service.list_cheque_filter_options()
 
 
-@router.post("/cheques/series/preview", response_model=ChequeSeriesPreviewOut)
+@router.post("/cheques/series/preview", dependencies=needs("cheques:create"), response_model=ChequeSeriesPreviewOut)
 def preview_cheque_series(
     payload: ChequeSeriesCreate,
     service: LedgerService = Depends(get_ledger_service),
@@ -110,7 +111,7 @@ def preview_cheque_series(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/cheques/series", response_model=list[ChequeOut], status_code=status.HTTP_201_CREATED)
+@router.post("/cheques/series", dependencies=needs("cheques:create"), response_model=list[ChequeOut], status_code=status.HTTP_201_CREATED)
 def create_cheque_series(
     payload: ChequeSeriesCreate,
     service: LedgerService = Depends(get_ledger_service),
@@ -123,7 +124,7 @@ def create_cheque_series(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/cheques", response_model=ChequeOut, status_code=status.HTTP_201_CREATED)
+@router.post("/cheques", dependencies=needs("cheques:create"), response_model=ChequeOut, status_code=status.HTTP_201_CREATED)
 def create_cheque(
     payload: ChequeCreate,
     service: LedgerService = Depends(get_ledger_service),
@@ -136,7 +137,7 @@ def create_cheque(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/cheques/{cheque_id}", response_model=ChequeOut)
+@router.get("/cheques/{cheque_id}", dependencies=needs("cheques:read"), response_model=ChequeOut)
 def get_cheque(
     cheque_id: int,
     service: LedgerService = Depends(get_ledger_service),
@@ -147,7 +148,7 @@ def get_cheque(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.patch("/cheques/{cheque_id}", response_model=ChequeOut)
+@router.patch("/cheques/{cheque_id}", dependencies=needs("cheques:update"), response_model=ChequeOut)
 def update_cheque(
     cheque_id: int,
     payload: ChequeUpdate,

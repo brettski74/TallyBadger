@@ -13,9 +13,13 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from psycopg.rows import dict_row
+
 from tallybadger.core.timezone import configure_connection_timezone
-from tallybadger.auth.access import backup_export, signed_in, signed_in_password_due
-from tallybadger.auth.service import SignedInUser
+from tallybadger.auth.access import authenticate
+from tallybadger.auth.permissions import ADMINISTRATOR, ALL_PERMISSIONS
+from tallybadger.auth.service import AuthService, SignedInUser, get_auth_service
+from tallybadger.db import connect_database
 from tallybadger.main import app
 
 _original_psycopg_connect = psycopg.connect
@@ -47,9 +51,9 @@ def http_client() -> Iterator[TestClient]:
     ``import_api_client``, ...) that requests this one. Overrides are cleared on
     teardown.
 
-    It is signed in as ``SIGNED_IN_USER`` (every signed-in User can do everything
-    until Roles arrive in #331): the signed-in Requirements are overridden, so no
-    Session or CSRF check runs. ``tests/test_auth_integration.py`` tests real sign-in.
+    It is signed in as ``SIGNED_IN_USER``, whose Role grants every Permission:
+    ``authenticate`` is overridden, so no Session or CSRF check runs but every
+    route's Requirement still does. ``client_with_permissions`` narrows the Role. ``tests/test_auth_integration.py`` tests real sign-in.
 
     Exceptions that build their own client:
 
@@ -62,21 +66,88 @@ def http_client() -> Iterator[TestClient]:
     app.dependency_overrides.clear()
 
 
-SIGNED_IN_USER = SignedInUser(user_id=0, username="tester", must_change_password=False)
+SIGNED_IN_USER = SignedInUser(
+    user_id=0, username="tester", must_change_password=False,
+    role=ADMINISTRATOR, permissions=frozenset(ALL_PERMISSIONS),
+)
 
 
-def sign_in_as_test_user(target) -> None:
-    """Make every request to ``target`` act as ``SIGNED_IN_USER``."""
-    for requirement in (signed_in, signed_in_password_due, backup_export):
-        target.dependency_overrides[requirement] = lambda: SIGNED_IN_USER
+def sign_in_as_test_user(target, permissions: frozenset[str] | None = None) -> None:
+    """Make every request to ``target`` act as ``SIGNED_IN_USER``, or as a User whose Role grants only ``permissions``."""
+    user = SIGNED_IN_USER
+    if permissions is not None:
+        user = SignedInUser(user_id=0, username="tester", must_change_password=False,
+                            role="Tester", permissions=frozenset(permissions))
+    target.dependency_overrides[authenticate] = lambda: user
+
+
+@pytest.fixture
+def client_with_permissions(http_client: TestClient):
+    """``client_with_permissions(*names)``: the ``http_client``, signed in as a User whose Role grants only those Permissions."""
+
+    def sign_in(*permissions: str) -> TestClient:
+        sign_in_as_test_user(app, frozenset(permissions))
+        return http_client
+
+    return sign_in
 
 
 @pytest.fixture
 def signed_in_app() -> Iterator[None]:
     """For tests that serve ``app`` over a real socket: requests act as ``SIGNED_IN_USER``.
 
-    tbload and tbsave sign in with API keys once #333 ships them.
+    tbload and tbsave tests that check ``--api-key`` use ``api_key_auth`` instead.
     """
     sign_in_as_test_user(app)
     yield
     app.dependency_overrides.clear()
+
+
+KEY_TESTER = "keytester"
+KEY_TESTER_PASSWORD = "correct horse battery staple"
+
+
+def clear_users(db_url: str) -> None:
+    """Remove every User but ``system``, their API keys, and every custom Role."""
+    with _original_psycopg_connect(db_url) as conn:
+        conn.execute("DELETE FROM api_keys WHERE NOT is_system")
+        conn.execute("DELETE FROM users WHERE username <> 'system'")
+        conn.execute("DELETE FROM roles WHERE NOT is_builtin")
+
+
+@pytest.fixture
+def api_key_auth(integration_db_url: str) -> Iterator[AuthService]:
+    """The real AuthService on the test database, with no Users but ``system``; requests authenticate for real."""
+    clear_users(integration_db_url)
+    service = AuthService(lambda: connect_database(integration_db_url, row_factory=dict_row))
+    app.dependency_overrides.pop(authenticate, None)
+    app.dependency_overrides[get_auth_service] = lambda: service
+    yield service
+    app.dependency_overrides.pop(get_auth_service, None)
+    clear_users(integration_db_url)
+
+
+def create_key_tester(auth: AuthService, key_permissions, role_permissions, *, name: str = "test key") -> str:
+    """A User ``keytester`` whose custom Role grants ``role_permissions``, and the secret of their API key with ``key_permissions``."""
+    role = auth.create_role("Key tester", list(role_permissions))
+    auth.create_user(KEY_TESTER, KEY_TESTER_PASSWORD, role_id=role["id"])
+    owner = SignedInUser(auth.get_user_id(KEY_TESTER), KEY_TESTER, False,
+                         permissions=frozenset(ALL_PERMISSIONS))
+    return auth.create_api_key(owner, name, list(key_permissions))["secret"]
+
+
+@pytest.fixture
+def client_with_api_key(api_key_auth: AuthService) -> Iterator:
+    """``client_with_api_key(key_permissions, role_permissions)``: a client sending ``keytester``'s API key as Bearer."""
+    clients: list[TestClient] = []
+
+    def make(key_permissions, role_permissions) -> TestClient:
+        secret = create_key_tester(api_key_auth, key_permissions, role_permissions)
+        client = TestClient(app, base_url="https://testserver",
+                            headers={"Authorization": f"Bearer {secret}"})
+        clients.append(client)
+        return client
+
+    yield make
+    for client in clients:
+        client.close()

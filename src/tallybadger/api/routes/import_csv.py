@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
+from tallybadger.auth.access import needs
 from tallybadger.import_dates import parse_import_date_string, parse_import_datetime_string
 from tallybadger.import_rules.cel_engine import evaluate_cel
 from tallybadger.import_rules.cel_models import CelDebugEvent
@@ -879,7 +880,7 @@ def _bag_to_journal_entry(
     )
 
 
-@router.get("/import-batches", response_model=list[ImportBatchListItem])
+@router.get("/import-batches", dependencies=needs("import-batches:read"), response_model=list[ImportBatchListItem])
 def list_import_batches(
     limit: int = Query(default=200, ge=1, le=500),
     ledger_service: LedgerService = Depends(get_ledger_service),
@@ -890,7 +891,7 @@ def list_import_batches(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
-@router.delete("/import-batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/import-batches/{batch_id}", dependencies=needs("import-batches:delete"), status_code=status.HTTP_204_NO_CONTENT)
 def unload_import_batch(
     batch_id: int,
     ledger_service: LedgerService = Depends(get_ledger_service),
@@ -924,7 +925,7 @@ def _raise_csv_row_validation_errors(
     )
 
 
-@router.post("/imports/csv/execute", response_model=CsvImportExecuteResult)
+@router.post("/imports/csv/execute", dependencies=needs("imports:execute"), response_model=CsvImportExecuteResult)
 def execute_csv_import(
     payload: CsvImportExecuteRequest,
     ledger_service: Annotated[LedgerService, Depends(get_ledger_service)],

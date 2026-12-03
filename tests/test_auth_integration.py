@@ -76,9 +76,11 @@ def test_login_me_and_logout(auth: AuthService) -> None:
     with client() as c:
         r = login(c, "ALICE")
         assert r.status_code == 200
-        assert r.json() == {
-            "username": "alice", "role": None, "permissions": [], "must_change_password": False,
-        }
+        body = r.json()
+        assert (body["username"], body["role"], body["must_change_password"]) == (
+            "alice", "Administrator", False,
+        )
+        assert "journal-entries:delete" in body["permissions"]
         cookie = r.headers["set-cookie"]
         for attribute in ("HttpOnly", "SameSite=strict", "Path=/", "Secure"):
             assert attribute.lower() in cookie.lower()
