@@ -51,10 +51,12 @@ file /tmp/tb-scan-smoke.jpg
 
 ## Smoke test (CLI)
 
-With the API running and env set as above:
+With the API running, env set as above, and `TALLYBADGER_API_KEY` set to an API key with `scanner:use`:
 
 ```bash
-curl -sS -o /tmp/tb-scan-test.jpg -w '%{http_code}\n' -X POST http://127.0.0.1:9081/scanner/flatbed
+curl -sS -o /tmp/tb-scan-test.jpg -w '%{http_code}\n' -X POST \
+  -H "Authorization: Bearer $TALLYBADGER_API_KEY" \
+  http://127.0.0.1:9081/scanner/flatbed
 file /tmp/tb-scan-test.jpg
 ```
 

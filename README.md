@@ -6,7 +6,7 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 
 **Where to read next:** **[ARCH.md](ARCH.md)** is the maintained map of subsystems, trust boundaries, and main data flows (including containers). **[STYLE.md](STYLE.md)** is how we code, test, and ship. This README stays **product- and operator-focused** (quick start, Docker, layout); it should not drift into duplicating ARCH/STYLE.
 
-**Not built yet (honest inventory):** end-user **auth**, **MCP** helpers, and **simplified non-accountant** flows. **Bank CSV import** is **implemented and usable** today (upload → column mapping / templates → CEL rule sets where configured → journal posting via the API); rough edges and future work include **duplicate handling**, **cheque reconciliation**, and **tighter settlement / accrual integration** with that pipeline—not “CSV missing.” Settlements / accrual obligations ([#7](https://github.com/brettski74/TallyBadger/issues/7)) and **import rules** ([#8](https://github.com/brettski74/TallyBadger/issues/8)) are documented in **`docs/import-rules-engine.md`** (CEL-only path for CSV).
+**Not built yet (honest inventory):** **MCP** helpers and **simplified non-accountant** flows. **Bank CSV import** is **implemented and usable** today (upload → column mapping / templates → CEL rule sets where configured → journal posting via the API); rough edges and future work include **duplicate handling**, **cheque reconciliation**, and **tighter settlement / accrual integration** with that pipeline—not “CSV missing.” Settlements / accrual obligations ([#7](https://github.com/brettski74/TallyBadger/issues/7)) and **import rules** ([#8](https://github.com/brettski74/TallyBadger/issues/8)) are documented in **`docs/import-rules-engine.md`** (CEL-only path for CSV).
 
 ---
 
@@ -19,7 +19,8 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 | Database | PostgreSQL in Compose; `sql/*.sql` migrations (ledger, accruals, settlements, …) |
 | Bank CSV import (#40 / #9) | Upload and execute path in API (`import_csv` routes); templates + CEL rule sets; posts journals — usable; gaps: duplicates, cheque reconciliation, settlement wiring |
 | Import rules (#8) | **CEL** rules: **`evaluate_cel`**, persisted rule sets (`/import-rules/cel/rule-sets`), **`POST /import-rules/cel/evaluate`**, CSV execute with `cel_rule_set_id`; **Import rules** tab in the SPA for editing sets — **see [docs/import-rules-engine.md](docs/import-rules-engine.md)** |
-| Backup / restore ([#67](https://github.com/brettski74/TallyBadger/issues/67)) | `POST /backup/export` and `POST /backup/import` (complete JSON ZIP); format: **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**; Configuration tab in the UI |
+| Authentication & HTTPS ([#322](https://github.com/brettski74/TallyBadger/issues/322)) | Native HTTPS (or loopback `proxy`), username/password Sessions, password policy, Roles & Permissions, User and System API keys, audit attribution — **see [docs/authentication.md](docs/authentication.md)** |
+| Backup / restore ([#67](https://github.com/brettski74/TallyBadger/issues/67)) | `POST /backup/export` and `POST /backup/import` (tar.gz Snapshots: `complete`, `data`, `configuration`, `financial`; legacy ZIP import); format: **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**; Configuration tab in the UI |
 | Tests | `pytest` with one shared `http_client` fixture (`TestClient`) in `tests/conftest.py` (health, ledger, import rules, …); reports under `test-results/` |
 | Container | `Dockerfile` + `docker-compose.yml` (`api` + `db`) |
 | Front end | React + TypeScript + Vite: chart of accounts, journal entries, accrual plans, settlements |
@@ -162,9 +163,9 @@ Each check uploads the JUnit XML and HTML reports to the workflow run's
 
 ## Deploy an Instance on a LAN
 
-**LAN only: TallyBadger has no application-level authentication. Anyone who can
-reach the app port can access and modify the books. Never expose it to the
-internet; use the host firewall to limit access to your trusted LAN.**
+**LAN / VPN only: every Instance serves HTTPS and requires sign-in, but
+TallyBadger is not hardened for direct internet exposure. Keep it on your
+trusted LAN or VPN and use the host firewall to limit access to the app port.**
 
 ### Install
 
@@ -342,10 +343,11 @@ attachments and can be loaded into newer Releases.
     tab, choose the Snapshot `.tar.gz` file, pick a restore mode
     (`erase-reload` to replace the Instance's books with the Snapshot), and
     import.
-  - **HTTP (`curl`):** From any machine on the LAN:
+  - **HTTP (`curl`):** From any machine on the LAN, using an API key with `backup:import` (or use `tbload --api-key`):
 
     ```sh
     curl -fsS -X POST \
+      -H "Authorization: Bearer $TALLYBADGER_API_KEY" \
       --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
       -H "Content-Type: application/gzip" \
       "https://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
@@ -461,11 +463,14 @@ previous Release on a clean database and erase-reloading the pre-upgrade
    tbad install
    ```
 
-4. Erase-reload the pre-upgrade Snapshot into the running previous Release (from
-   the **Configuration** tab in the UI with `erase-reload`, or via `curl`):
+4. Erase-reload the pre-upgrade Snapshot into the running previous Release
+   (create a temporary admin with `tbad create-admin` first if needed, then
+   import from the **Configuration** tab in the UI with `erase-reload`, or via
+   `curl` with an API key carrying `backup:import`):
 
    ```sh
    curl -fsS -X POST \
+     -H "Authorization: Bearer $TALLYBADGER_API_KEY" \
      --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
      -H "Content-Type: application/gzip" \
      "https://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
@@ -502,7 +507,7 @@ The image defaults to `dev`. Set `--build-arg TALLYBADGER_RELEASE=<tag>` at imag
 Deploy bundles must set `TALLYBADGER_INSTANCE_KIND` explicitly to `prod` or `uat` in the Instance's `.env` and pass it into the app container with `TALLYBADGER_INSTANCE_NAME` (default `TallyBadger`). Only the exact value `prod` marks a Prod instance; an unset or unrecognized kind is treated as UAT.
 `GET /health` reports `release`, `instance_name`, and `instance_kind` alongside `status` and `app`. The UI shows the release and a full-width warning for a UAT instance. If it cannot confirm the Instance's identity, it shows a warning instead.
 
-**LAN only: there is no application-level authentication. Never expose the app or database to the internet.**
+**Local development only: the dev Compose stack runs `TALLYBADGER_TLS=off` over plain HTTP. Never expose it or its database to the internet.**
 
 ### Run a PR image on a UAT instance
 
@@ -574,7 +579,7 @@ Use **decimal types** (e.g. Python `Decimal` or integer minor units), not binary
 
 ### Application snapshot (tar.gz / legacy ZIP)
 
-TallyBadger exports **tar.gz** snapshots (`format_version` **2.0.0**) and still imports legacy **ZIP** archives in the supported version window (see **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**).
+TallyBadger exports **tar.gz** snapshots (`format_version` **2.2.0**) and still imports legacy **ZIP** archives in the supported version window (see **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**).
 
 - **UI:** **Configuration** tab — export scope, restore mode (how to handle duplicate keys on import), download and file picker.
 - **API:** `POST /backup/export` streams **`application/gzip`** (`.tar.gz`). `POST /backup/import` accepts a **raw body** upload with **`restore_mode`** as a query parameter. Container (ZIP vs tar.gz) is detected from **magic bytes**, not filename. OpenAPI: `/docs`.
@@ -586,15 +591,15 @@ Error responses use plain-English prefixes (integrity vs validation vs database 
 
 #### Local restore drill (reviewers / operators)
 
-Use a throwaway database (Compose default is fine). Example with API on `http://127.0.0.1:9081`:
+Use a throwaway database (Compose default is fine). Example with API on `http://127.0.0.1:9081` (when the dev Instance has Users, export `TALLYBADGER_API_KEY` from an API key with `backup:export` / `backup:import` created under **My API keys**, or pass `--api-key` to `tbsave` / `tbload`):
 
 1. **Seed or create data** you care about (use the UI, integration tests, or restore a snapshot).
-2. **Export:** `tbsave -o /tmp/tb-snap.tar.gz` or `curl -fsS -X POST -o /tmp/tb-snap.tar.gz "http://127.0.0.1:9081/backup/export?export_type=complete"` (or copy into `examples/tallybadger-complete-*.tar.gz` for local UAT).
+2. **Export:** `tbsave -o /tmp/tb-snap.tar.gz` or `curl -fsS -X POST -H "Authorization: Bearer $TALLYBADGER_API_KEY" -o /tmp/tb-snap.tar.gz "http://127.0.0.1:9081/backup/export?export_type=complete"` (or copy into `examples/tallybadger-complete-*.tar.gz` for local UAT).
 3. **Wipe schema (optional):** `make dbempty` recreates the DB volume and applies `sql/*.sql` only.
-4. **Import:** `tbload --mode erase-reload -i /tmp/tb-snap.tar.gz` or `curl -fsS -X POST --data-binary @/tmp/tb-snap.tar.gz -H "Content-Type: application/gzip" "http://127.0.0.1:9081/backup/import?restore_mode=erase-reload"` (see format spec for legacy ZIP `Content-Type`). Invalid modes such as `erase-spice-girls-music` are rejected. Mode prefixes (`a`, `o`, `e`, `erase-`) resolve to the single matching canonical value.
+4. **Import:** `tbload --mode erase-reload -i /tmp/tb-snap.tar.gz` or `curl -fsS -X POST -H "Authorization: Bearer $TALLYBADGER_API_KEY" --data-binary @/tmp/tb-snap.tar.gz -H "Content-Type: application/gzip" "http://127.0.0.1:9081/backup/import?restore_mode=erase-reload"` (see format spec for legacy ZIP `Content-Type`). Invalid modes such as `erase-spice-girls-music` are rejected. Mode prefixes (`a`, `o`, `e`, `erase-`) resolve to the single matching canonical value.
 5. **Sanity check:** `curl -fsS http://127.0.0.1:9081/health` and confirm accounts / journals in the UI match expectations.
 
-**Local UAT bootstrap:** place a complete snapshot at `examples/tallybadger-complete-*.tar.gz` (gitignored; see **`examples/README.md`**), start the API, then run **`make dbclean`** (runs `tbload --mode erase-reload` on the newest match).
+**Local UAT bootstrap:** place a complete snapshot at `examples/tallybadger-complete-*.tar.gz` (gitignored; see **`examples/README.md`**), start the API, export `TALLYBADGER_API_KEY` (with `backup:import` when Users exist), then run **`make dbclean`** (runs `tbload --mode erase-reload` on the newest match).
 
 **Foundation configuration seed:** version-controlled expanded JSON under **`data/`** (see **`data/README.md`**); gitignored archive `data/seed_data.tar.gz`, refresh with **`make -C data regen`** or **`make -C data upgrade`**.
 

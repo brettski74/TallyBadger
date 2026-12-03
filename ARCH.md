@@ -18,13 +18,13 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 | **Persistence** | Database access, connection settings | [`src/tallybadger/db.py`](src/tallybadger/db.py), [`src/tallybadger/core/config.py`](src/tallybadger/core/config.py) |
 | **Migrations** | Versioned schema applied in filename order | [`sql/`](sql/) (`NNN_*.sql`), [`src/tallybadger/db_migrations.py`](src/tallybadger/db_migrations.py) |
 | **Backup / snapshot** | Portable snapshot archives (tar.gz export, `format_version` **2.2.0**; legacy ZIP import) | [`src/tallybadger/backup/`](src/tallybadger/backup/), [`src/tallybadger/api/routes/backup.py`](src/tallybadger/api/routes/backup.py) |
-| **Authentication** | Users, Argon2id passwords, the password policy (zxcvbn, history) and Security settings, sign-in Sessions, per-route access requirements, Users admin, `tallybadger-admin` | [`src/tallybadger/auth/`](src/tallybadger/auth/), [`src/tallybadger/api/routes/auth.py`](src/tallybadger/api/routes/auth.py), [`src/tallybadger/api/routes/users.py`](src/tallybadger/api/routes/users.py), [docs/authentication.md](docs/authentication.md) |
+| **Authentication** | Users, Argon2id passwords, password policy (zxcvbn, history), Security settings, Sessions, Roles & Permissions, API keys, audit attribution, `tallybadger-admin` | [`src/tallybadger/auth/`](src/tallybadger/auth/), [`src/tallybadger/api/routes/auth.py`](src/tallybadger/api/routes/auth.py), [`users.py`](src/tallybadger/api/routes/users.py), [`roles.py`](src/tallybadger/api/routes/roles.py), [`api_keys.py`](src/tallybadger/api/routes/api_keys.py), [`security_settings.py`](src/tallybadger/api/routes/security_settings.py), [docs/authentication.md](docs/authentication.md) |
 | **Frontend** | SPA calling the API | [`frontend/`](frontend/) |
 | **Local operations** | Compose-backed DB, API, frontend lifecycle | [`src/tallybadger/tbad.py`](src/tallybadger/tbad.py), [`docker-compose.yml`](docker-compose.yml), [`Makefile`](Makefile) |
 
 ## Deployment and containers
 
-[`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
+[`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before serving; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
 The standalone `install.sh` copies the [Compose file](deploy/) from the selected image
 into the Instance directory, installs the [`tbad` management script](deploy/tbad) to
@@ -34,7 +34,7 @@ app image). The app serves the UI and API on a single HTTPS origin on BASE
 ([ADR-0004](docs/adr/0004-app-serves-tls-itself.md)). Each Instance
 has its own Compose project/network, named Postgres volume, and host backup
 directory, with its base port and identity set in that Instance's `.env`.
-The installer creates a database password in that file, starts all three
+The installer creates a database password, TLS SANs, and the System API key in that file, and starts all three
 services. Each OS user account runs at most one Instance: the installer refuses
 when the account's Instance registry or `~/.local/bin/tbad` points at an
 existing Instance directory. `tbad up/down/restart/logs` drive the Instance's
@@ -113,13 +113,14 @@ flowchart LR
 1. **Ledger operations** — UI or API client sends journal-related requests → route handlers → ledger (and related) services → PostgreSQL under a transaction where invariants require it.
 2. **Bank CSV import** — Client uploads CSV → import route validates rows, applies **templates** and optional **CEL rule sets**, then posts **journal entries** through ledger services → PostgreSQL. Rows may include **`line[]`** maps with optional **`obligation-id`** to settle accrual obligations in the same batch ([#151](https://github.com/brettski74/TallyBadger/issues/151)). Same trust rules as other HTTP input; ambiguous business cases should stay visible to the operator (README product notes).
 3. **Import rules and CEL** — Evaluation and rule-set APIs run in-process against submitted or stored definitions; details and API surface are documented under `docs/` (see links below).
-4. **Backup / restore** — Export reads the database and writes a versioned **tar.gz** snapshot (**`format_version` 2.0.0**) per **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**. Scopes: `configuration`, `financial`, `data` (both), and `complete` (`data` plus Users, Roles, API keys and Security settings, never Sessions, the System user, built-in Roles or System keys). Importing user data ends every Session and re-ensures the System user, built-in Roles and System API key; `skip_user_data` leaves the target's user data alone. `tbad reset-uat` imports in-process in the UAT `app` container (no HTTP credential), skipping user data unless `--with-users`. Import also accepts **legacy ZIP** archives in the supported version window. Import validates metadata and members, then applies rows according to export mode and API-chosen restore behaviour. When schema or included tables change, update **snapshot code, integration tests, format documentation, and `format_version`** when the on-wire layout or semantics require it (see [STYLE.md](STYLE.md)).
+4. **Backup / restore** — Export reads the database and writes a versioned **tar.gz** snapshot (**`format_version` 2.2.0**) per **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**. Scopes: `configuration`, `financial`, `data` (both), and `complete` (`data` plus Users, Roles, API keys and Security settings, never Sessions, the System user, built-in Roles or System keys). Importing user data ends every Session and re-ensures the System user, built-in Roles and System API key; `skip_user_data` leaves the target's user data alone. `tbad reset-uat` imports in-process in the UAT `app` container (no HTTP credential), skipping user data unless `--with-users`. Import also accepts **legacy ZIP** archives in the supported version window. Import validates metadata and members, then applies rows according to export mode and API-chosen restore behaviour. When schema or included tables change, update **snapshot code, integration tests, format documentation, and `format_version`** when the on-wire layout or semantics require it (see [STYLE.md](STYLE.md)).
 5. **Migrations and local bootstrap** — `sql/*.sql` advances schema; local UAT loads a gitignored complete snapshot from `examples/` via **`tbload`** / **`make dbclean`** (see [STYLE.md](STYLE.md)).
 
 ## Deeper reference (do not duplicate here)
 
 | Topic | Document |
 |-------|----------|
+| Users, Sessions, Roles, Permissions, API keys, password policy, audit attribution | [docs/authentication.md](docs/authentication.md) |
 | Journal / obligation / settlement / import-batch ER and unload scope | [docs/ledger-data-model.md](docs/ledger-data-model.md) |
 | Snapshot archive layout, `format_version`, export modes | [docs/backup-snapshot-format.md](docs/backup-snapshot-format.md) |
 | Import rules engine scope and API | [docs/import-rules-engine.md](docs/import-rules-engine.md) |
@@ -133,4 +134,4 @@ Update **ARCH.md** when work **moves or introduces a subsystem boundary**, chang
 
 ## Reconciliation notes (issue #75)
 
-Representative modules were checked against this narrative: `src/tallybadger/` (API, ledger, CSV import, backup, config, migrations), `frontend/`, and `sql/`. **Known gaps** (not “missing CSV”): **end-user auth**, richer **duplicate detection**, **cheque reconciliation**, and **deeper settlement / accrual integration** with bank import—see README inventory for product framing.
+Representative modules were checked against this narrative: `src/tallybadger/` (API, ledger, CSV import, backup, config, migrations), `frontend/`, and `sql/`. **Known gaps** (not “missing CSV”): richer **duplicate detection**, **cheque reconciliation**, and **deeper settlement / accrual integration** with bank import—see README inventory for product framing.
