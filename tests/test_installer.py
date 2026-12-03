@@ -570,3 +570,105 @@ def test_rotate_service_key_takes_no_arguments(owner):
     assert owner.install("--yes").returncode == 0
     run = owner.tbad("rotate-service-key", "now")
     assert run.returncode == 2 and "rotate-service-key" in run.stderr
+
+
+LEGACY_ENV = """COMPOSE_PROJECT_NAME=tb-tallybadger-prod-9100
+TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:20261130-0300
+TALLYBADGER_BASE_PORT=9100
+TALLYBADGER_DB_VOLUME=pgdata
+TALLYBADGER_INSTANCE_KIND=prod
+TALLYBADGER_INSTANCE_NAME=Prod
+TALLYBADGER_DB_PASSWORD=0123456789abcdef
+TZ=America/Toronto
+"""
+
+
+def legacy_instance(account, extra_env=""):
+    """A pre-#322 Instance just upgraded by its old tallybadger.sh: new compose.yml and transitional script."""
+    directory = account.home / "tallybadger-prod"
+    directory.mkdir(parents=True)
+    env = directory / ".env"
+    env.write_text(LEGACY_ENV + extra_env)
+    env.chmod(0o600)
+    for name in ("compose.yml", "tallybadger.sh"):
+        (directory / name).write_text((ROOT / "deploy" / name).read_text())
+    (directory / "tallybadger.sh").chmod(0o755)
+    return directory
+
+
+def run_legacy_script(account, directory, *args):
+    account.docker_log.write_text("")
+    return subprocess.run(
+        [directory / "tallybadger.sh", *args], cwd="/", env=account.env, text=True, capture_output=True,
+    )
+
+
+@pytest.mark.parametrize("args", [["status"], ["upgrade", "20261201-0300"], []])
+def test_any_transitional_tallybadger_sh_command_finishes_the_upgrade_to_tbad(owner, args):
+    directory = legacy_instance(owner)
+
+    run = run_legacy_script(owner, directory, *args)
+
+    assert run.returncode == 0, run.stderr
+    env = (directory / ".env").read_text()
+    assert env.startswith(LEGACY_ENV)
+    assert "\nTALLYBADGER_TLS=native\n" in env
+    assert ("\nTALLYBADGER_TLS_SANS='books,books.home.lan,192.168.1.20,2001:db8::20,localhost,127.0.0.1,app'\n"
+            in env)
+    assert len(SERVICE_KEY.findall(env)) == 1
+    assert stat.S_IMODE((directory / ".env").stat().st_mode) == 0o600
+    assert not (directory / "tallybadger.sh").exists()
+    assert f"instance_dir='{directory}'" in owner.tbad_path.read_text()
+    assert os.access(owner.tbad_path, os.X_OK)
+    assert "From now on, manage this Instance with tbad" in run.stdout
+
+    compose = (f"compose --project-directory {directory} --env-file {directory}/.env "
+               f"-f {directory}/compose.yml")
+    calls = owner.compose_calls()
+    assert calls[0].startswith(f"{compose} run --rm --no-deps -T -e TALLYBADGER_TLS_SANS=books,")
+    assert "python -m tallybadger.tls self-signed" in calls[0]
+    assert calls[1:3] == [f"{compose} down", f"{compose} up -d --wait --wait-timeout 120"]
+
+    status = owner.tbad("status")
+    assert status.returncode == 0, status.stderr
+
+
+def test_finish_upgrade_keeps_settings_the_instance_already_has(owner):
+    key = "tb_0123456789abcdef_" + "A" * 43
+    directory = legacy_instance(
+        owner, f"TALLYBADGER_TLS_SANS=books.example\nTALLYBADGER_SERVICE_API_KEY={key}\n")
+    (directory / "tls").mkdir()
+
+    run = run_legacy_script(owner, directory, "status")
+
+    assert run.returncode == 0, run.stderr
+    env = (directory / ".env").read_text()
+    assert "TALLYBADGER_TLS_SANS=books.example\n" in env and env.count("TALLYBADGER_TLS_SANS=") == 1
+    assert SERVICE_KEY.findall(env) == [key]
+    assert not any(" run " in call for call in owner.compose_calls())
+
+
+@pytest.mark.parametrize("users,offered", [("no", True), ("yes", False)])
+def test_finish_upgrade_offers_create_admin_when_no_user_exists(owner, users, offered):
+    directory = legacy_instance(owner)
+    owner.env["TEST_USERS_EXIST"] = users
+
+    run = run_legacy_script(owner, directory, "status")
+
+    assert run.returncode == 0, run.stderr
+    assert ("No User exists yet: run tbad create-admin." in run.stdout) is offered
+
+
+def test_finish_upgrade_refuses_when_tbad_already_manages_another_instance(owner):
+    assert owner.install("--yes").returncode == 0
+    tbad_before = owner.tbad_path.read_text()
+    directory = legacy_instance(owner)
+
+    run = run_legacy_script(owner, directory, "status")
+
+    assert run.returncode != 0
+    assert f"This account already has an Instance at {owner.home / 'tallybadger-uat'}" in run.stderr
+    assert (directory / ".env").read_text() == LEGACY_ENV
+    assert (directory / "tallybadger.sh").exists()
+    assert owner.tbad_path.read_text() == tbad_before
+    assert owner.compose_calls() == []

@@ -58,7 +58,7 @@ A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<ra
 
 ### The System API key
 
-The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
+The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`, and the transitional `tallybadger.sh` that finishes upgrading an Instance installed before #322) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
 
 `tbad rotate-service-key` writes a new secret and recreates `app` and `backup`; the old secret stops working at once.
 
@@ -75,6 +75,6 @@ Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests must send an `
 | `tbad status` | Includes `Users: yes`/`no` |
 | `tbad rotate-service-key` | Replace the System API key and recreate `app` and `backup` |
 
-The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
+The installer creates the first admin unless run with `--yes`. `tbad upgrade` reminds you to run `tbad create-admin` when no User exists; the transitional `tallybadger.sh` offers to run it when it finishes upgrading an Instance installed before #322. Dev `tbad up` creates a `dev` User once and writes its password to `local/dev-credentials`.
 
 The image command behind these is `tallybadger-admin`.
