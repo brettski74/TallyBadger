@@ -42,9 +42,53 @@ copy_deploy_files() (
     container=$(docker create --pull=never -- "$reference") || exit 1
     trap 'docker rm -v "$container" >/dev/null' EXIT
     docker cp "$container:/opt/tallybadger/deploy/compose.yml" "$destination/compose.yml" || exit 1
-    docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" "$destination/tallybadger.sh" || exit 1
-    chmod +x "$destination/tallybadger.sh"
+    docker cp "$container:/opt/tallybadger/deploy/tbad" "$destination/tbad" || exit 1
 )
+
+# Writes $1 (a shipped tbad) to $3 with Instance directory $2 built in, replacing $3 atomically.
+install_tbad() (
+    source=$1
+    target=$3
+    mkdir -p -- "$(dirname -- "$target")" || exit 1
+    staged="$target.tmp.$$"
+    trap 'rm -f -- "$staged"' EXIT
+    quoted=$(printf '%s\n' "$2" | sed "s/'/'\\\\''/g")
+    TBAD_INSTANCE_LINE="instance_dir='$quoted'" awk '
+        !done && /^instance_dir=$/ { print ENVIRON["TBAD_INSTANCE_LINE"]; done = 1; next }
+        { print }
+        END { if (!done) exit 1 }
+    ' "$source" > "$staged" || exit 1
+    chmod 755 "$staged" || exit 1
+    mv -f -- "$staged" "$target"
+)
+
+# Prints the Instance directory built into an installed tbad; fails if $1 is not one.
+tbad_instance_dir() {
+    line=$(grep -m 1 "^instance_dir='" "$1" 2>/dev/null) || return 1
+    value=${line#instance_dir=\'}
+    value=${value%\'}
+    [ -n "$value" ] || return 1
+    printf '%s\n' "$value" | sed "s/'\\\\''/'/g"
+}
+
+one_instance_per_account() {
+    existing=
+    if [ -f "$registry" ]; then
+        while IFS= read -r candidate; do
+            if [ -n "$candidate" ] && [ -d "$candidate" ]; then
+                existing=$candidate
+                break
+            fi
+        done < "$registry"
+    fi
+    if [ -z "$existing" ] && { [ -e "$tbad_path" ] || [ -L "$tbad_path" ]; }; then
+        existing=$(tbad_instance_dir "$tbad_path") ||
+            fail "$tbad_path already exists and is not a TallyBadger Instance's tbad; move it aside first."
+        [ -d "$existing" ] || existing=
+    fi
+    [ -z "$existing" ] ||
+        fail "This account already has an Instance at $existing. Install each Instance under a separate user account."
+}
 
 slugify() {
     LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//'
@@ -152,6 +196,10 @@ while [ "$#" -gt 0 ]; do
     shift 2
 done
 
+registry="${XDG_STATE_HOME:-$HOME/.local/state}/tallybadger/instances"
+tbad_path="$HOME/.local/bin/tbad"
+one_instance_per_account
+
 kind=${kind:-$(ask 'Instance kind (uat or prod)' uat)}
 case "$kind" in
     uat) default_name=UAT ;;
@@ -174,12 +222,11 @@ case "$dir" in
     *) dir="$PWD/$dir" ;;
 esac
 existing_directory() {
-    fail "$dir already exists. To update an existing Instance, run its tallybadger.sh upgrade <tag>."
+    fail "$dir already exists. To update an existing Instance, run tbad upgrade <tag> as its owner."
 }
 [ ! -e "$dir" ] && [ ! -L "$dir" ] || existing_directory
 
 docker compose version >/dev/null || fail 'Docker with the Compose plugin is required.'
-registry="${XDG_STATE_HOME:-$HOME/.local/state}/tallybadger/instances"
 ports=$(occupied_ports) || exit 1
 if [ -z "$base" ]; then
     first=$(choose_base '')
@@ -244,11 +291,19 @@ mkdir -- "$dir" || {
 }
 cd -- "$dir"
 dir=$(pwd -P)
-mv -- "$stage/compose.yml" "$stage/tallybadger.sh" .
+mv -- "$stage/compose.yml" .
 (umask 077; printf '%s\n' "$settings" > .env)
 mkdir -p -- "$(dirname -- "$registry")"
 printf '%s\n' "$dir" >> "$registry"
-./tallybadger.sh install
+install_tbad "$stage/tbad" "$dir" "$tbad_path" || fail "Could not write $tbad_path."
+"$tbad_path" install
 printf '\nTallyBadger is healthy: http://localhost:%s (or use this host\047s LAN address).\n' "$base"
-printf 'In %s, run:\n' "$dir"
-printf '  ./tallybadger.sh %s\n' status backup 'upgrade <tag>' 'reset-uat [snapshot] (UAT only)'
+printf 'Manage this Instance with tbad:\n'
+printf '  tbad %s\n' status 'up | down | restart' 'logs [-f] [app|db|backup]' backup 'upgrade <tag>' \
+    'reset-uat [snapshot] (UAT only)'
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
+    *) printf '%s\n' "Warning: ~/.local/bin is not on your PATH, so the tbad command won't be found." \
+        "Add it in your login scripts (for example, export PATH=\"\$HOME/.local/bin:\$PATH\" in ~/.profile)," \
+        "then log in again. Until then, run $tbad_path." >&2 ;;
+esac

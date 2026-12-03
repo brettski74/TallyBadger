@@ -12,8 +12,20 @@ require_release_image() {
     return 1
 }
 
-bundle_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# install.sh and upgrade write the Instance directory here when they copy tbad to ~/.local/bin.
+instance_dir=
+if [ -z "$instance_dir" ]; then
+    echo "tbad: no Instance directory is built in; install the Instance with install.sh." >&2
+    exit 1
+fi
+bundle_dir=$instance_dir
 env_file="$bundle_dir/.env"
+tbad_path="$HOME/.local/bin/tbad"
+
+usage() {
+    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot]}" >&2
+    exit 2
+}
 
 compose() (
     unset COMPOSE_PROJECT_NAME TALLYBADGER_IMAGE TALLYBADGER_BASE_PORT TALLYBADGER_DB_VOLUME
@@ -180,15 +192,34 @@ copy_deploy_files() (
     container=$(docker create --pull=never -- "$reference") || exit 1
     trap 'docker rm -v "$container" >/dev/null' EXIT
     docker cp "$container:/opt/tallybadger/deploy/compose.yml" "$destination/compose.yml" || exit 1
-    docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" "$destination/tallybadger.sh" || exit 1
-    chmod +x "$destination/tallybadger.sh"
+    docker cp "$container:/opt/tallybadger/deploy/tbad" "$destination/tbad" || exit 1
+)
+
+# Writes $1 (a shipped tbad) to $3 with Instance directory $2 built in, replacing $3 atomically.
+install_tbad() (
+    source=$1
+    target=$3
+    mkdir -p -- "$(dirname -- "$target")" || exit 1
+    staged="$target.tmp.$$"
+    trap 'rm -f -- "$staged"' EXIT
+    quoted=$(printf '%s\n' "$2" | sed "s/'/'\\\\''/g")
+    TBAD_INSTANCE_LINE="instance_dir='$quoted'" awk '
+        !done && /^instance_dir=$/ { print ENVIRON["TBAD_INSTANCE_LINE"]; done = 1; next }
+        { print }
+        END { if (!done) exit 1 }
+    ' "$source" > "$staged" || exit 1
+    chmod 755 "$staged" || exit 1
+    mv -f -- "$staged" "$target"
 )
 
 refresh_deploy_files() (
     stage=$(mktemp -d "$bundle_dir/.deploy.XXXXXX") || exit 1
     trap 'rm -rf -- "$stage"' EXIT
     copy_deploy_files "$1" "$stage" || exit 1
-    mv -- "$stage/compose.yml" "$stage/tallybadger.sh" "$bundle_dir"
+    install_tbad "$stage/tbad" "$bundle_dir" "$stage/tbad.installed" || exit 1
+    mv -- "$stage/compose.yml" "$bundle_dir" || exit 1
+    mkdir -p -- "$(dirname -- "$tbad_path")" || exit 1
+    mv -f -- "$stage/tbad.installed" "$tbad_path"
 )
 
 install() {
@@ -212,8 +243,41 @@ install() {
             printf '\nTZ=%s\n' "$host_tz" >> "$env_file"
         fi
     fi
+    up
+}
+
+up() {
     ensure_backup_dir
     compose up -d --wait --wait-timeout 120
+}
+
+down() {
+    compose down
+}
+
+restart() {
+    down
+    up
+}
+
+logs() {
+    follow=
+    if [ "${1-}" = -f ]; then
+        follow=--follow
+        shift
+    fi
+    case "$#:${1-}" in
+        0:|1:app|1:db|1:backup) ;;
+        *) usage ;;
+    esac
+    compose logs --tail 100 $follow "$@"
+}
+
+print_services() {
+    for service in app db backup; do
+        state=$(compose ps -a --format '{{.State}}' "$service" 2>/dev/null || true)
+        printf '%s: %s\n' "$service" "${state:-stopped}"
+    done
 }
 
 backup() {
@@ -345,15 +409,19 @@ print("Release:", health["release"])
 print("Instance:", health["instance_name"])
 print("Health:", health["status"])
 '; then
-        printf 'Release: unknown\nInstance: unknown\nHealth: unavailable\nNewest snapshot: %s\n' "$latest"
+        printf 'Release: unknown\nInstance: unknown\nHealth: unavailable\n'
+        print_services
+        printf 'Newest snapshot: %s\n' "$latest"
         return 1
     fi
+    print_services
     printf 'Newest snapshot: %s\n' "$latest"
 }
 
 case "$#:${1-}" in
-    1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat|1:status) ;;
-    *) echo "Usage: $0 {install|upgrade <tag>|backup|reset-uat [snapshot]|status}" >&2; exit 2 ;;
+    1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat) ;;
+    [123]:logs) ;;
+    *) usage ;;
 esac
 
 if [ ! -f "$env_file" ]; then
@@ -380,5 +448,6 @@ cmd=$1
 shift
 case "$cmd" in
     reset-uat) reset_uat "$@" ;;
+    logs) logs "$@" ;;
     *) "$cmd" "$@" ;;
 esac

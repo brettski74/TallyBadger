@@ -14,11 +14,29 @@ fixture_dir="$(mktemp -d)"
 database_url="postgresql://tallybadger:smoke@db:5432/tallybadger"
 instance_name="Image smoke test"
 deploy_projects=("$project-prod" "$project-uat")
+# Each Instance runs under its own OS user account.
+prod_user="tbsmoke-prod-$$"
+uat_user="tbsmoke-uat-$$"
 
+as_user() {
+  local user="$1"
+  shift
+  (cd / && sudo -u "$user" -H -- "$@")
+}
+
+home_of() {
+  getent passwd "$1" | cut -d: -f6
+}
+
+# The Instance's .env is private to its owner, so inspect it with sudo.
 deploy_compose() {
   local directory="$1"
   shift
-  docker compose --project-directory "$directory" --env-file "$directory/.env" -f "$directory/compose.yml" "$@"
+  sudo docker compose --project-directory "$directory" --env-file "$directory/.env" -f "$directory/compose.yml" "$@"
+}
+
+read_env() {
+  sudo cat "$1/.env"
 }
 
 cleanup() {
@@ -27,14 +45,18 @@ cleanup() {
     docker logs "$project-app" >&2 || true
     docker logs "$project-failure" >&2 || true
   fi
-  for deploy_project in "${deploy_projects[@]}"; do
-    local directory="$fixture_dir/$deploy_project"
-    if [[ -f "$directory/.env" ]]; then
-      if (( status != 0 )); then
-        deploy_compose "$directory" logs >&2 || true
+  local user directory
+  for user in "$prod_user" "$uat_user"; do
+    getent passwd "$user" >/dev/null || continue
+    for directory in "$(home_of "$user")"/"$project"-*; do
+      if sudo test -f "$directory/.env"; then
+        if (( status != 0 )); then
+          deploy_compose "$directory" logs >&2 || true
+        fi
+        deploy_compose "$directory" down -v >/dev/null 2>&1 || true
       fi
-      deploy_compose "$directory" down -v >/dev/null 2>&1 || true
-    fi
+    done
+    sudo userdel -r "$user" >/dev/null 2>&1 || true
   done
   docker rm -f -v "$project-app" "$project-failure" "$project-db" >/dev/null 2>&1 || true
   docker network rm "$project" >/dev/null 2>&1 || true
@@ -48,7 +70,7 @@ docker build --build-arg "TALLYBADGER_RELEASE=$uat_release" -t "$uat_image" .
 # Distinguish the new image's files from the original ones.
 docker build -t "$upgrade_image" - <<EOF
 FROM $image
-RUN printf '\\n# Upgrade smoke fixture\\n' | tee -a /opt/tallybadger/deploy/compose.yml >> /opt/tallybadger/deploy/tallybadger.sh
+RUN printf '\\n# Upgrade smoke fixture\\n' | tee -a /opt/tallybadger/deploy/compose.yml >> /opt/tallybadger/deploy/tbad
 ENV TALLYBADGER_RELEASE=$upgrade_release
 EOF
 docker run --rm --entrypoint sh "$image" -ec '
@@ -98,33 +120,61 @@ docker logs "$project-failure" 2>&1 | grep -F 'invalid input syntax for type int
 echo "Deployed app image smoke test passed."
 
 assert_deploy_files() {
-  local reference="$1" directory="$2" file
-  for file in compose.yml tallybadger.sh; do
-    docker run --rm --entrypoint cat "$reference" "/opt/tallybadger/deploy/$file" | cmp - "$directory/$file"
-  done
+  local reference="$1" directory="$2" tbad="$3"
+  docker run --rm --entrypoint cat "$reference" /opt/tallybadger/deploy/compose.yml | cmp - "$directory/compose.yml"
+  docker run --rm --entrypoint cat "$reference" /opt/tallybadger/deploy/tbad | grep -v '^instance_dir=' |
+    cmp - <(grep -v '^instance_dir=' "$tbad")
+  grep -Fxq "instance_dir='$directory'" "$tbad"
+  test -x "$tbad"
+  test ! -e "$directory/tallybadger.sh"
 }
 
-custom_uat_backups="$fixture_dir/custom-uat-backups"
+chmod 755 "$fixture_dir"
+install -m 644 install.sh "$fixture_dir/install.sh"
+for user in "$prod_user" "$uat_user"; do
+  sudo useradd --create-home --groups docker --shell /bin/sh "$user"
+  # Lets the UAT account read Prod's backups for reset-uat, and this script inspect both.
+  sudo chmod 755 "$(home_of "$user")"
+done
+prod_home="$(home_of "$prod_user")"
+uat_home="$(home_of "$uat_user")"
+custom_uat_backups="$uat_home/custom-uat-backups"
 unset TALLYBADGER_BASE_PORT
 
 for kind in prod uat; do
-  directory="$fixture_dir/$project-$kind"
+  user_var="${kind}_user"
+  home_var="${kind}_home"
+  user="${!user_var}"
+  home="${!home_var}"
+  directory="$home/$project-$kind"
+  tbad="$home/.local/bin/tbad"
   name="Deploy smoke $kind"
   settings=()
+  path="/usr/bin:/bin"
   selected_image="$image"
   if [[ "$kind" == uat ]]; then
     selected_image="$uat_image"
+    path="$home/.local/bin:$path"
     settings=(--backup-dir "$custom_uat_backups" --backup-retention-days 7 --timezone America/Chicago)
   fi
-  install_output="$(XDG_STATE_HOME="$fixture_dir/state" sh install.sh \
-    --kind "$kind" --name "$name" --dir "$directory" --image "$selected_image" --yes "${settings[@]}")"
-  assert_deploy_files "$selected_image" "$directory"
-  port="$(sed -n 's/^TALLYBADGER_BASE_PORT=//p' "$directory/.env")"
+  install_output="$(as_user "$user" env PATH="$path" sh "$fixture_dir/install.sh" \
+    --kind "$kind" --name "$name" --dir "$directory" --image "$selected_image" --yes "${settings[@]}" \
+    2> "$fixture_dir/$kind-install.err")"
+  cat "$fixture_dir/$kind-install.err" >&2
+  if [[ "$kind" == prod ]]; then
+    grep -Fq '~/.local/bin is not on your PATH' "$fixture_dir/$kind-install.err"
+  elif grep -Fq '~/.local/bin is not on your PATH' "$fixture_dir/$kind-install.err"; then
+    echo "The installer warned about PATH although ~/.local/bin is on it." >&2
+    exit 1
+  fi
+  assert_deploy_files "$selected_image" "$directory" "$tbad"
+  port="$(read_env "$directory" | sed -n 's/^TALLYBADGER_BASE_PORT=//p')"
   printf -v "${kind}_port" '%s' "$port"
   grep -Fq "TallyBadger is healthy: http://localhost:$port " <<< "$install_output"
-  test "$(stat -c '%a' "$directory/.env")" = 600
-  grep -Eq '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$' "$directory/.env"
-  grep -Fxq "TALLYBADGER_INSTANCE_KIND=$kind" "$directory/.env"
+  grep -Fxq '  tbad status' <<< "$install_output"
+  test "$(sudo stat -c '%a %U' "$directory/.env")" = "600 $user"
+  read_env "$directory" | grep -Eq '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$'
+  read_env "$directory" | grep -Fxq "TALLYBADGER_INSTANCE_KIND=$kind"
 
   db_id="$(deploy_compose "$directory" ps -q db)"
   app_id="$(deploy_compose "$directory" ps -q app)"
@@ -150,22 +200,41 @@ assert offset is not None and offset.total_seconds() in (-21600, -18000), dt.iso
 done
 test "$prod_port" != "$uat_port"
 
-grep -v '^TZ=' "$fixture_dir/$project-prod/.env" > "$fixture_dir/no-tz.env"
-env -u TZ docker compose --project-directory "$fixture_dir/$project-prod" \
-  --env-file "$fixture_dir/no-tz.env" \
-  -f "$fixture_dir/$project-prod/compose.yml" config | grep -Eq '^[[:space:]]*TZ:[[:space:]]*null$'
-
-prod_env="$fixture_dir/$project-prod/.env"
-uat_env="$fixture_dir/$project-uat/.env"
-prod_dir="$fixture_dir/$project-prod"
-uat_dir="$fixture_dir/$project-uat"
+prod_dir="$prod_home/$project-prod"
+uat_dir="$uat_home/$project-uat"
+prod_env="$prod_dir/.env"
+uat_env="$uat_dir/.env"
 prod_url="http://127.0.0.1:$prod_port"
 uat_url="http://127.0.0.1:$uat_port"
-test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" != "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
-uat_password="$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")"
-printf '\nTALLYBADGER_PUBLISH_DB=true\n' >> "$uat_env"
-"$fixture_dir/$project-uat/tallybadger.sh" install
-test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$uat_env")" = "$uat_password"
+
+prod_tbad() {
+  as_user "$prod_user" "$prod_home/.local/bin/tbad" "$@"
+}
+
+uat_tbad() {
+  as_user "$uat_user" "$uat_home/.local/bin/tbad" "$@"
+}
+
+if as_user "$prod_user" sh "$fixture_dir/install.sh" --kind uat --name Second --image "$uat_image" --yes \
+  > /dev/null 2> "$fixture_dir/second-install.err"; then
+  echo "A second Instance unexpectedly installed in the Prod account." >&2
+  exit 1
+fi
+grep -Fq "This account already has an Instance at $prod_dir." "$fixture_dir/second-install.err"
+test ! -e "$prod_home/tallybadger-second"
+assert_deploy_files "$image" "$prod_dir" "$prod_home/.local/bin/tbad"
+echo "A second install in the Prod account was refused."
+
+read_env "$prod_dir" | grep -v '^TZ=' > "$fixture_dir/no-tz.env"
+sudo env -u TZ docker compose --project-directory "$prod_dir" \
+  --env-file "$fixture_dir/no-tz.env" \
+  -f "$prod_dir/compose.yml" config | grep -Eq '^[[:space:]]*TZ:[[:space:]]*null$'
+
+test "$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')" != "$(read_env "$uat_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
+uat_password="$(read_env "$uat_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
+as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_PUBLISH_DB=true\n" >> "$1"' sh "$uat_env"
+uat_tbad install
+test "$(read_env "$uat_dir" | grep '^TALLYBADGER_DB_PASSWORD=')" = "$uat_password"
 test "$(docker port "$(deploy_compose "$uat_dir" ps -q db)" 5432/tcp)" = "127.0.0.1:$((uat_port + 1))"
 
 create_account() {
@@ -176,8 +245,29 @@ create_account() {
 create_account "$prod_url" "First Prod account"
 create_account "$uat_url" "UAT-only account"
 
+grep -Fq 'Application startup complete' <<< "$(prod_tbad logs app)"
+grep -Fq 'Backup service started' <<< "$(prod_tbad logs)"
+prod_tbad down
+test -z "$(deploy_compose "$prod_dir" ps -aq)"
+if prod_tbad status > "$fixture_dir/down-status"; then
+  echo "status unexpectedly succeeded with the Prod Instance down." >&2
+  exit 1
+fi
+grep -Fxq 'Health: unavailable' "$fixture_dir/down-status"
+grep -Fxq 'app: stopped' "$fixture_dir/down-status"
+prod_tbad up
+curl -fsS "$prod_url/accounts" | jq -e 'any(.[]; .name == "First Prod account")'
+app_before_restart="$(deploy_compose "$prod_dir" ps -q app)"
+prod_tbad restart
+test "$(deploy_compose "$prod_dir" ps -q app)" != "$app_before_restart"
+curl -fsS "$prod_url/accounts" | jq -e 'any(.[]; .name == "First Prod account")'
+echo "tbad up, down, restart and logs managed the Prod Instance."
+
 for kind in prod uat; do
-  directory="$fixture_dir/$project-$kind"
+  user_var="${kind}_user"
+  home_var="${kind}_home"
+  user="${!user_var}"
+  directory="${!home_var}/$project-$kind"
   port_var="${kind}_port"
   if [[ "$kind" == prod ]]; then
     backup_dir="$directory/backups"
@@ -185,7 +275,7 @@ for kind in prod uat; do
     backup_dir="$custom_uat_backups"
   fi
 
-  status_output="$("$directory/tallybadger.sh" status)"
+  status_output="$("${kind}_tbad" status)"
   printf '%s\n' "$status_output"
   if [[ "$kind" == prod ]]; then
     grep -Fxq "Release: $release" <<< "$status_output"
@@ -194,6 +284,9 @@ for kind in prod uat; do
   fi
   grep -Fxq "Instance: Deploy smoke $kind" <<< "$status_output"
   grep -Fxq 'Health: ok' <<< "$status_output"
+  for service in app db backup; do
+    grep -Fxq "$service: running" <<< "$status_output"
+  done
   grep -Fxq 'Newest snapshot: none' <<< "$status_output"
   curl -fsS "http://127.0.0.1:${!port_var}/health" | jq -e --arg kind "$kind" '
     .status == "ok" and .instance_name == ("Deploy smoke " + $kind) and .instance_kind == $kind
@@ -202,11 +295,10 @@ for kind in prod uat; do
 
   expired_snapshot="$backup_dir/tallybadger-complete-20200101-020000.tar.gz"
   unrelated_file="$backup_dir/keep-me.txt"
-  printf 'expired' > "$expired_snapshot"
-  printf 'keep' > "$unrelated_file"
-  touch -d '45 days ago' "$expired_snapshot" "$unrelated_file"
+  as_user "$user" sh -ec 'printf expired > "$1"; printf keep > "$2"; touch -d "45 days ago" "$1" "$2"' \
+    sh "$expired_snapshot" "$unrelated_file"
 
-  "$directory/tallybadger.sh" backup
+  "${kind}_tbad" backup
   test ! -e "$expired_snapshot"
   test -f "$unrelated_file"
 
@@ -217,7 +309,7 @@ for kind in prod uat; do
   snapshot="${snapshots[0]}"
   tar -xzOf "$snapshot" metadata.json | jq -e '.export_type == "complete"'
 
-  status_after_backup="$("$directory/tallybadger.sh" status)"
+  status_after_backup="$("${kind}_tbad" status)"
   grep -Fxq "Newest snapshot: $(basename "$snapshot")" <<< "$status_after_backup"
   if [[ "$kind" == prod ]]; then
     prod_snapshot="$snapshot"
@@ -226,22 +318,22 @@ done
 
 deploy_compose "$prod_dir" exec -T backup touch -d '1 day ago' "/backups/${prod_snapshot##*/}"
 create_account "$prod_url" "Second Prod account"
-"$prod_dir/tallybadger.sh" backup
-printf '\nTALLYBADGER_PROD_BACKUP_DIR=../%s-prod/backups\n' "$project" >> "$uat_env"
+prod_tbad backup
+as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_PROD_BACKUP_DIR=%s\n" "$2" >> "$1"' sh "$uat_env" "$prod_dir/backups"
 
-"$uat_dir/tallybadger.sh" reset-uat "$prod_snapshot"
+uat_tbad reset-uat "$prod_snapshot"
 curl -fsS "$uat_url/accounts" | jq -e 'map(.name) |
   index("First Prod account") != null and index("Second Prod account") == null and
   index("UAT-only account") == null'
 
-"$uat_dir/tallybadger.sh" reset-uat
+uat_tbad reset-uat
 curl -fsS "$uat_url/accounts" | jq -e 'map(.name) |
   index("First Prod account") != null and index("Second Prod account") != null and
   index("UAT-only account") == null'
 
 assert_prod_refuses_reset() {
   local output
-  if output=$("$prod_dir/tallybadger.sh" reset-uat "$prod_snapshot" 2>&1); then
+  if output=$(prod_tbad reset-uat "$prod_snapshot" 2>&1); then
     echo "reset-uat unexpectedly succeeded against Prod." >&2
     exit 1
   fi
@@ -251,18 +343,18 @@ assert_prod_refuses_reset() {
 }
 
 assert_prod_refuses_reset
-sed -i 's/^TALLYBADGER_INSTANCE_KIND=prod$/TALLYBADGER_INSTANCE_KIND=uat/' "$prod_env"
+as_user "$prod_user" sed -i 's/^TALLYBADGER_INSTANCE_KIND=prod$/TALLYBADGER_INSTANCE_KIND=uat/' "$prod_env"
 assert_prod_refuses_reset
-sed -i 's/^TALLYBADGER_INSTANCE_KIND=uat$/TALLYBADGER_INSTANCE_KIND=prod/' "$prod_env"
+as_user "$prod_user" sed -i 's/^TALLYBADGER_INSTANCE_KIND=uat$/TALLYBADGER_INSTANCE_KIND=prod/' "$prod_env"
 echo "UAT erase-reload and Prod refusal smoke tests passed."
 
 prod_backup_dir="$prod_dir/backups"
-prod_password="$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")"
+prod_password="$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
 shopt -s nullglob
 before_upgrade_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
 shopt -u nullglob
 
-upgrade_output="$("$prod_dir/tallybadger.sh" upgrade "$upgrade_release")"
+upgrade_output="$(prod_tbad upgrade "$upgrade_release")"
 printf '%s\n' "$upgrade_output"
 pre_upgrade_snapshot_name="$(sed -n 's/^Saved snapshot: //p' <<< "$upgrade_output" | head -n 1)"
 test -n "$pre_upgrade_snapshot_name"
@@ -275,12 +367,12 @@ after_upgrade_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
 shopt -u nullglob
 test "${#after_upgrade_snapshots[@]}" -eq "$(( ${#before_upgrade_snapshots[@]} + 1 ))"
 
-test "$(stat -c '%a' "$prod_env")" = 600
-grep -Fxq "TALLYBADGER_IMAGE=$upgrade_image" "$prod_env"
-assert_deploy_files "$upgrade_image" "$prod_dir"
-test "$(grep '^TALLYBADGER_DB_PASSWORD=' "$prod_env")" = "$prod_password"
+test "$(sudo stat -c '%a %U' "$prod_env")" = "600 $prod_user"
+read_env "$prod_dir" | grep -Fxq "TALLYBADGER_IMAGE=$upgrade_image"
+assert_deploy_files "$upgrade_image" "$prod_dir" "$prod_home/.local/bin/tbad"
+test "$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')" = "$prod_password"
 
-status_after_upgrade="$("$prod_dir/tallybadger.sh" status)"
+status_after_upgrade="$(prod_tbad status)"
 printf '%s\n' "$status_after_upgrade"
 grep -Fxq "Release: $upgrade_release" <<< "$status_after_upgrade"
 grep -Fxq 'Instance: Deploy smoke prod' <<< "$status_after_upgrade"
@@ -292,21 +384,21 @@ curl -fsS "http://127.0.0.1:${prod_port}/health" | jq -e --arg release "$upgrade
 '
 curl -fsS "http://127.0.0.1:${prod_port}/accounts" | jq -e 'type == "array"'
 
-cp "$prod_env" "$fixture_dir/prod-before-refusal.env"
+read_env "$prod_dir" > "$fixture_dir/prod-before-refusal.env"
 prod_app_id="$(deploy_compose "$prod_dir" ps -q app)"
-if "$prod_dir/tallybadger.sh" upgrade pr-1 > "$fixture_dir/refused-upgrade.out" 2> "$fixture_dir/refused-upgrade.err"; then
+if prod_tbad upgrade pr-1 > "$fixture_dir/refused-upgrade.out" 2> "$fixture_dir/refused-upgrade.err"; then
   echo "Prod upgrade unexpectedly accepted a PR image tag." >&2
   exit 1
 fi
 grep -Fxq 'Prod requires a Release image tag (YYYYMMDD-HHMM).' "$fixture_dir/refused-upgrade.err"
-cmp "$prod_env" "$fixture_dir/prod-before-refusal.env"
+read_env "$prod_dir" | cmp - "$fixture_dir/prod-before-refusal.env"
 test "$(deploy_compose "$prod_dir" ps -q app)" = "$prod_app_id"
-test "$("$prod_dir/tallybadger.sh" status)" = "$status_after_upgrade"
+test "$(prod_tbad status)" = "$status_after_upgrade"
 after_refusal_snapshots=("$prod_backup_dir"/tallybadger-complete-*.tar.gz)
 test "${#after_refusal_snapshots[@]}" -eq "${#after_upgrade_snapshots[@]}"
 echo "Prod refused a PR image tag without changing the Instance."
 
-if "$prod_dir/tallybadger.sh" upgrade "$broken_tag" > "$fixture_dir/failed-upgrade.out" 2> "$fixture_dir/failed-upgrade.err"; then
+if prod_tbad upgrade "$broken_tag" > "$fixture_dir/failed-upgrade.out" 2> "$fixture_dir/failed-upgrade.err"; then
   echo "upgrade unexpectedly succeeded for a missing/unstartable image tag." >&2
   exit 1
 fi
@@ -319,15 +411,15 @@ grep -Fq "Upgrade to $broken_image failed" "$fixture_dir/failed-upgrade.err"
 grep -Fq "$failed_snapshot" "$fixture_dir/failed-upgrade.err"
 
 deploy_compose "$uat_dir" stop app
-if "$uat_dir/tallybadger.sh" status > "$fixture_dir/stopped-status"; then
+if uat_tbad status > "$fixture_dir/stopped-status"; then
   echo "status unexpectedly succeeded with the UAT app stopped." >&2
   exit 1
 fi
 grep -Fxq 'Health: unavailable' "$fixture_dir/stopped-status"
-if "$uat_dir/tallybadger.sh" upgrade "$upgrade_release" > "$fixture_dir/aborted-upgrade.out" 2> "$fixture_dir/aborted-upgrade.err"; then
+if uat_tbad upgrade "$upgrade_release" > "$fixture_dir/aborted-upgrade.out" 2> "$fixture_dir/aborted-upgrade.err"; then
   echo "upgrade unexpectedly succeeded when pre-upgrade snapshot could not be taken." >&2
   exit 1
 fi
-grep -Fxq "TALLYBADGER_IMAGE=$uat_image" "$uat_env"
+read_env "$uat_dir" | grep -Fxq "TALLYBADGER_IMAGE=$uat_image"
 grep -Fq 'Pre-upgrade snapshot failed' "$fixture_dir/aborted-upgrade.err"
 echo "Two deployed Instances passed install, backup, pruning, UAT reset, upgrade, and status smoke tests."
