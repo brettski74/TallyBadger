@@ -39,4 +39,4 @@ ENV TALLYBADGER_UI_DIR=/app/ui
 ENV TALLYBADGER_SQL_DIR=/app/sql
 ENV TALLYBADGER_DATABASE_URL=postgresql://tallybadger:tallybadger@db:5432/tallybadger
 
-CMD ["sh", "-ec", "tallybadger-migrate --pending-only; exec uvicorn tallybadger.main:app --host 0.0.0.0 --port 8080"]
+CMD ["sh", "-ec", "tallybadger-migrate --pending-only; exec tallybadger-api --port 8080"]

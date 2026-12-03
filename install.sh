@@ -94,6 +94,24 @@ slugify() {
     LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//'
 }
 
+# Names and addresses this host answers to, for the generated certificate (TALLYBADGER_TLS_SANS).
+detect_tls_sans() {
+    host=$(hostname 2>/dev/null || uname -n)
+    fqdn=$(hostname -f 2>/dev/null || true)
+    {
+        printf '%s\n' "$host"
+        [ "$fqdn" = "$host" ] || printf '%s\n' "$fqdn"
+        if command -v ip >/dev/null 2>&1; then
+            for family in -4 -6; do
+                ip -o "$family" addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }'
+            done
+        else
+            hostname -I 2>/dev/null | tr ' ' '\n'
+        fi
+        printf '%s\n' localhost 127.0.0.1 app
+    } | awk 'NF && !seen[$0]++' | paste -sd, -
+}
+
 detect_host_timezone() {
     if [ -r /etc/timezone ]; then
         tz=$(tr -d '[:space:]' < /etc/timezone)
@@ -277,7 +295,9 @@ settings=$(
     dotenv TALLYBADGER_BACKUP_DIR "$backup_dir" &&
     dotenv TALLYBADGER_BACKUP_TIME "$backup_time" &&
     dotenv TALLYBADGER_BACKUP_RETENTION_DAYS "$retention" &&
-    dotenv TZ "$timezone"
+    dotenv TZ "$timezone" &&
+    dotenv TALLYBADGER_TLS native &&
+    dotenv TALLYBADGER_TLS_SANS "$(detect_tls_sans)"
 ) || exit 1
 
 stage=$(mktemp -d)
@@ -297,10 +317,11 @@ mkdir -p -- "$(dirname -- "$registry")"
 printf '%s\n' "$dir" >> "$registry"
 install_tbad "$stage/tbad" "$dir" "$tbad_path" || fail "Could not write $tbad_path."
 "$tbad_path" install
-printf '\nTallyBadger is healthy: http://localhost:%s (or use this host\047s LAN address).\n' "$base"
+printf '\nTallyBadger is healthy: https://localhost:%s (or use this host\047s LAN address).\n' "$base"
+printf 'It uses a self-signed certificate until you install one; browsers will warn until then.\n'
 printf 'Manage this Instance with tbad:\n'
 printf '  tbad %s\n' status 'up | down | restart' 'logs [-f] [app|db|backup]' backup 'upgrade <tag>' \
-    'reset-uat [snapshot] (UAT only)'
+    'reset-uat [snapshot] (UAT only)' 'install-cert <cert.pem> <key.pem> | --self-signed'
 case ":$PATH:" in
     *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
     *) printf '%s\n' "Warning: ~/.local/bin is not on your PATH, so the tbad command won't be found." \

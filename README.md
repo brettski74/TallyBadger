@@ -214,12 +214,48 @@ they were deliberately stopped.
 | `tbad up` | Start the Instance's services |
 | `tbad down` | Stop and remove its containers (the database volume and backups stay) |
 | `tbad restart` | Restart its services |
-| `tbad status` | Show the Release, Instance name, health, service states and newest Snapshot |
+| `tbad status` | Show the Release, Instance name, health, certificate expiry and SHA-256 fingerprint (warning within 30 days of expiry), service states and newest Snapshot |
 | `tbad logs [-f] [app\|db\|backup]` | Show recent logs for all services or one |
 | `tbad install` | Re-apply `.env` and start the Instance |
 | `tbad backup` | Take a `complete` Snapshot now |
 | `tbad reset-uat [snapshot]` | Replace a UAT Instance's books with a Snapshot |
 | `tbad upgrade <tag>` | Snapshot, then move the Instance to another image tag |
+| `tbad install-cert [--force] <cert.pem> <key.pem>` | Check and install a certificate, then restart `app` |
+| `tbad install-cert --self-signed` | Replace the certificate with a fresh self-signed one, then restart `app` |
+
+### HTTPS
+
+Every Instance serves the UI and API over HTTPS on BASE (`https://<host>:<BASE>`).
+`TALLYBADGER_TLS` in `.env` picks how:
+
+- `native` (default): the app serves TLS itself with the Instance's
+  `tls/cert.pem` (may be a full chain) and `tls/key.pem`. There is no plain-HTTP
+  listener and no redirect.
+- `proxy`: the app serves plain HTTP on `127.0.0.1:BASE` only, for a reverse
+  proxy on the same host that terminates TLS. The app trusts the last
+  `X-Forwarded-Proto`/`X-Forwarded-For` entry, which that one proxy hop adds.
+- `off` is for local development only; `tbad` refuses it and the app refuses
+  it on a Prod Instance.
+
+On first start with neither file present, the app generates a self-signed
+certificate valid for 825 days for the names in `TALLYBADGER_TLS_SANS`. The
+installer fills that list with the host name, FQDN, non-loopback addresses,
+`localhost`, `127.0.0.1` and `app`; edit it if the host is reached by other names.
+Browsers warn about a self-signed certificate until you install one from your
+own CA or a public CA:
+
+```sh
+tbad install-cert ./books.example.crt ./books.example.key
+```
+
+The app image checks that both files parse as PEM, the key matches the
+certificate, the certificate has not expired and at least one of its names is in
+`TALLYBADGER_TLS_SANS` (`--force` skips only that last check). A rejected
+certificate leaves the current one in place. The app never overwrites existing
+files at startup, and refuses to start if only one of them is present.
+
+While an Instance uses the self-signed certificate, pass `--insecure` (or
+`--cacert <instance>/tls/cert.pem`) to the `curl` examples below.
 
 ### Backups and restoring a Snapshot
 
@@ -243,7 +279,7 @@ attachments and can be loaded into newer Releases.
 
 - **Restoring a Snapshot:** Load a `.tar.gz` Snapshot back into a running
   Instance through either:
-  - **UI:** Open `http://<host>:<TALLYBADGER_BASE_PORT>`, go to the **Configuration**
+  - **UI:** Open `https://<host>:<TALLYBADGER_BASE_PORT>`, go to the **Configuration**
     tab, choose the Snapshot `.tar.gz` file, pick a restore mode
     (`erase-reload` to replace the Instance's books with the Snapshot), and
     import.
@@ -253,7 +289,7 @@ attachments and can be loaded into newer Releases.
     curl -fsS -X POST \
       --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
       -H "Content-Type: application/gzip" \
-      "http://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
+      "https://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
     ```
 
 ### Reset a UAT instance
@@ -338,7 +374,7 @@ previous Release on a clean database and erase-reloading the pre-upgrade
    curl -fsS -X POST \
      --data-binary @./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz \
      -H "Content-Type: application/gzip" \
-     "http://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
+     "https://<host>:<TALLYBADGER_BASE_PORT>/backup/import?restore_mode=erase-reload"
    ```
 
 5. Confirm the Instance is healthy on the previous Release:
@@ -365,7 +401,7 @@ PYTHONPATH=src .venv/bin/python -m tallybadger.dev_compose up --build
 
 - The Compose wrapper resolves `TALLYBADGER_BASE_PORT` and derives the host
   mappings. Plain `docker compose` uses the default local block.
-- Built UI and API: http://127.0.0.1:9081 (BASE+1). The app image runs pending SQL migrations before serving; a migration failure stops the container.
+- Built UI and API: http://127.0.0.1:9081 (BASE+1), plain HTTP (`TALLYBADGER_TLS=off`). The app image runs pending SQL migrations before serving; a migration failure stops the container.
 - Postgres: `localhost:9082` (BASE+2), user/db/password `tallybadger` (change for real deployments). Timezone is aligned in three places: the container clock (`TZ` and mounted `/etc/localtime`), persisted defaults on the `tallybadger` database and role (init script on first volume create; reapplied on every `make db-migrate` / `apply_sql_migrations`), and `SET TIME ZONE` on each app connection. Override with `TALLYBADGER_TIMEZONE`, `TALLYBADGER_IMPORT_TZ`, or `TZ` (see `tallybadger.core.timezone`).
 
 The image defaults to `dev`. Set `--build-arg TALLYBADGER_RELEASE=<tag>` at image build time for a PR build (`pr-<n>`) or a Release (`YYYYMMDD-HHMM`).

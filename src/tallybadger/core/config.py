@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     release: str = "dev"
     instance_name: str = "TallyBadger"
     instance_kind: Literal["prod", "uat"] = "uat"
+    tls: Literal["native", "proxy", "off"] = "native"
+    tls_sans: str = ""
+    tls_dir: Path = Path("/app/tls")
 
     @classmethod
     def settings_customise_sources(
