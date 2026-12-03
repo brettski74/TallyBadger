@@ -76,7 +76,7 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `backup` | export, import | |
 | `users` | manage | Users and password resets |
 | `roles` | manage | Roles and the catalogue |
-| `api-keys` | create | no routes yet |
+| `api-keys` | create | your own keys; everyone's also needs `users:manage` |
 | `security-settings` | read, update | |
 
 Each User has exactly one Role. Four are built in, seeded by migration `038_roles_and_permissions`, and can't be edited or deleted (409 `Built-in Role Viewer can't be edited or deleted.`):
@@ -140,6 +140,22 @@ A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<ra
 - An unknown, malformed, revoked or expired key, or one whose User is inactive, answers 401 `{"detail": "Invalid API key: unknown, revoked or expired."}`.
 - A Bearer request never reads or sets the Session cookie, never creates a Session and skips the cross-site check below. API keys cannot sign in at `/auth/login`.
 - A key may call only routes that name a Permission, and only when both the key and its User's Role carry it (otherwise 403 `Missing permission <name>.`). Signed-in-only routes such as `/auth/me` answer 403 `API key refused: <method> <path> needs a signed-in User.`.
+
+### User API keys
+
+A User with `api-keys:create` opens **My API keys** in the header's user menu to create keys for their own programs (the Android capture app, scripts). They pick a name (unique among their live keys), an optional expiry and Permissions from those their Role grants. The secret is shown once, on creation, and can't be retrieved afterwards. The list shows each key's Permissions, created, last-used and expiry dates and status; **Revoke** stops a key at once and keeps its row. Administrators (`users:manage`) see and revoke every User's keys under **Configuration → API keys**, where the System API key is listed read-only.
+
+An API key acts for its User with **key Permissions ∩ the User's current Role**, worked out on every request: removing a Permission from the Role limits the key at once, and disabling the User blocks all their keys at once.
+
+| Route (all `api-keys:create`) | Effect |
+| --- | --- |
+| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named phone.` |
+| `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`), never a secret. `?all=true` lists every User's and also needs `users:manage` |
+| `DELETE /api-keys/{id}` | Revokes your key, or anyone's with `users:manage` (otherwise 403); 204, and revoking again changes nothing. The System API key answers 409 |
+
+Creating and revoking a key are logged with its name, its User and who acted, never the secret.
+
+`tbsave` and `tbload` send `Authorization: Bearer` with `--api-key SECRET`, or `TALLYBADGER_API_KEY` when the flag is absent; curl reads the header from a private temp file, so the secret never shows in the process list. A key for `tbsave` needs `backup:export`; one for `tbload` needs `backup:import`.
 
 ### The System API key
 

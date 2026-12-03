@@ -354,3 +354,11 @@ def test_tbload_pack_directory_to_zip_uses_user_input_label_in_errors(tmp_path: 
 def test_tbload_default_port_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TALLYBADGER_BASE_PORT", "8092")
     assert tbload.parse_args([]).port == 8093
+
+
+def test_api_key_flag_wins_over_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TALLYBADGER_API_KEY", "tb_from_env")
+    assert tbload.resolve_api_key("tb_from_flag") == "tb_from_flag"
+    assert tbload.resolve_api_key(None) == "tb_from_env"
+    monkeypatch.delenv("TALLYBADGER_API_KEY")
+    assert tbload.resolve_api_key(None) is None

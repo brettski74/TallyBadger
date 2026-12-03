@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
-from tallybadger.auth.api_keys import ApiKeySecretError, parse_secret
+from tallybadger.auth.api_keys import ApiKeySecretError, effective_permissions, new_secret, parse_secret
 from tallybadger.auth.permissions import (
     ADMINISTRATOR,
     ALL_PERMISSIONS,
@@ -91,6 +91,26 @@ class RoleInUseError(ValueError):
 
 class SystemRoleError(ValueError):
     """The System Role belongs to the System user only."""
+
+
+class ApiKeyNotFoundError(LookupError):
+    """No API key with that id."""
+
+
+class ApiKeyExistsError(ValueError):
+    """The owner already has a live API key with that name."""
+
+
+class ApiKeyInvalidError(ValueError):
+    """A bad API key name, Permission list or expiry."""
+
+
+class ApiKeyAccessError(PermissionError):
+    """Another User's API key, without ``users:manage``."""
+
+
+class SystemApiKeyError(ValueError):
+    """The System API key can't be revoked through the API."""
 
 
 class LoginThrottled(Exception):
@@ -515,7 +535,89 @@ class AuthService:
         key_permissions = frozenset(row["permissions"])
         return SignedInUser(row["id"], row["username"], False,
                             api_key_permissions=key_permissions, role=row["role_name"],
-                            permissions=key_permissions & frozenset(row["role_permissions"]))
+                            permissions=effective_permissions(key_permissions, row["role_permissions"]))
+
+    def get_user_id(self, username: str) -> int:
+        with self._connect() as conn:
+            return self._user_id(conn, username)
+
+    def create_api_key(
+        self, owner: SignedInUser, name: str, permissions: list[str],
+        expires_at: datetime | None = None,
+    ) -> dict:
+        """Create an API key for ``owner``; the result carries its ``secret``, which is never stored or shown again."""
+        key_name = name.strip()
+        if not 1 <= len(key_name) <= API_KEY_NAME_MAX:
+            raise ApiKeyInvalidError(
+                f"API key name must be 1-{API_KEY_NAME_MAX} characters (got {len(key_name)})."
+            )
+        granted = check_permissions(permissions)
+        if not granted:
+            raise ApiKeyInvalidError(f"API key {key_name} needs at least one permission.")
+        beyond = [p for p in granted if p not in owner.permissions]
+        if beyond:
+            raise ApiKeyInvalidError(
+                f"API key {key_name} can't have permissions your Role lacks: {', '.join(beyond)}."
+            )
+        now = self._clock()
+        if expires_at is not None and expires_at <= now:
+            raise ApiKeyInvalidError(
+                f"API key {key_name} expiry {expires_at.isoformat()} is not in the future."
+            )
+        secret = new_secret()
+        with self._connect() as conn:
+            clash = conn.execute(
+                "SELECT 1 FROM api_keys WHERE user_id = %s AND name = %s AND revoked_at IS NULL",
+                (owner.user_id, key_name),
+            ).fetchone()
+            if clash is not None:
+                raise ApiKeyExistsError(f"You already have an API key named {key_name}.")
+            key_row = _first(conn.execute(
+                """
+                INSERT INTO api_keys (key_id, user_id, name, secret_hash, permissions, expires_at, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+                """,
+                (secret.key_id, owner.user_id, key_name, secret.hash, granted, expires_at, now),
+            ).fetchone())
+            key = self._api_key(conn, key_row)
+        logger.info("Created API key %s for User %s with %s", key_name, key["username"],
+                    _describe_permissions(granted))
+        return {**key, "secret": secret.secret}
+
+    def list_api_keys(self, user_id: int | None) -> list[dict]:
+        """``user_id``'s API keys, or everyone's when None, newest first within each User."""
+        where, params = ("WHERE k.user_id = %s", (user_id,)) if user_id is not None else ("", ())
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_API_KEY_COLUMNS_SQL} FROM api_keys k JOIN users u ON u.id = k.user_id "
+                f"{where} ORDER BY u.username <> %s, u.username, k.created_at DESC, k.id DESC",
+                (*params, SYSTEM_USERNAME),
+            ).fetchall()
+        return [_api_key_row(row) for row in rows]
+
+    def revoke_api_key(self, key_row: int, actor: SignedInUser) -> None:
+        """Revoke a key: your own, or anyone's with ``users:manage``. The row stays; revoking twice changes nothing."""
+        with self._connect() as conn:
+            key = self._api_key(conn, key_row)
+            if key["user_id"] != actor.user_id and "users:manage" not in actor.permissions:
+                raise ApiKeyAccessError("Missing permission users:manage.")
+            if key["is_system"]:
+                raise SystemApiKeyError(
+                    "The System API key can't be revoked; replace it with tbad rotate-service-key."
+                )
+            if key["revoked_at"] is not None:
+                return
+            conn.execute("UPDATE api_keys SET revoked_at = %s WHERE id = %s", (self._clock(), key_row))
+        logger.info("Revoked API key %s of User %s%s", key["name"], key["username"], _by(actor.username))
+
+    def _api_key(self, conn: Connection, key_row: int) -> dict:
+        row = conn.execute(
+            f"SELECT {_API_KEY_COLUMNS_SQL} FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.id = %s",
+            (key_row,),
+        ).fetchone()
+        if row is None:
+            raise ApiKeyNotFoundError(f"No API key with id {key_row}.")
+        return _api_key_row(row)
 
     def ensure_system_key(self, secret: str) -> None:
         """Make ``secret`` the one live System API key; revoke every other System key.
@@ -605,6 +707,21 @@ _ROLE_COLUMNS_SQL = (
     "r.created_at, r.updated_at"
 )
 ROLE_NAME_MAX = 64
+API_KEY_NAME_MAX = 100
+_API_KEY_COLUMNS = (
+    "id", "name", "user_id", "username", "permissions", "is_system", "created_at", "last_used_at",
+    "expires_at", "revoked_at",
+)
+_API_KEY_COLUMNS_SQL = (
+    "k.id, k.name, k.user_id, u.username, k.permissions, k.is_system, k.created_at, k.last_used_at, "
+    "k.expires_at, k.revoked_at"
+)
+
+
+def _api_key_row(row) -> dict:
+    key = _dict(row, _API_KEY_COLUMNS)
+    granted = set(key["permissions"])
+    return {**key, "permissions": [p for p in ALL_PERMISSIONS if p in granted]}
 
 
 def _role_row(row) -> dict:
