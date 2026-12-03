@@ -457,7 +457,7 @@ def test_install_creates_the_first_admin_and_asks_again_after_a_rejected_passwor
     result = owner.install(*FLAGS, answers="\n" + "too short\n" * 2 + "owner passphrase\n" * 2)
     assert result.returncode == 0, result.stderr
     assert "Admin username [admin]: " in result.stderr
-    assert result.stderr.count("Password for admin (at least 12 characters): ") == 2
+    assert result.stderr.count("Password for admin: ") == 2
     assert "Password must be at least 12 characters." in result.stderr
     assert [c.split(" exec ")[1] for c in _admin_calls(owner)] == [
         "-T app tallybadger-admin create-admin --username admin",

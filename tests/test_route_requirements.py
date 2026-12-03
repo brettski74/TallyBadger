@@ -22,7 +22,10 @@ except ImportError:  # pragma: no cover - older FastAPI lists routes flat
 
 PUBLIC = {("GET", "/health"), ("GET", "/"), ("POST", "/auth/login")}
 SIGNED_IN_ONLY = {("GET", "/date-range/resolve"), ("GET", "/openapi.json"), ("GET", "/docs")}
-PASSWORD_DUE_ALLOWED = {("GET", "/auth/me"), ("POST", "/auth/password"), ("POST", "/auth/logout")}
+PASSWORD_DUE_ALLOWED = {
+    ("GET", "/auth/me"), ("POST", "/auth/password"), ("POST", "/auth/password-check"),
+    ("POST", "/auth/logout"),
+}
 # The spec's catalogue table (#322), route by route.
 PERMISSIONS = {
     ("GET", "/accounts"): ("accounts:read",),
@@ -104,6 +107,8 @@ PERMISSIONS = {
     ("POST", "/roles"): ("roles:manage",),
     ("PATCH", "/roles/{role_id}"): ("roles:manage",),
     ("DELETE", "/roles/{role_id}"): ("roles:manage",),
+    ("GET", "/security-settings"): ("security-settings:read",),
+    ("PATCH", "/security-settings"): ("security-settings:update",),
 }
 STATIC_MOUNTS = {"/assets"}
 

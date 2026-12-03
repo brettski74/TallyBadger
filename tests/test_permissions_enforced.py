@@ -62,11 +62,13 @@ SAMPLES = [
     ("POST", "/users/bea/password", "users:manage"),
     ("GET", "/permissions", "roles:manage"),
     ("DELETE", "/roles/1", "roles:manage"),
+    ("GET", "/security-settings", "security-settings:read"),
+    ("PATCH", "/security-settings", "security-settings:update"),
 ]
 
 
 def test_the_samples_cover_every_routed_resource() -> None:
-    resources = {p.split(":")[0] for p in ALL_PERMISSIONS} - {"api-keys", "security-settings"}
+    resources = {p.split(":")[0] for p in ALL_PERMISSIONS} - {"api-keys"}
     assert {p.split(":")[0] for _, _, p in SAMPLES} == resources
 
 

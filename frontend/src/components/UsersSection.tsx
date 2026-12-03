@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { FilePlus2, KeyRound, RefreshCcw, SquareCheckBig, SquareX } from "lucide-react";
 
 import { listRoles, SYSTEM_ROLE, type Role } from "../api/roles";
+import { PasswordFeedback } from "../auth/PasswordFeedback";
 import { createUser, listUsers, resetUserPassword, setUserActive, setUserRole, type User } from "../api/users";
 import { useAuth } from "../auth/AuthContext";
 import {
@@ -350,7 +351,8 @@ function TemporaryPasswordDialog({ mode, roles, isMac, onSubmit, onClose }: Dial
             />
           </label>
         </div>
-        <p className="muted">At least 12 characters. The User chooses their own password at next sign-in.</p>
+        <PasswordFeedback password={password} username={mode.kind === "create" ? username : mode.username} />
+        <p className="muted">The User chooses their own password at next sign-in.</p>
         {error && (
           <p className="error-text" role="alert">
             {error}

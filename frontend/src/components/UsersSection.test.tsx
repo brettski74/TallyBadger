@@ -172,6 +172,27 @@ describe("UsersSection", () => {
     expect(select).toHaveDisplayValue("Viewer");
   });
 
+  it("gives live feedback on the temporary password, judged for the new User", async () => {
+    const calls = serveUsers([user("system"), user("admin")], {
+      "POST /auth/password-check": { status: 200, body: {
+        acceptable: false, guesses_log10: 8.3, required_log10: 11.98,
+        warning: "", suggestions: ["Avoid repeated words and characters."],
+      } },
+    });
+    render(<UsersSection />);
+    await screen.findByText("admin");
+    fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
+    const dialog = screen.getByRole("dialog", { name: "New User" });
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "beatrix" } });
+    fireEvent.change(within(dialog).getByLabelText("Temporary password"), { target: { value: "beatrix2026beatrix" } });
+    const feedback = await within(dialog).findByTestId("password-feedback");
+    expect(feedback).toHaveTextContent("Not acceptable yet");
+    expect(feedback).toHaveTextContent("Avoid repeated words and characters.");
+    expect(calls.find((c) => c.key === "POST /auth/password-check")?.body).toEqual({
+      password: "beatrix2026beatrix", username: "beatrix",
+    });
+  });
+
   it("opens New User with Ctrl+Shift+N", async () => {
     serveUsers([user("system")]);
     render(<UsersSection />);

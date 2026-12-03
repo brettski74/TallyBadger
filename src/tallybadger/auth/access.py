@@ -2,7 +2,8 @@
 
 ``public`` needs nothing; ``signed_in`` needs a signed-in User whose password is
 not due for a change; ``signed_in_password_due`` also admits a User who must
-change their password (only /auth/me, /auth/password and /auth/logout use it).
+change their password (only /auth/me, /auth/password, /auth/password-check
+and /auth/logout use it).
 ``requires(*permissions)`` needs a signed-in User whose Role grants every named
 Permission (#331), or an API key whose effective Permissions (the key's own
 Permissions intersected with its User's Role) do. An ``Authorization: Bearer``

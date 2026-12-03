@@ -1,4 +1,4 @@
-"""Password hashing (Argon2id, argon2-cffi defaults) and the minimum password policy."""
+"""Password hashing (Argon2id, argon2-cffi defaults) and usernames; the policy is in ``policy``."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import re
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 1024
 USERNAME_PATTERN = re.compile(r"^[a-z0-9._-]{3,32}$")
 
@@ -31,18 +30,6 @@ def normalize_username(raw: str) -> str:
             f"Invalid username {raw!r}: use 3-32 characters from a-z, 0-9, '.', '_' and '-'."
         )
     return username
-
-
-def check_password_policy(password: str) -> None:
-    """Raise PasswordPolicyError when the password breaks the policy."""
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise PasswordPolicyError(
-            f"Password must be at least {MIN_PASSWORD_LENGTH} characters (got {len(password)})."
-        )
-    if len(password) > MAX_PASSWORD_LENGTH:
-        raise PasswordPolicyError(
-            f"Password must be at most {MAX_PASSWORD_LENGTH} characters (got {len(password)})."
-        )
 
 
 def hash_password(password: str) -> str:
