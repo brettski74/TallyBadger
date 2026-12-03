@@ -128,7 +128,7 @@ PYTHONPATH=src .venv/bin/python -m tallybadger.tbad logs api
 PYTHONPATH=src .venv/bin/python -m tallybadger.tbad down
 ```
 
-The first `tbad up` creates a `dev` User with a random password and writes it to
+`tbad up` makes sure a `dev` User exists (re-creating it after a database reset), with a random password written to
 `local/dev-credentials` (git-ignored). Dev `tbad` also has `create-admin` and
 `reset-password <username>`.
 
@@ -286,7 +286,8 @@ Every Instance serves the UI and API over HTTPS on BASE (`https://<host>:<BASE>`
 `TALLYBADGER_TLS` in `.env` picks how:
 
 - `native` (default): the app serves TLS itself with the Instance's
-  `tls/cert.pem` (may be a full chain) and `tls/key.pem`. There is no plain-HTTP
+  `tls/cert.pem` (may be a full chain) and `tls/key.pem` (symlinks into the
+  pair `tls/current` names, swapped atomically on install). There is no plain-HTTP
   listener and no redirect.
 - `proxy`: the app serves plain HTTP on `127.0.0.1:BASE` only, for a reverse
   proxy on the same host that terminates TLS. The app trusts the last
