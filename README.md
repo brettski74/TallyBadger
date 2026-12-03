@@ -179,10 +179,18 @@ authentication, run `docker login ghcr.io` with package read access first.
 
 At the image prompt, accept the latest Release tag or choose another tag
 (for example, `pr-42` for UAT). If the latest Release cannot be found, enter a
-tag or pass `--image TAG` with `--yes`. The installer copies `compose.yml` and
-`tallybadger.sh` from the selected image, picks a new directory and the first
-free 10-port block, then prints the URL and management commands after the
-Instance is healthy.
+tag or pass `--image TAG` with `--yes`. The installer copies `compose.yml` from
+the selected image into a new directory, picks the first free 10-port block,
+and installs the `tbad` management command to `~/.local/bin/tbad` with that
+Instance directory built in. It prints the URL and management commands after
+the Instance is healthy. If `~/.local/bin` is not on your `PATH`, the installer
+warns you; add it in your login scripts (for example, `~/.profile`) so `tbad`
+runs from any directory.
+
+Each OS user account runs at most one Instance. The installer refuses when the
+account already has a live Instance and names its directory; install a second
+Instance (for example, UAT beside Prod) under a separate user account in the
+`docker` group.
 To install for real books, select `prod` and a timestamped Release tag
 (`YYYYMMDD-HHMM`). To skip prompts, use e.g.
 `sh install.sh --kind prod --name Prod --dir /srv/tb-prod --base-port 9100 --yes`;
@@ -192,10 +200,26 @@ The installer saves the generated database password and Instance settings in
 `.env`; keep it private. The directory, Compose project, named Postgres volume
 and default backup directory are separate for each Instance. For temporary
 database debugging only, add `TALLYBADGER_PUBLISH_DB=true` to the Instance's
-`.env` and run `sh tallybadger.sh install` from that directory to publish
+`.env` and run `tbad install` to publish
 Postgres at `127.0.0.1:BASE+1`. Remove the setting and run that management command
 again to close the port. Docker restarts all three services automatically unless
 they were deliberately stopped.
+
+### Manage an Instance
+
+`tbad` manages the owner's Instance from any directory:
+
+| Command | Effect |
+| --- | --- |
+| `tbad up` | Start the Instance's services |
+| `tbad down` | Stop and remove its containers (the database volume and backups stay) |
+| `tbad restart` | Restart its services |
+| `tbad status` | Show the Release, Instance name, health, service states and newest Snapshot |
+| `tbad logs [-f] [app\|db\|backup]` | Show recent logs for all services or one |
+| `tbad install` | Re-apply `.env` and start the Instance |
+| `tbad backup` | Take a `complete` Snapshot now |
+| `tbad reset-uat [snapshot]` | Replace a UAT Instance's books with a Snapshot |
+| `tbad upgrade <tag>` | Snapshot, then move the Instance to another image tag |
 
 ### Backups and restoring a Snapshot
 
@@ -211,10 +235,10 @@ attachments and can be loaded into newer Releases.
   are only pruned after the new Snapshot succeeds; unrelated files in the
   directory are left untouched.
 - **Manual backup:** Take an on-demand `complete` Snapshot at any time (for
-  example, before risky changes) from the Instance directory:
+  example, before risky changes):
 
   ```sh
-  sh tallybadger.sh backup
+  tbad backup
   ```
 
 - **Restoring a Snapshot:** Load a `.tar.gz` Snapshot back into a running
@@ -235,19 +259,20 @@ attachments and can be loaded into newer Releases.
 ### Reset a UAT instance
 
 `reset-uat` **replaces the UAT instance's books** with a Snapshot using
-`erase-reload`. Run it from the UAT Instance directory:
+`erase-reload`. Run it as the UAT Instance's owner:
 
 ```sh
 # Choose a specific Snapshot file on the host:
-sh tallybadger.sh reset-uat /path/to/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz
+tbad reset-uat /path/to/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz
 
 # Or use the newest complete Prod Snapshot:
-sh tallybadger.sh reset-uat
+tbad reset-uat
 ```
 
 For the no-argument form, set `TALLYBADGER_PROD_BACKUP_DIR` in the UAT Instance's
 `.env` to the Prod Instance's backup directory as seen from the UAT host,
-for example `/mnt/tallybadger/prod/backups` on a NAS. Paths in this setting
+for example `/mnt/tallybadger/prod/backups` on a NAS. The UAT account needs
+read access to that directory. Paths in this setting
 can be absolute or relative to the UAT Instance directory. The command picks
 the newest `tallybadger-complete-*.tar.gz` by file modification time and does
 not modify the source backups.
@@ -257,19 +282,18 @@ app that reports itself as UAT. It refuses to reset a Prod instance.
 
 ### Upgrade and roll back
 
-To upgrade an Instance to a newer image tag, run `upgrade <image-tag>` from the
-Instance directory:
+To upgrade an Instance to a newer image tag, run `upgrade <image-tag>`:
 
 ```sh
-sh tallybadger.sh upgrade 20261130-0400
-sh tallybadger.sh status
+tbad upgrade 20261130-0400
+tbad status
 ```
 
 - `upgrade` first takes a `complete` **Snapshot** from the running **Release**
   into `TALLYBADGER_BACKUP_DIR` and prints its filename (`Saved snapshot: ...`).
   If the Snapshot fails, the upgrade aborts without changing `.env` or
   restarting containers.
-- It then refreshes `compose.yml` and `tallybadger.sh` from the new image,
+- It then refreshes `compose.yml` and `~/.local/bin/tbad` from the new image,
   updates `TALLYBADGER_IMAGE` in `.env` to the new tag (replacing the tag on
   the configured image, or accepting a full image reference), and restarts
   `app` and `backup`. The new `app` container applies any pending SQL migrations
@@ -289,23 +313,22 @@ previous Release on a clean database and erase-reloading the pre-upgrade
 1. Confirm the pre-upgrade Snapshot file exists and is non-empty in
    `TALLYBADGER_BACKUP_DIR` (for example,
    `./backups/tallybadger-complete-YYYYMMDD-HHMMSS.tar.gz`).
-2. Stop the Instance and remove the Postgres volume so any schema changes from
-   the newer Release are removed:
+2. From the Instance directory, stop the Instance and remove the Postgres
+   volume so any schema changes from the newer Release are removed:
 
    ```sh
    docker compose down -v
    ```
 
 3. Set `TALLYBADGER_IMAGE` in `.env` back to the previous Release, then restore
-   its deployment files and start it (use the same full image reference as
+   its `compose.yml` and start it (use the same full image reference as
    in `.env`; `install` reuses the saved database password):
 
    ```sh
    container=$(docker create ghcr.io/brettski74/tallybadger:20261130-0300)
    docker cp "$container:/opt/tallybadger/deploy/compose.yml" compose.yml
-   docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" tallybadger.sh
    docker rm -v "$container"
-   sh tallybadger.sh install
+   tbad install
    ```
 
 4. Erase-reload the pre-upgrade Snapshot into the running previous Release (from
@@ -321,7 +344,7 @@ previous Release on a clean database and erase-reloading the pre-upgrade
 5. Confirm the Instance is healthy on the previous Release:
 
    ```sh
-   sh tallybadger.sh status
+   tbad status
    ```
 
 ### Cut a Release
@@ -360,7 +383,7 @@ project, database volume, and host port.
 
 For a new UAT Instance, use the installer linked in the PR and enter `pr-<n>`
 at the image prompt. For an existing UAT Instance, run
-`sh tallybadger.sh upgrade pr-42` (substitute the PR number). Run the same
+`tbad upgrade pr-42` (substitute the PR number). Run the same
 upgrade command after a PR update to pull the new image and refresh its
 deployment files. Check that `GET /health` reports release
 `pr-42` (or your PR's tag) and `instance_kind: uat`. Closing or merging the

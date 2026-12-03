@@ -25,18 +25,23 @@ TallyBadger is a **double-entry accounting** backend for small rental portfolios
 
 [`Dockerfile`](Dockerfile) builds a single app image: Node builds the UI, and the Python runtime serves it at `/` alongside the API on port 8080. The image contains the SQL migrations and applies those not yet recorded in Postgres before starting HTTP; migration failure stops startup. [`docker-compose.yml`](docker-compose.yml) runs **`api` + `db`** (Postgres) for local use. `make up` still runs the API and Vite separately and proxies dev UI requests to FastAPI.
 
-The standalone `install.sh` copies the [Compose file and management script](deploy/) from the selected image
-and runs one **Instance** as **`app` + `db`
+The standalone `install.sh` copies the [Compose file](deploy/) from the selected image
+into the Instance directory, installs the [`tbad` management script](deploy/tbad) to
+`~/.local/bin/tbad` with that directory built in, and runs one **Instance** as **`app` + `db`
 + `backup`** (Postgres 16, plus a nightly snapshot runner built from the same
 app image). The app serves the UI and API on a single origin. Each Instance
 has its own Compose project/network, named Postgres volume, and host backup
 directory, with its base port and identity set in that Instance's `.env`.
 The installer creates a database password in that file, starts all three
-services, and `status` reports the running Release, Instance name, health (from
-`/health`), and newest **Snapshot**. The `backup` service and `tallybadger.sh
-backup` both export `complete` Snapshots through `POST /backup/export` and prune
-expired ones on the host backup path. `tallybadger.sh upgrade <image-tag>` takes
-a `complete` Snapshot before refreshing the deployment files, updating
+services. Each OS user account runs at most one Instance: the installer refuses
+when the account's Instance registry or `~/.local/bin/tbad` points at an
+existing Instance directory. `tbad up/down/restart/logs` drive the Instance's
+Compose project, and `tbad status` reports the running Release, Instance name,
+health (from `/health`), service states, and newest **Snapshot**. The `backup`
+service and `tbad backup` both export `complete` Snapshots through
+`POST /backup/export` and prune expired ones on the host backup path.
+`tbad upgrade <image-tag>` takes
+a `complete` Snapshot before refreshing `compose.yml` and `~/.local/bin/tbad`, updating
 `TALLYBADGER_IMAGE`, and recreating `app`
 and `backup` (which runs pending migrations on startup); rollback runs the
 previous Release and erase-reloads that pre-upgrade Snapshot. All three services
