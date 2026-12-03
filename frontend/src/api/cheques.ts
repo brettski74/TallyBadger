@@ -1,3 +1,4 @@
+import type { AuditFields } from "./audit";
 import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
@@ -8,7 +9,7 @@ export type ChequeListStatus = ChequeStatus | "all";
 
 export type ChequeIncrementUnit = "days" | "weeks" | "months";
 
-export interface Cheque {
+export interface Cheque extends AuditFields {
   id: number;
   credit_account_id: number;
   debit_account_id: number;

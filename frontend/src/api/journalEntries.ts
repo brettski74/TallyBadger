@@ -1,3 +1,4 @@
+import type { AuditFields } from "./audit";
 import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
@@ -27,7 +28,7 @@ export interface JournalEntryReviewMessage {
   created_at: string;
 }
 
-export interface JournalEntryOut {
+export interface JournalEntryOut extends AuditFields {
   id: number;
   entry_date: string;
   summary: string;

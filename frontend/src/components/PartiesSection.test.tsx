@@ -223,6 +223,22 @@ describe("PartiesSection", () => {
     });
   });
 
+  it("shows who created and last updated the party in the edit modal", async () => {
+    mockPartiesFetch(
+      [{ ...sampleParty, created_by: "alice", created_via: null, updated_by: "bob", updated_via: "phone" }],
+      () => undefined,
+    );
+    render(<PartiesSection accounts={emptyAccounts} onPartyCreated={vi.fn()} onPartyUpdated={vi.fn()} />);
+    const user = userEvent.setup();
+    await waitFor(() => {
+      expect(screen.getByText("Acme Yard Maintenance")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: /edit party acme yard maintenance/i }));
+    expect(screen.getByTestId("audit-line")).toHaveTextContent(
+      /^Created by alice on .+ · Updated by bob via phone on .+$/,
+    );
+  });
+
   it("saves the edit form when Ctrl+S is pressed inside the edit modal", async () => {
     const onPartyUpdated = vi.fn();
     mockPartiesFetch([sampleParty], (url, init) => {

@@ -445,6 +445,38 @@ describe("JournalEntryForm", () => {
     expect(onRevert).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the entry's audit attribution when editing", () => {
+    render(
+      <JournalEntryForm
+        mode="edit"
+        accounts={accounts}
+        parties={parties}
+        initialEntryDate="2026-03-01"
+        initialSummary="Monthly rent"
+        initialDescription=""
+        reviewMessages={[]}
+        initialLines={[
+          { key: "jl-1", account_id: 1, party_id: "", amount: "40" },
+          { key: "jl-2", account_id: 2, party_id: "", amount: "-40" },
+        ]}
+        audit={{
+          created_by: "alice",
+          created_via: null,
+          created_at: "2026-03-01T00:00:00Z",
+          updated_by: "alice",
+          updated_via: "phone",
+          updated_at: "2026-03-02T00:00:00Z",
+        }}
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        onRevert={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("audit-line")).toHaveTextContent(
+      /^Created by alice on .+ · Updated by alice via phone on .+$/,
+    );
+  });
+
   it("invokes onRevert when Ctrl+Shift+D is pressed from an input inside a shadow root in the form", () => {
     const onRevert = vi.fn();
     const { container } = render(

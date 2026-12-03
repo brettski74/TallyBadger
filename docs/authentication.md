@@ -131,7 +131,7 @@ A single `security_settings` row, shown under **Configuration → Security setti
 | `session_idle_timeout` | `8h` | 5m–30d |
 | `session_max_lifetime` | `7d` | ≥ the idle timeout, ≤ 365d |
 
-A duration is a whole number above 0 followed by `s`, `m`, `h`, `d` or `y`; a year is 365.24219 days. Responses also carry `password_required_log10`, the log₁₀ of the guesses the strength rule needs.
+A duration is a whole number above 0 followed by `s`, `m`, `h`, `d` or `y`; a year is 365.24219 days. Responses also carry `password_required_log10`, the log₁₀ of the guesses the strength rule needs, and the [audit fields](#audit-attribution) naming who last changed the settings.
 
 ## API keys
 
@@ -150,7 +150,7 @@ An API key acts for its User with **key Permissions ∩ the User's current Role*
 | Route (all `api-keys:create`) | Effect |
 | --- | --- |
 | `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named phone.` |
-| `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`), never a secret. `?all=true` lists every User's and also needs `users:manage` |
+| `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at` and the [audit fields](#audit-attribution)), never a secret. `?all=true` lists every User's and also needs `users:manage` |
 | `DELETE /api-keys/{id}` | Revokes your key, or anyone's with `users:manage` (otherwise 403); 204, and revoking again changes nothing. The System API key answers 409 |
 
 Creating and revoking a key are logged with its name, its User and who acted, never the secret.
@@ -162,6 +162,18 @@ Creating and revoking a key are logged with its name, its User and who acted, ne
 The `backup` service exports Snapshots as the `system` User with the System API key, which carries `backup:export` only and is further limited by the System Role, so it can call only `POST /backup/export`. Its secret is `TALLYBADGER_SERVICE_API_KEY` in the Instance `.env` ([ADR-0005](adr/0005-system-api-key-lives-in-env.md)); `tbad` creates one when `.env` lacks it (`tbad install`, `tbad up`, `tbad upgrade`) and passes it to `app` and `backup`. At startup the app makes that secret the one live System API key and revokes any other. Without it, the backup service reports `no service API key` and the app logs a warning.
 
 `tbad rotate-service-key` writes a new secret and recreates `app` and `backup`; the old secret stops working at once.
+
+## Audit attribution
+
+Every audited record (journal entries with their lines, attachments, cheques, accrual plans and obligations, settlement allocations, import batches, accounts, parties and their match patterns, import templates, CEL rule sets, ledger settings, register filter presets, Users, Roles, API keys and the Security settings) carries six fields, returned by the API on each such record ([ADR-0003](adr/0003-audit-fields-store-usernames.md)):
+
+| Field | Holds |
+| --- | --- |
+| `created_by`, `updated_by` | the acting User's username, as text (no foreign key) |
+| `created_via`, `updated_via` | the API key's name when the request used one; `null` for a Session |
+| `created_at`, `updated_at` | when; `null` on rows from before this was recorded on tables that had no timestamps |
+
+The request boundary works out the actor once (the signed-in User, or the API key's User and key name) and hands it to the domain services, which name it on their database connection; triggers stamp the fields, so every write path is covered. Writes made outside a request (startup, the nightly backup, migrations) are attributed to `system`, as are all rows that existed before this shipped. Recording an API key's `last_used_at` or a sign-in's password rehash does not count as an update. A Snapshot import keeps the archive's audit values unchanged. The UI shows `Created by X[ via K] on D · Updated by …` in the journal entry dialog, the attachments dialog and the cheque, account and party edit forms.
 
 ## Cross-site requests
 

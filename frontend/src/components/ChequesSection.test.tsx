@@ -490,6 +490,10 @@ describe("ChequesSection", () => {
           status: "open",
           created_at: "2026-04-01T00:00:00Z",
           updated_at: "2026-04-01T00:00:00Z",
+          created_by: "alice",
+          created_via: "phone",
+          updated_by: "alice",
+          updated_via: null,
         },
       ],
     });
@@ -504,6 +508,9 @@ describe("ChequesSection", () => {
     const selects = within(dialog).getAllByRole("combobox");
     const statusField = selects.find((el) => el.getAttribute("aria-label") === "Cheque status");
     expect(statusField).toBeUndefined();
+    expect(within(dialog).getByTestId("audit-line")).toHaveTextContent(
+      /^Created by alice via phone on .+ · Updated by alice on .+$/,
+    );
   });
 
   it("opens cleared cheque in read-only view dialog via Eye", async () => {

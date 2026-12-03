@@ -1,10 +1,11 @@
+import type { AuditFields } from "./audit";
 import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
 export type PartyRole = "customer" | "vendor" | "both" | "other";
 
-export interface Party {
+export interface Party extends AuditFields {
   id: number;
   name: string;
   role: PartyRole;
@@ -109,6 +110,10 @@ function normalizeParty(row: Record<string, unknown>): Party {
       row.default_expense_account_name == null ? null : String(row.default_expense_account_name),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
+    created_by: row.created_by == null ? undefined : String(row.created_by),
+    created_via: row.created_via == null ? null : String(row.created_via),
+    updated_by: row.updated_by == null ? undefined : String(row.updated_by),
+    updated_via: row.updated_via == null ? null : String(row.updated_via),
   };
 }
 

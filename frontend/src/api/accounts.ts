@@ -1,10 +1,11 @@
+import type { AuditFields } from "./audit";
 import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
 export type AccountType = "asset" | "liability" | "equity" | "revenue" | "expense" | "suspense";
 
-export interface Account {
+export interface Account extends AuditFields {
   id: number;
   name: string;
   type: AccountType;

@@ -64,6 +64,7 @@ import { ChequePartyFilterMultiDropdown, type ChequePartyFilterId } from "./Cheq
 import { JournalFilterMultiDropdown } from "./JournalFilterMultiDropdown";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { AuditLine } from "./AuditLine";
 
 interface ChequesSectionProps {
   accounts: Account[];
@@ -2033,6 +2034,7 @@ export function ChequesSection({ accounts, parties }: ChequesSectionProps) {
             <p>
               <strong>Status:</strong> {statusLabel(selected.status)}
             </p>
+            <AuditLine record={selected} />
 
             {renderChequeFields({
               issueDateLabel: "Issue date",

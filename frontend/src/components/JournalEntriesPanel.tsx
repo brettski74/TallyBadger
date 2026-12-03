@@ -1,3 +1,4 @@
+import type { AuditFields } from "../api/audit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownNarrowWide,
@@ -287,6 +288,7 @@ export function JournalEntriesPanel({
   const [formLoadError, setFormLoadError] = useState<string | null>(null);
   const [formChequeChoices, setFormChequeChoices] = useState<Cheque[]>([]);
   const [formInitialChequeId, setFormInitialChequeId] = useState<number | null>(null);
+  const [formAudit, setFormAudit] = useState<AuditFields | null>(null);
   const [attachmentsEntryId, setAttachmentsEntryId] = useState<number | null>(null);
   const [formResetKey, setFormResetKey] = useState(0);
   const [formLedgerSettings, setFormLedgerSettings] = useState<LedgerSettings | null>(null);
@@ -568,6 +570,7 @@ export function JournalEntriesPanel({
       ]);
       setFormLedgerSettings(settings);
       setFormAccrualPlanId(entry.accrual_plan_id ?? null);
+      setFormAudit(entry);
       setFormAccrualPlanName(entry.accrual_plan_name ?? null);
       setFormSettlementAllocations(entry.settlement_allocations ?? []);
       setFormSourceObligationId(entry.source_obligation_id ?? null);
@@ -721,6 +724,7 @@ export function JournalEntriesPanel({
       ]);
       setFormLedgerSettings(settings);
       setFormAccrualPlanId(entry.accrual_plan_id ?? null);
+      setFormAudit(entry);
       setFormAccrualPlanName(entry.accrual_plan_name ?? null);
       setFormSettlementAllocations(entry.settlement_allocations ?? []);
       setFormSourceObligationId(entry.source_obligation_id ?? null);
@@ -851,6 +855,7 @@ export function JournalEntriesPanel({
             initialDescription={formDescription}
             reviewMessages={formReviewMessages}
             entryId={editingId}
+            audit={editingId != null ? formAudit : null}
             onReviewMessagesChanged={() => void reloadReviewMessagesForEditor()}
             initialLines={formLines}
             onSubmit={handleSubmit}

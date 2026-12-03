@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import connect
 
+from tallybadger.audit import AUDIT_COLUMNS
 from tallybadger.auth.passwords import PasswordPolicyError
 from tallybadger.auth.service import AuthService, get_auth_service
 from tallybadger.db import connect_database
@@ -349,7 +350,8 @@ def test_security_settings_read_and_update(auth: AuthService) -> None:
     with client() as c:
         login(c)
         r = c.get("/security-settings")
-        assert r.json() == {
+        settings = {k: v for k, v in r.json().items() if k not in AUDIT_COLUMNS}
+        assert settings == {
             "password_min_length": 12, "password_history": 3, "password_attacker": "identity-thief",
             "password_crack_time": "3y", "session_idle_timeout": "8h", "session_max_lifetime": "7d",
             "password_required_log10": pytest.approx(11.976, abs=1e-3),
@@ -358,6 +360,7 @@ def test_security_settings_read_and_update(auth: AuthService) -> None:
         assert r.status_code == 200
         assert r.json()["password_attacker"] == "government"
         assert r.json()["password_required_log10"] == pytest.approx(18.499, abs=1e-3)
+        assert (r.json()["updated_by"], r.json()["updated_via"]) == ("alice", None)
         assert c.get("/security-settings").json()["password_min_length"] == 16
         r = change_password(c, PASSWORD, "violet tractor 9 orbits")
         assert r.json()["detail"].startswith("Password is too easy to guess")

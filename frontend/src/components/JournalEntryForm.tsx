@@ -1,3 +1,4 @@
+import type { AuditFields } from "../api/audit";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Account } from "../api/accounts";
@@ -40,6 +41,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { AuditLine } from "./AuditLine";
 
 export interface LineDraft {
   key: string;
@@ -205,6 +207,8 @@ export interface JournalEntryFormProps {
   onRevert: () => void;
   /** Shown in edit mode to open the journal entry attachments dialog. */
   onOpenAttachments?: () => void;
+  /** Who created and last updated the entry; shown when editing. */
+  audit?: AuditFields | null;
   /** Open cheques (and optionally the entry’s linked cleared cheque when editing). */
   chequeLinkChoices?: Cheque[];
   initialChequeId?: number | null;
@@ -233,6 +237,7 @@ export function JournalEntryForm({
   onCancel,
   onRevert,
   onOpenAttachments,
+  audit,
   chequeLinkChoices = [],
   initialChequeId = null,
   ledgerSettings = null,
@@ -736,7 +741,10 @@ export function JournalEntryForm({
       }}
     >
       <div className="journal-form-header">
-        <h2>{mode === "create" ? "New journal entry" : "Journal entry details"}</h2>
+        <div>
+          <h2>{mode === "create" ? "New journal entry" : "Journal entry details"}</h2>
+          {mode === "edit" ? <AuditLine record={audit} /> : null}
+        </div>
         <div className="journal-form-header-actions">
           {mode === "edit" && onOpenAttachments ? (
             <button type="button" className="button-secondary" onClick={onOpenAttachments}>
