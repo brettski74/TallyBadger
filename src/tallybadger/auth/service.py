@@ -94,6 +94,7 @@ class AuthService:
         self._connect = connection_factory
         self._clock = clock
         self._instance_name = instance_name
+        self._throttle = throttle if throttle is not None else LoginThrottle(clock)
 
     def security_settings(self) -> SecuritySettings:
         with self._connect() as conn:
@@ -114,7 +115,6 @@ class AuthService:
             user_id = _first(conn.execute("SELECT id FROM users WHERE username = %s",
                                           (username.strip().lower(),)).fetchone())
             return self._check(conn, settings, user_id, username, password)
-        self._throttle = throttle if throttle is not None else LoginThrottle(clock)
 
     def users_exist(self) -> bool:
         """Whether any User other than the System user exists."""
