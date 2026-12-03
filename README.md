@@ -180,6 +180,9 @@ The installer ends by creating the first admin User: it asks for a username
 password policy accepts it (see [Password policy](#password-policy)). With `--yes`
 it skips this; run `tbad create-admin` before signing in.
 Everyone must sign in; see [docs/authentication.md](docs/authentication.md).
+After 5 failed sign-ins for a username or from an address, each further try
+waits longer, doubling up to 15 minutes; restarting the app (`tbad restart`)
+clears the waits.
 
 ### Password policy
 

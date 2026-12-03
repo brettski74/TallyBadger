@@ -363,3 +363,124 @@ def test_security_settings_reject_invalid_values(auth: AuthService, changes, mes
 def test_security_settings_need_a_session(auth: AuthService) -> None:
     with client() as c:
         assert c.get("/security-settings").status_code == 401
+
+
+def client_from(ip: str) -> TestClient:
+    return TestClient(app, base_url="https://testserver", client=(ip, 50000))
+
+
+def fail_logins(c: TestClient, times: int, username: str = "alice") -> None:
+    for _ in range(times):
+        assert login(c, username, "wrong password here").status_code == 401
+
+
+def test_after_5_failures_the_next_attempt_waits_a_second_even_with_the_right_password(
+    auth: AuthService, clock: Clock,
+) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        fail_logins(c, 5)
+        r = login(c)
+        assert r.status_code == 429
+        assert r.json() == {"detail": "Too many failed sign-ins. Try again in 1 second."}
+        assert r.headers["retry-after"] == "1"
+        assert "set-cookie" not in r.headers
+        clock.advance(seconds=1)
+        assert login(c).status_code == 200
+
+
+def test_each_further_failure_doubles_the_wait(auth: AuthService, clock: Clock) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        fail_logins(c, 5)
+        for wait in (1, 2, 4, 8, 16):
+            clock.advance(seconds=wait - 0.5)
+            r = login(c, password="wrong password here")
+            assert (r.status_code, r.headers["retry-after"]) == (429, "1")
+            clock.advance(seconds=0.5)
+            assert login(c, password="wrong password here").status_code == 401
+
+
+def test_the_wait_stops_doubling_at_15_minutes(auth: AuthService, clock: Clock) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as c:
+        fail_logins(c, 5)
+        for wait in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 900, 900, 900):
+            r = login(c, password="wrong password here")
+            assert (r.status_code, r.headers["retry-after"]) == (429, str(wait))
+            clock.advance(seconds=wait)
+            assert login(c, password="wrong password here").status_code == 401
+        r = login(c)
+        assert r.json() == {"detail": "Too many failed sign-ins. Try again in 15 minutes."}
+        clock.advance(minutes=15)
+        assert login(c).status_code == 200
+
+
+def test_a_successful_login_clears_the_usernames_count(auth: AuthService, clock: Clock) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client_from("10.0.0.1") as desk, client_from("10.0.0.2") as laptop:
+        fail_logins(desk, 5)
+        clock.advance(seconds=1)
+        assert login(laptop).status_code == 200
+        fail_logins(laptop, 5)
+        assert login(laptop).status_code == 429
+
+
+def test_counts_are_kept_per_username_and_per_ip_independently(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    auth.create_user("bob", PASSWORD)
+    with client_from("10.0.0.1") as desk, client_from("10.0.0.2") as laptop:
+        fail_logins(desk, 5, "ALICE")
+        assert login(desk, "bob").status_code == 429
+        assert login(laptop, "alice").status_code == 429
+        assert login(laptop, "bob").status_code == 200
+
+
+def test_a_throttled_response_does_not_reveal_whether_the_username_exists(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    replies = []
+    for n, username in enumerate(("alice", "nobody")):
+        with client_from(f"10.0.0.{n}") as c:
+            fail_logins(c, 5, username)
+            r = login(c, username)
+            replies.append((r.status_code, r.json(), r.headers["retry-after"]))
+    assert replies[0] == replies[1] == (
+        429, {"detail": "Too many failed sign-ins. Try again in 1 second."}, "1",
+    )
+
+
+def test_throttling_only_slows_sign_in_not_signed_in_requests(auth: AuthService) -> None:
+    auth.create_user("alice", PASSWORD)
+    with client() as signed_in, client() as guesser:
+        assert login(signed_in).status_code == 200
+        fail_logins(guesser, 5)
+        assert login(guesser).status_code == 429
+        assert signed_in.get("/auth/me").status_code == 200
+        assert signed_in.get("/accounts").status_code == 200
+
+
+def test_behind_a_proxy_failures_count_against_the_forwarded_ip(
+    auth: AuthService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tallybadger.core.config import get_settings
+    from tallybadger.main import create_app
+
+    monkeypatch.setenv("TALLYBADGER_TLS", "proxy")
+    get_settings.cache_clear()
+    try:
+        proxied = create_app()
+    finally:
+        get_settings.cache_clear()
+    proxied.dependency_overrides[get_auth_service] = lambda: auth
+    auth.create_user("alice", PASSWORD)
+    auth.create_user("bob", PASSWORD)
+
+    def login_via_proxy(c: TestClient, username: str, password: str, client_ip: str):
+        return c.post("/auth/login", json={"username": username, "password": password},
+                      headers={**ORIGIN, "X-Forwarded-For": f"203.0.113.9, {client_ip}"})
+
+    with TestClient(proxied, base_url="https://testserver", client=("127.0.0.1", 50000)) as c:
+        for _ in range(5):
+            assert login_via_proxy(c, "alice", "wrong password here", "192.168.1.20").status_code == 401
+        assert login_via_proxy(c, "bob", PASSWORD, "192.168.1.20").status_code == 429
+        assert login_via_proxy(c, "bob", PASSWORD, "192.168.1.21").status_code == 200

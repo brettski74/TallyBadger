@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
@@ -14,6 +16,7 @@ from tallybadger.auth.access import (
 from tallybadger.auth.passwords import PasswordPolicyError
 from tallybadger.auth.service import (
     AuthService,
+    LoginThrottled,
     SignedInUser,
     WrongPasswordError,
     get_auth_service,
@@ -60,12 +63,19 @@ def login(
     auth: AuthService = Depends(get_auth_service),
 ) -> dict:
     refuse_cross_origin(request, required=False)
-    result = auth.login(
-        body.username,
-        body.password,
-        ip=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
-    )
+    try:
+        result = auth.login(
+            body.username,
+            body.password,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+    except LoginThrottled as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            str(exc),
+            headers={"Retry-After": str(math.ceil(exc.retry_after.total_seconds()))},
+        ) from exc
     if result is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password.")
     token, user = result
