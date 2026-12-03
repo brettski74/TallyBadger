@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -8,7 +9,7 @@ export interface InstanceIdentity {
 }
 
 export async function getInstanceIdentity(): Promise<InstanceIdentity> {
-  const response = await fetch(`${getApiBase()}/health`);
+  const response = await apiFetch(`${getApiBase()}/health`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }

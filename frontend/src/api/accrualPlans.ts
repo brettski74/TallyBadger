@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -167,7 +168,7 @@ export async function listAccrualPlans(
   }
   const query = search.toString();
   const url = query ? `${getApiBase()}/accrual-plans?${query}` : `${getApiBase()}/accrual-plans`;
-  const response = await fetch(url);
+  const response = await apiFetch(url);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -175,7 +176,7 @@ export async function listAccrualPlans(
 }
 
 export async function previewAccrualPlan(payload: AccrualPlanWrite): Promise<AccrualPreviewItem[]> {
-  const response = await fetch(`${getApiBase()}/accrual-plans/preview`, {
+  const response = await apiFetch(`${getApiBase()}/accrual-plans/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -187,7 +188,7 @@ export async function previewAccrualPlan(payload: AccrualPlanWrite): Promise<Acc
 }
 
 export async function scanAccrualPlan(payload: AccrualPlanScanWrite): Promise<AccrualPlanScanResult> {
-  const response = await fetch(`${getApiBase()}/accrual-plans/scan`, {
+  const response = await apiFetch(`${getApiBase()}/accrual-plans/scan`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -199,7 +200,7 @@ export async function scanAccrualPlan(payload: AccrualPlanScanWrite): Promise<Ac
 }
 
 export async function createAccrualPlan(payload: AccrualPlanWrite): Promise<AccrualPlan> {
-  const response = await fetch(`${getApiBase()}/accrual-plans`, {
+  const response = await apiFetch(`${getApiBase()}/accrual-plans`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -211,7 +212,7 @@ export async function createAccrualPlan(payload: AccrualPlanWrite): Promise<Accr
 }
 
 export async function getAccrualPlanDetail(planId: number): Promise<AccrualPlanDetailResponse> {
-  const response = await fetch(`${getApiBase()}/accrual-plans/${planId}`);
+  const response = await apiFetch(`${getApiBase()}/accrual-plans/${planId}`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -219,7 +220,7 @@ export async function getAccrualPlanDetail(planId: number): Promise<AccrualPlanD
 }
 
 export async function updateAccrualPlan(planId: number, payload: AccrualPlanWrite): Promise<AccrualPlan> {
-  const response = await fetch(`${getApiBase()}/accrual-plans/${planId}`, {
+  const response = await apiFetch(`${getApiBase()}/accrual-plans/${planId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -231,7 +232,7 @@ export async function updateAccrualPlan(planId: number, payload: AccrualPlanWrit
 }
 
 export async function cancelAccrualPlan(planId: number): Promise<void> {
-  const response = await fetch(`${getApiBase()}/accrual-plans/${planId}`, {
+  const response = await apiFetch(`${getApiBase()}/accrual-plans/${planId}`, {
     method: "DELETE",
   });
   if (!response.ok) {

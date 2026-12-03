@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -62,7 +63,7 @@ function appendBalanceSheetParams(q: URLSearchParams, p: FetchBalanceSheetParams
 export async function fetchBalanceSheetReport(p: FetchBalanceSheetParams): Promise<BalanceSheetReport> {
   const q = new URLSearchParams();
   appendBalanceSheetParams(q, p);
-  const r = await fetch(`${getApiBase()}/reports/balance-sheet?${q}`);
+  const r = await apiFetch(`${getApiBase()}/reports/balance-sheet?${q}`);
   if (!r.ok) {
     throw new Error(await readApiErrorMessage(r));
   }

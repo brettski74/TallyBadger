@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { ApiHttpError, readApiErrorMessage } from "./errors";
 
@@ -76,7 +77,7 @@ export function isTarGzBackupFile(file: File): boolean {
  */
 export async function exportBackupToDisk(exportType: BackupExportType): Promise<void> {
   const params = new URLSearchParams({ export_type: exportType });
-  const res = await fetch(`${getApiBase()}/backup/export?${params.toString()}`, { method: "POST" });
+  const res = await apiFetch(`${getApiBase()}/backup/export?${params.toString()}`, { method: "POST" });
   if (!res.ok) {
     throw new ApiHttpError(res.status, await readApiErrorMessage(res));
   }
@@ -120,7 +121,7 @@ export async function exportBackupToDisk(exportType: BackupExportType): Promise<
 /** Download a backup archive for the given export scope (loads full archive into memory). */
 export async function exportBackup(exportType: BackupExportType): Promise<Blob> {
   const params = new URLSearchParams({ export_type: exportType });
-  const res = await fetch(`${getApiBase()}/backup/export?${params.toString()}`, { method: "POST" });
+  const res = await apiFetch(`${getApiBase()}/backup/export?${params.toString()}`, { method: "POST" });
   if (!res.ok) {
     throw new ApiHttpError(res.status, await readApiErrorMessage(res));
   }
@@ -133,7 +134,7 @@ export async function importBackup(
   restoreMode: RestoreMode = "abort",
 ): Promise<ImportBackupResult> {
   const params = new URLSearchParams({ restore_mode: restoreMode });
-  const res = await fetch(`${getApiBase()}/backup/import?${params.toString()}`, {
+  const res = await apiFetch(`${getApiBase()}/backup/import?${params.toString()}`, {
     method: "POST",
     headers: { "Content-Type": snapshotImportContentType(file) },
     body: snapshotUploadBody(file),

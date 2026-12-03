@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -25,7 +26,7 @@ export interface UpdateAccountInput {
 }
 
 export async function listAccounts(): Promise<Account[]> {
-  const response = await fetch(`${getApiBase()}/accounts`);
+  const response = await apiFetch(`${getApiBase()}/accounts`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -33,7 +34,7 @@ export async function listAccounts(): Promise<Account[]> {
 }
 
 export async function createAccount(payload: CreateAccountInput): Promise<Account> {
-  const response = await fetch(`${getApiBase()}/accounts`, {
+  const response = await apiFetch(`${getApiBase()}/accounts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -47,7 +48,7 @@ export async function createAccount(payload: CreateAccountInput): Promise<Accoun
 }
 
 export async function updateAccount(id: number, payload: UpdateAccountInput): Promise<Account> {
-  const response = await fetch(`${getApiBase()}/accounts/${id}`, {
+  const response = await apiFetch(`${getApiBase()}/accounts/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

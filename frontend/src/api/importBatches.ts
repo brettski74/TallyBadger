@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -16,7 +17,7 @@ export async function listImportBatches(limit = 200): Promise<ImportBatchListIte
   }
   const q = search.toString();
   const url = q ? `${getApiBase()}/import-batches?${q}` : `${getApiBase()}/import-batches`;
-  const response = await fetch(url);
+  const response = await apiFetch(url);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -24,7 +25,7 @@ export async function listImportBatches(limit = 200): Promise<ImportBatchListIte
 }
 
 export async function unloadImportBatch(batchId: number): Promise<void> {
-  const response = await fetch(`${getApiBase()}/import-batches/${batchId}`, { method: "DELETE" });
+  const response = await apiFetch(`${getApiBase()}/import-batches/${batchId}`, { method: "DELETE" });
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }

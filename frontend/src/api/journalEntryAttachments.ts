@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -24,7 +25,7 @@ export function attachmentMimeSupportsInlinePreview(mimeType: string): boolean {
 export async function listJournalEntryAttachments(
   entryId: number,
 ): Promise<JournalEntryAttachmentOut[]> {
-  const response = await fetch(`${getApiBase()}/journal-entries/${entryId}/attachments`);
+  const response = await apiFetch(`${getApiBase()}/journal-entries/${entryId}/attachments`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -64,7 +65,7 @@ export async function uploadJournalEntryAttachment(
   }
   let response: Response;
   try {
-    response = await fetch(`${getApiBase()}/journal-entries/${entryId}/attachments`, {
+    response = await apiFetch(`${getApiBase()}/journal-entries/${entryId}/attachments`, {
       method: "POST",
       body,
     });
@@ -93,7 +94,7 @@ export async function scanJournalEntryAttachment(
   if (ext) {
     body.external_reference = ext;
   }
-  const response = await fetch(`${getApiBase()}/journal-entries/${entryId}/attachments/scan`, {
+  const response = await apiFetch(`${getApiBase()}/journal-entries/${entryId}/attachments/scan`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -108,7 +109,7 @@ export async function fetchJournalEntryAttachmentBlob(
   entryId: number,
   attachmentId: number,
 ): Promise<{ blob: Blob; contentType: string | null }> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/journal-entries/${entryId}/attachments/${attachmentId}`,
   );
   if (!response.ok) {
@@ -119,7 +120,7 @@ export async function fetchJournalEntryAttachmentBlob(
 }
 
 export async function unlinkJournalEntryAttachment(entryId: number, attachmentId: number): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/journal-entries/${entryId}/attachments/${attachmentId}`,
     { method: "DELETE" },
   );

@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -160,7 +161,7 @@ export async function listJournalEntries(
   }
   const query = search.toString();
   const url = query ? `${base}/journal-entries?${query}` : `${base}/journal-entries`;
-  const response = await fetch(url);
+  const response = await apiFetch(url);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -168,7 +169,7 @@ export async function listJournalEntries(
 }
 
 export async function getJournalEntry(entryId: number): Promise<JournalEntryOut> {
-  const response = await fetch(`${getApiBase()}/journal-entries/${entryId}`);
+  const response = await apiFetch(`${getApiBase()}/journal-entries/${entryId}`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -178,7 +179,7 @@ export async function getJournalEntry(entryId: number): Promise<JournalEntryOut>
 export async function previewJournalEntrySettlement(
   payload: JournalEntryWrite,
 ): Promise<JournalEntrySettlementPreviewOut | null> {
-  const response = await fetch(`${getApiBase()}/journal-entries/settlement-preview`, {
+  const response = await apiFetch(`${getApiBase()}/journal-entries/settlement-preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -194,7 +195,7 @@ export async function previewJournalEntrySettlement(
 }
 
 export async function createJournalEntry(payload: JournalEntryWrite): Promise<JournalEntryOut> {
-  const response = await fetch(`${getApiBase()}/journal-entries`, {
+  const response = await apiFetch(`${getApiBase()}/journal-entries`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -209,7 +210,7 @@ export async function updateJournalEntry(
   entryId: number,
   payload: JournalEntryWrite,
 ): Promise<JournalEntryOut> {
-  const response = await fetch(`${getApiBase()}/journal-entries/${entryId}`, {
+  const response = await apiFetch(`${getApiBase()}/journal-entries/${entryId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -224,7 +225,7 @@ export async function deleteJournalEntryReviewMessage(
   entryId: number,
   messageId: number,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/journal-entries/${entryId}/review-messages/${messageId}`,
     { method: "DELETE" },
   );
