@@ -21,6 +21,12 @@ The cookie holds 256 random bits; the database keeps only its SHA-256 hash, with
 | `POST /auth/logout` | End this Session |
 | `POST /auth/password` | `{"current_password", "new_password"}`; ends the User's other Sessions |
 
+## Sign-in throttling
+
+Failed sign-ins are counted in the app's memory, separately for each username (lowercased, whether or not it exists) and each client IP. After 5 failures for a username or from an IP, the next attempt must wait 1 second, and each further failure doubles the wait up to 15 minutes. There is no permanent lockout. While a wait runs, `POST /auth/login` answers 429 `Too many failed sign-ins. Try again in 4 seconds.` with a `Retry-After` header (in seconds) and does not check the password, so the answer is the same for every username. A successful sign-in clears that username's count (not the IP's); restarting the app clears all counts. Only `/auth/login` is throttled: requests with a live Session or an API key never are.
+
+With `TALLYBADGER_TLS=proxy` the client IP is the last `X-Forwarded-For` entry, the one the trusted proxy hop appends.
+
 Without a live Session every other route answers 401 `{"detail": "Sign in required.", "users_exist": …}`. `users_exist` lets the UI show "Run `tbad create-admin`" on a fresh Instance.
 
 ## Users admin

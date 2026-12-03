@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import secrets
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -19,6 +20,7 @@ from tallybadger.auth.passwords import (
     normalize_username,
     verify_password,
 )
+from tallybadger.auth.throttle import LoginThrottle, login_throttle
 from tallybadger.db import get_connection
 
 logger = logging.getLogger("tallybadger.auth")
@@ -53,6 +55,14 @@ class WrongPasswordError(ValueError):
     """The current password given is wrong."""
 
 
+class LoginThrottled(Exception):
+    """Too many failed sign-ins for this username or from this IP; try again later."""
+
+    def __init__(self, retry_after: timedelta) -> None:
+        self.retry_after = retry_after
+        super().__init__(f"Too many failed sign-ins. Try again in {_describe(retry_after)}.")
+
+
 @dataclass(frozen=True)
 class SignedInUser:
     """The User behind a request and the Session it came with."""
@@ -77,9 +87,11 @@ class AuthService:
         self,
         connection_factory: Callable[[], AbstractContextManager[Connection]] = get_connection,
         clock: Callable[[], datetime] = utc_now,
+        throttle: LoginThrottle | None = None,
     ) -> None:
         self._connect = connection_factory
         self._clock = clock
+        self._throttle = throttle if throttle is not None else LoginThrottle(clock)
 
     def users_exist(self) -> bool:
         """Whether any User other than the System user exists."""
@@ -179,8 +191,16 @@ class AuthService:
     def login(
         self, username: str, password: str, *, ip: str | None, user_agent: str | None
     ) -> tuple[str, SignedInUser] | None:
-        """Start a Session; None when the username or password is wrong."""
+        """Start a Session; None when the username or password is wrong.
+
+        Raises LoginThrottled, without checking the password, while this
+        username or IP must wait after repeated failures.
+        """
         name = username.strip().lower()
+        wait = self._throttle.wait_before_attempt(name, ip)
+        if wait > timedelta(0):
+            logger.info("Throttled sign-in for username %r from %s", name, ip)
+            raise LoginThrottled(wait)
         now = self._clock()
         with self._connect() as conn:
             conn.execute(
@@ -196,6 +216,7 @@ class AuthService:
             ).fetchone(), ("id", "username", "password_hash", "must_change_password"))
             if not verify_password(row["password_hash"] if row else None, password) or row is None:
                 logger.info("Failed sign-in for username %r from %s", name, ip)
+                self._throttle.failed(name, ip)
                 return None
             if needs_rehash(row["password_hash"]):
                 conn.execute("UPDATE users SET password_hash = %s WHERE id = %s",
@@ -208,6 +229,7 @@ class AuthService:
                 """,
                 (_token_hash(token), row["id"], now, now, ip, (user_agent or "")[:512] or None),
             )
+        self._throttle.succeeded(name)
         logger.info("User %s signed in from %s", row["username"], ip)
         return token, SignedInUser(row["id"], row["username"], row["must_change_password"],
                                    _token_hash(token))
@@ -294,6 +316,13 @@ def _by(actor: str | None) -> str:
     return f" (by {actor})" if actor else ""
 
 
+def _describe(wait: timedelta) -> str:
+    seconds = math.ceil(wait.total_seconds())
+    if seconds >= 120:
+        return f"{math.ceil(seconds / 60)} minutes"
+    return "1 second" if seconds == 1 else f"{seconds} seconds"
+
+
 def _first(row):
     if row is None:
         return None
@@ -307,4 +336,4 @@ def _dict(row, columns: tuple[str, ...]) -> dict | None:
 
 
 def get_auth_service() -> AuthService:
-    return AuthService()
+    return AuthService(throttle=login_throttle)
