@@ -49,6 +49,8 @@ Each route declares exactly one requirement as a FastAPI dependency (`tallybadge
 
 A signed-in User or API key without the route's Permission gets 403 `{"detail": "Missing permission journal-entries:delete."}`; the UI shows that message.
 
+The UI reads `permissions` from `/auth/me` (`useCan` in `frontend/src/auth/permissions.ts`) and shows only what the User may do; the server still checks every request, so a page opened before a Role change still shows the 403 message. A tab shows with its resource's `read`: Settlements with `settlements:create`, CSV import with `import-batches:read` or `imports:execute`, and Configuration with any of `ledger-settings:read`, `backup:export`, `backup:import`, `users:manage`, `roles:manage` or `security-settings:read`. A tab the User can't see opens their first visible one instead. Inside a tab, create, edit (`update`) and delete controls and their keyboard shortcuts show only with that action; without `update`, rows offer View where the page has one. Configuration shows Users with `users:manage`, Roles with `roles:manage`, Security settings with `security-settings:read` (read-only without `security-settings:update`), ledger settings with `ledger-settings:read` (Save needs `update`), Download backup with `backup:export` and Restore from backup with `backup:import`. So a Viewer sees every readable tab with no write controls, and a Bookkeeper sees no Users, Roles, Security settings Save or Snapshot restore.
+
 A User whose password was reset (`must_change_password`) may only use `/auth/me`, `/auth/password`, `/auth/password-check` and `/auth/logout`; other routes answer 403 until they choose a new password.
 
 ## Roles and Permissions

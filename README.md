@@ -190,7 +190,8 @@ choose their own password at first sign-in. The same page changes Roles
 Roles are **Administrator** (everything), **Bookkeeper** (everything except
 managing Users, Roles and Security settings, and importing Snapshots) and
 **Viewer** (read only); **Configuration → Roles** creates your own by ticking
-Permissions. See [Roles and Permissions](docs/authentication.md#roles-and-permissions).
+Permissions. The UI shows each User only the tabs and buttons their Role
+allows. See [Roles and Permissions](docs/authentication.md#roles-and-permissions).
 
 ### Password policy
 
