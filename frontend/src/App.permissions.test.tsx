@@ -15,6 +15,9 @@ beforeEach(() => {
     if (input.toString().endsWith("/health")) {
       return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
     }
+    if (new URL(input.toString(), "http://test").pathname.endsWith("/cheques")) {
+      return Response.json({ cheques: [] });
+    }
     if (input.toString().endsWith("/security-settings")) {
       return Response.json({
         password_min_length: 12, password_history: 3, password_attacker: "identity-thief",
