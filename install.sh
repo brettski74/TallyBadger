@@ -151,6 +151,10 @@ occupied_ports() {
             $0 = substr($0, RSTART + RLENGTH)
         } }
     '
+    # A stopped Instance has no containers, but its tb-<slug>-<base>_<volume> database volume survives.
+    volumes=$(docker volume ls --format '{{.Name}}') || fail 'Could not query Docker volumes.'
+    printf '%s\n' "$volumes" | sed -n 's/^tb-.*-\([0-9][0-9]*\)_[^_]*$/\1/p' |
+        awk '{ for (offset = 0; offset < 10; offset++) print $1 + offset }'
     docker_dirs=$(docker ps -a --filter label=com.docker.compose.project.working_dir \
         --format '{{.Label "com.docker.compose.project.working_dir"}}') || fail 'Could not query Docker Instances.'
     {

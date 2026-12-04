@@ -146,12 +146,12 @@ printf '%s\n%s\n' "$smoke_password" "$smoke_password" |
   docker exec -i "$project-app" tallybadger-admin create-admin --username smoke
 sign_in "$base_url"
 api "$base_url/accounts" | jq -e 'type == "array"'
-served_certificate "$(docker port "$project-app" 8080/tcp)" | grep -Eq ' DNS:smoke.example,IPAddress:127.0.0.1$'
+served_certificate "$(docker port "$project-app" 8080/tcp)" | grep -E ' DNS:smoke.example,IPAddress:127.0.0.1$' > /dev/null
 if command curl -fsS --max-time 2 "http://$(docker port "$project-app" 8080/tcp)/health"; then
   echo "The app answered plain HTTP in native TLS mode." >&2
   exit 1
 fi
-docker logs "$project-app" 2>&1 | grep -Fq 'Generated a self-signed certificate for smoke.example, 127.0.0.1'
+docker logs "$project-app" 2>&1 | grep -F 'Generated a self-signed certificate for smoke.example, 127.0.0.1' > /dev/null
 
 if docker run --rm -e "TALLYBADGER_DATABASE_URL=$database_url" --network "$project" \
   -e TALLYBADGER_TLS=off -e TALLYBADGER_INSTANCE_KIND=prod "$image" > "$fixture_dir/off-prod.log" 2>&1; then
@@ -232,12 +232,12 @@ for kind in prod uat; do
   grep -Fq "TallyBadger is healthy: https://localhost:$port " <<< "$install_output"
   grep -Fxq '  tbad status' <<< "$install_output"
   test "$(sudo stat -c '%a %U' "$directory/.env")" = "600 $user"
-  read_env "$directory" | grep -Eq '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$'
-  read_env "$directory" | grep -Fxq "TALLYBADGER_INSTANCE_KIND=$kind"
-  read_env "$directory" | grep -Fxq 'TALLYBADGER_TLS=native'
+  read_env "$directory" | grep -E '^TALLYBADGER_DB_PASSWORD=[[:xdigit:]]{64}$' > /dev/null
+  read_env "$directory" | grep -Fx "TALLYBADGER_INSTANCE_KIND=$kind" > /dev/null
+  read_env "$directory" | grep -Fx 'TALLYBADGER_TLS=native' > /dev/null
   sans="$(read_env "$directory" | sed -n "s/^TALLYBADGER_TLS_SANS='\\(.*\\)'$/\\1/p")"
   [[ ",$sans," == ",$(hostname),"*",localhost,127.0.0.1,app," ]]
-  served_certificate "127.0.0.1:$port" | grep -Fq "DNS:$(hostname),"
+  served_certificate "127.0.0.1:$port" | grep -F "DNS:$(hostname)," > /dev/null
   test "$(sudo stat -L -c '%a %U' "$directory/tls/key.pem")" = "600 $user"
   test "$(sudo stat -L -c '%U' "$directory/tls/cert.pem")" = "$user"
 
@@ -262,7 +262,7 @@ offset = dt.utcoffset()
 assert offset is not None and offset.total_seconds() in (-21600, -18000), dt.isoformat()
 '
   fi
-  docker logs "$backup_id" 2>&1 | grep -Fq 'Backup service started: daily at 03:00 local time'
+  docker logs "$backup_id" 2>&1 | grep -F 'Backup service started: daily at 03:00 local time' > /dev/null
 done
 test "$prod_port" != "$uat_port"
 
@@ -294,7 +294,7 @@ echo "A second install in the Prod account was refused."
 read_env "$prod_dir" | grep -v '^TZ=' > "$fixture_dir/no-tz.env"
 sudo env -u TZ docker compose --project-directory "$prod_dir" \
   --env-file "$fixture_dir/no-tz.env" \
-  -f "$prod_dir/compose.yml" config | grep -Eq '^[[:space:]]*TZ:[[:space:]]*null$'
+  -f "$prod_dir/compose.yml" config | grep -E '^[[:space:]]*TZ:[[:space:]]*null$' > /dev/null
 
 test "$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')" != "$(read_env "$uat_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
 uat_password="$(read_env "$uat_dir" | grep '^TALLYBADGER_DB_PASSWORD=')"
@@ -432,7 +432,7 @@ new_key="$(service_key "$prod_dir")"
 test -n "$new_key" && test "$new_key" != "$old_key"
 test "$(bearer_status "$export_url" "$old_key")" = 401
 test "$(bearer_status "$export_url" "$new_key")" = 200
-prod_tbad backup | grep -Fq 'Saved snapshot: '
+prod_tbad backup | grep -F 'Saved snapshot: ' > /dev/null
 test "$(sudo stat -c '%a %U' "$prod_env")" = "600 $prod_user"
 echo "The backup service exported with the System API key, which rotate-service-key replaced."
 
@@ -546,11 +546,11 @@ grep -Eq '^Warning: the certificate expires in (19|20) days; renew it with tbad 
 
 uat_tbad install-cert --force "$cert_dir/other-cert.pem" "$cert_dir/other-key.pem"
 curl --fail --silent --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$uat_url/health" > /dev/null
-served_certificate "127.0.0.1:$uat_port" | grep -Fq ' DNS:other.example.com'
+served_certificate "127.0.0.1:$uat_port" | grep -F ' DNS:other.example.com' > /dev/null
 
 uat_tbad install-cert --self-signed
 curl --fail --silent --max-time 2 --retry 30 --retry-all-errors --retry-delay 1 "$uat_url/health" > /dev/null
-served_certificate "127.0.0.1:$uat_port" | grep -Fq " DNS:$(hostname),"
+served_certificate "127.0.0.1:$uat_port" | grep -F " DNS:$(hostname)," > /dev/null
 test "$(sudo stat -L -c '%a %U' "$uat_dir/tls/key.pem")" = "600 $uat_user"
 echo "install-cert installed, rejected and regenerated UAT certificates."
 
@@ -558,7 +558,7 @@ as_user "$uat_user" sh -c 'printf "\nTALLYBADGER_TLS=proxy\n" >> "$1"' sh "$uat_
 uat_tbad up
 test "$(docker port "$(deploy_compose "$uat_dir" ps -q app)" 8080/tcp)" = "127.0.0.1:$uat_port"
 command curl -fsS "http://127.0.0.1:$uat_port/health" | jq -e '.status == "ok"'
-uat_tbad backup | grep -Fq 'Saved snapshot: '
+uat_tbad backup | grep -F 'Saved snapshot: ' > /dev/null
 as_user "$uat_user" sed -i 's/^TALLYBADGER_TLS=proxy$/TALLYBADGER_TLS=off/' "$uat_env"
 if uat_tbad up 2> "$fixture_dir/tls-off.err"; then
   echo "tbad unexpectedly accepted TALLYBADGER_TLS=off." >&2
@@ -590,7 +590,7 @@ shopt -u nullglob
 test "${#after_upgrade_snapshots[@]}" -eq "$(( ${#before_upgrade_snapshots[@]} + 1 ))"
 
 test "$(sudo stat -c '%a %U' "$prod_env")" = "600 $prod_user"
-read_env "$prod_dir" | grep -Fxq "TALLYBADGER_IMAGE=$upgrade_image"
+read_env "$prod_dir" | grep -Fx "TALLYBADGER_IMAGE=$upgrade_image" > /dev/null
 assert_deploy_files "$upgrade_image" "$prod_dir" "$prod_home/.local/bin/tbad"
 test "$(read_env "$prod_dir" | grep '^TALLYBADGER_DB_PASSWORD=')" = "$prod_password"
 
@@ -642,7 +642,7 @@ if uat_tbad upgrade "$upgrade_release" > "$fixture_dir/aborted-upgrade.out" 2> "
   echo "upgrade unexpectedly succeeded when pre-upgrade snapshot could not be taken." >&2
   exit 1
 fi
-read_env "$uat_dir" | grep -Fxq "TALLYBADGER_IMAGE=$uat_image"
+read_env "$uat_dir" | grep -Fx "TALLYBADGER_IMAGE=$uat_image" > /dev/null
 grep -Fq 'Pre-upgrade snapshot failed' "$fixture_dir/aborted-upgrade.err"
 echo "Two deployed Instances passed install, backup, pruning, UAT reset, upgrade, and status smoke tests."
 
@@ -684,7 +684,7 @@ grep -Fxq 'TALLYBADGER_TLS=native' <<< "$legacy_env"
 grep -Eq '^TALLYBADGER_SERVICE_API_KEY=tb_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$' <<< "$legacy_env"
 legacy_sans="$(sed -n "s/^TALLYBADGER_TLS_SANS='\\(.*\\)'$/\\1/p" <<< "$legacy_env")"
 [[ ",$legacy_sans," == ",$(hostname),"*",localhost,127.0.0.1,app," ]]
-served_certificate "127.0.0.1:$legacy_port" | grep -Fq "DNS:$(hostname),"
+served_certificate "127.0.0.1:$legacy_port" | grep -F "DNS:$(hostname)," > /dev/null
 test "$(sudo stat -L -c '%a %U' "$legacy_dir/tls/key.pem")" = "600 $legacy_user"
 test "$(sudo stat -c '%a %U' "$legacy_dir/.env")" = "600 $legacy_user"
 grep -Fxq "Release: $release" <<< "$(as_user "$legacy_user" "$legacy_tbad" status)"

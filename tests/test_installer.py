@@ -24,6 +24,7 @@ test "$1" != compose || printf '%s\\n' "${TALLYBADGER_PUBLISH_APP-unset}" >> "$T
 case "$1" in
     create) echo fixture-container ;;
     cp) cp "$TEST_REPO/deploy/${2##*/}" "$3" ;;
+    volume) test "$2" != ls || test -z "${TEST_DOCKER_VOLUMES-}" || printf '%s\\n' $TEST_DOCKER_VOLUMES ;;
     ps)
         case "$*" in
             *working_dir*) test -z "${TEST_DOCKER_DIRS-}" || printf '%s\\n' "$TEST_DOCKER_DIRS" ;;
@@ -184,6 +185,21 @@ def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts)
     assert result.returncode == 0, result.stderr
     assert "https://localhost:9110" in result.stdout
     assert "TALLYBADGER_BASE_PORT=9110\n" in (second.home / "tallybadger" / ".env").read_text()
+
+
+def test_install_skips_port_blocks_whose_database_volume_survives(accounts):
+    """A stopped Instance (`tbad down`, or a deleted directory) leaves its volume; reusing its project would reuse its database."""
+    volumes = "tb-tallybadger-9100_pgdata tb-books-9110_pgdata unrelated_9120"
+    owner = accounts("owner")
+    result = owner.install("--yes", TEST_DOCKER_VOLUMES=volumes)
+    assert result.returncode == 0, result.stderr
+    env = (owner.home / "tallybadger" / ".env").read_text()
+    assert "TALLYBADGER_BASE_PORT=9120\n" in env
+    assert "COMPOSE_PROJECT_NAME=tb-tallybadger-9120\n" in env
+
+    taken = accounts("second").install("--yes", "--base-port", "9100", TEST_DOCKER_VOLUMES=volumes)
+    assert taken.returncode != 0
+    assert "Port block 9100-9109 is already in use or claimed." in taken.stderr
 
 
 def test_install_asks_for_image_without_a_release(owner):
