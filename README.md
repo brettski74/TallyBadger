@@ -234,7 +234,7 @@ authentication, run `docker login ghcr.io` with package read access first.
 At the image prompt, accept the latest Release tag or choose another tag
 (for example, `pr-42` for UAT). If the latest Release cannot be found, enter a
 tag or pass `--image TAG` with `--yes`. The installer copies `compose.yml` from
-the selected image into a new directory, picks the first free 10-port block,
+the selected image into a new directory (`~/tallybadger` by default), picks the first free 10-port block,
 and installs the `tbad` management command to `~/.local/bin/tbad` with that
 Instance directory built in. It prints the URL and management commands after
 the Instance is healthy. If `~/.local/bin` is not on your `PATH`, the installer
