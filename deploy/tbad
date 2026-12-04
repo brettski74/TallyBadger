@@ -22,8 +22,31 @@ bundle_dir=$instance_dir
 env_file="$bundle_dir/.env"
 tbad_path="$HOME/.local/bin/tbad"
 
+commands() {
+    cat <<'EOF'
+Usage: tbad <command>
+
+Commands:
+  up                                           Start the Instance's services
+  down                                         Stop and remove containers (data and backups stay)
+  restart                                      Restart the services
+  status                                       Show health, certificate, Users and newest Snapshot
+  logs [-f] [app|db|backup]                    Show recent logs for all services or one
+  create-admin [--username NAME]               Create a User (prompts for the password twice)
+  reset-password <username>                    Set a temporary password and end the User's Sessions
+  backup                                       Take a complete Snapshot now
+  upgrade <tag>                                Snapshot, then move to another image tag
+  install                                      Re-apply .env and start the Instance
+  reset-uat [snapshot] [--with-users]          Replace a UAT Instance's books with a Snapshot
+  install-cert [--force] <cert.pem> <key.pem>  Check and install a certificate, then restart app
+  install-cert --self-signed                   Replace the certificate with a new self-signed one
+  rotate-service-key                           Replace the backup service's System API key
+  help                                         Show this list
+EOF
+}
+
 usage() {
-    echo "Usage: tbad {up|down|restart|status|logs [-f] [app|db|backup]|install|upgrade <tag>|backup|reset-uat [snapshot] [--with-users]|install-cert [--force] <cert.pem> <key.pem>|install-cert --self-signed|create-admin [--username NAME]|reset-password <username>|rotate-service-key}" >&2
+    commands >&2
     exit 2
 }
 
@@ -512,6 +535,7 @@ install_cert() {
 }
 
 case "$#:${1-}" in
+    1:help|1:-h|1:--help) commands; exit 0 ;;
     1:up|1:down|1:restart|1:status|1:install|2:upgrade|1:backup|[123]:reset-uat) ;;
     [123]:logs|[1234]:install-cert|1:create-admin|3:create-admin|2:reset-password|1:rotate-service-key) ;;
     *) usage ;;

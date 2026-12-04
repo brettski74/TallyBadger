@@ -162,6 +162,34 @@ def test_tbad_rejects_unknown_commands_and_services(owner, args, message):
     assert owner.compose_calls() == []
 
 
+def readme_tbad_commands():
+    """The `tbad ...` usages listed in the README's Manage an Instance table."""
+    rows = re.findall(r"^\| `tbad ([^`]+)` \|", (ROOT / "README.md").read_text(), re.M)
+    return [row.replace("\\|", "|") for row in rows]
+
+
+@pytest.mark.parametrize("args", [["help"], ["--help"], ["-h"]])
+def test_tbad_help_lists_each_command_on_its_own_line_with_a_description(owner, args):
+    assert owner.install("--yes").returncode == 0
+    run = owner.tbad(*args)
+    assert run.returncode == 0, run.stderr
+    lines = run.stdout.splitlines()
+    commands = readme_tbad_commands()
+    assert len(commands) > 10
+    for command in commands:
+        matching = [line for line in lines if re.fullmatch(rf"  {re.escape(command)}  +\S.*", line)]
+        assert len(matching) == 1, (command, run.stdout)
+    assert max(len(line) for line in lines) <= 100
+    assert owner.compose_calls() == []
+
+
+def test_tbad_usage_errors_print_the_command_list(owner):
+    assert owner.install("--yes").returncode == 0
+    run = owner.tbad("bogus")
+    assert run.returncode == 2
+    assert "\n  up  " in run.stderr and "\n  rotate-service-key  " in run.stderr
+
+
 def test_shipped_tbad_without_an_instance_directory_refuses_to_run(owner):
     run = subprocess.run(["sh", ROOT / "deploy" / "tbad", "status"], env=owner.env,
                          text=True, capture_output=True)
