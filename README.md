@@ -280,6 +280,7 @@ they were deliberately stopped.
 | `tbad upgrade <tag>` | Snapshot, then move the Instance to another image tag |
 | `tbad install-cert [--force] <cert.pem> <key.pem>` | Check and install a certificate, then restart `app` |
 | `tbad install-cert --self-signed` | Replace the certificate with a fresh self-signed one, then restart `app` |
+| `tbad help` | List these commands |
 
 ### HTTPS
 
