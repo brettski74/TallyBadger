@@ -122,7 +122,7 @@ def owner(accounts):
 def test_install_writes_tbad_that_manages_the_instance_from_anywhere(owner):
     result = owner.install("--yes")
     assert result.returncode == 0, result.stderr
-    directory = owner.home / "tallybadger-uat"
+    directory = owner.home / "tallybadger"
     assert sorted(path.name for path in directory.iterdir()) == [".env", "backups", "compose.yml", "tls"]
     assert os.access(owner.tbad_path, os.X_OK)
     assert "  tbad status" in result.stdout
@@ -174,16 +174,16 @@ def test_install_defaults_skip_ports_used_or_claimed_by_other_accounts(accounts)
     assert result.returncode == 0, result.stderr
     assert "https://localhost:9100" in result.stdout
     assert "Image tag or reference [20260101-1200]" in result.stderr
-    env = (first.home / "tallybadger-uat" / ".env").read_text()
+    env = (first.home / "tallybadger" / ".env").read_text()
     assert "TALLYBADGER_BASE_PORT=9100\n" in env
     assert "TALLYBADGER_INSTANCE_KIND=uat\n" in env
     assert "TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:20260101-1200\n" in env
 
     second = accounts("second")
-    result = second.install(answers="\n" * 9 + ADMIN_ANSWERS, TEST_DOCKER_DIRS=str(first.home / "tallybadger-uat"))
+    result = second.install(answers="\n" * 9 + ADMIN_ANSWERS, TEST_DOCKER_DIRS=str(first.home / "tallybadger"))
     assert result.returncode == 0, result.stderr
     assert "https://localhost:9110" in result.stdout
-    assert "TALLYBADGER_BASE_PORT=9110\n" in (second.home / "tallybadger-uat" / ".env").read_text()
+    assert "TALLYBADGER_BASE_PORT=9110\n" in (second.home / "tallybadger" / ".env").read_text()
 
 
 def test_install_asks_for_image_without_a_release(owner):
@@ -199,12 +199,12 @@ def test_install_requires_explicit_image_with_yes_without_a_release(owner):
     result = owner.install("--yes", release_tag="")
     assert result.returncode != 0
     assert "specify --image" in result.stderr
-    assert not (owner.home / "tallybadger-uat").exists()
+    assert not (owner.home / "tallybadger").exists()
     assert not owner.tbad_path.exists()
 
     result = owner.install("--yes", "--image", "pr-320", release_tag="")
     assert result.returncode == 0, result.stderr
-    env = (owner.home / "tallybadger-uat" / ".env").read_text()
+    env = (owner.home / "tallybadger" / ".env").read_text()
     assert "TALLYBADGER_IMAGE=ghcr.io/brettski74/tallybadger:pr-320\n" in env
 
 
@@ -249,7 +249,7 @@ def test_install_refuses_to_replace_an_unrelated_tbad(owner):
     assert result.returncode != 0
     assert str(owner.tbad_path) in result.stderr
     assert owner.tbad_path.read_text() == "#!/bin/sh\necho mine\n"
-    assert not (owner.home / "tallybadger-uat").exists()
+    assert not (owner.home / "tallybadger").exists()
 
 
 @pytest.mark.parametrize("on_path", [True, False])
@@ -286,7 +286,7 @@ def test_install_refuses_to_overwrite_an_existing_directory(accounts):
 
 def test_upgrade_refreshes_compose_file_and_tbad(owner):
     assert owner.install("--yes").returncode == 0
-    directory = owner.home / "tallybadger-uat"
+    directory = owner.home / "tallybadger"
     owner.tbad_path.write_text(owner.tbad_path.read_text() + "# old release\n")
     (directory / "compose.yml").write_text("# old release\n")
 
@@ -304,11 +304,18 @@ def test_upgrade_refreshes_compose_file_and_tbad(owner):
     assert f"--project-directory {directory} " in owner.compose_calls()[0]
 
 
+def test_install_defaults_to_tallybadger_directory_whatever_the_name(owner):
+    result = owner.install("--kind", "prod", "--name", "Real books", "--yes")
+    assert result.returncode == 0, result.stderr
+    assert "TALLYBADGER_INSTANCE_NAME=" in (owner.home / "tallybadger" / ".env").read_text()
+    assert sorted(path.name for path in owner.home.iterdir() if path.name.startswith("tallybadger")) == ["tallybadger"]
+
+
 @pytest.mark.parametrize("tag", ["pr-1", "ghcr.io/brettski74/tallybadger:pr-1"])
 def test_prod_upgrade_rejects_non_release_without_changing_instance(owner, tag):
     result = owner.install("--kind", "prod", "--yes")
     assert result.returncode == 0, result.stderr
-    env_path = owner.home / "tallybadger-prod" / ".env"
+    env_path = owner.home / "tallybadger" / ".env"
     original = env_path.read_text()
 
     upgrade = owner.tbad("upgrade", tag)
@@ -332,7 +339,7 @@ def test_install_reports_invalid_flags(owner, flag, message):
 def test_management_rejects_legacy_ports_in_dotenv(owner, legacy):
     result = owner.install("--yes")
     assert result.returncode == 0, result.stderr
-    with (owner.home / "tallybadger-uat" / ".env").open("a") as env:
+    with (owner.home / "tallybadger" / ".env").open("a") as env:
         env.write(f"export {legacy} = 8080\n")
 
     status = owner.tbad("status")
@@ -341,7 +348,7 @@ def test_management_rejects_legacy_ports_in_dotenv(owner, legacy):
     assert "TALLYBADGER_BASE_PORT" in status.stderr
 
 
-def instance_env(account, name="tallybadger-uat"):
+def instance_env(account, name="tallybadger"):
     return account.home / name / ".env"
 
 
@@ -386,7 +393,7 @@ def test_tbad_refuses_tls_modes_a_deployed_instance_does_not_offer(owner, mode):
 
 def test_install_cert_checks_in_the_app_image_then_restarts_app(owner, tmp_path):
     assert owner.install("--yes").returncode == 0
-    directory = owner.home / "tallybadger-uat"
+    directory = owner.home / "tallybadger"
     compose = (f"compose --project-directory {directory} --env-file {directory}/.env "
                f"-f {directory}/compose.yml")
     (tmp_path / "cert.pem").write_text("cert")
@@ -551,7 +558,7 @@ def test_up_adds_a_service_api_key_an_older_instance_lacks(owner):
 def test_rotate_service_key_writes_a_new_secret_and_recreates_app_and_backup(owner):
     assert owner.install("--yes").returncode == 0
     [old] = service_keys(owner)
-    directory = owner.home / "tallybadger-uat"
+    directory = owner.home / "tallybadger"
 
     run = owner.tbad("rotate-service-key")
     assert run.returncode == 0, run.stderr
@@ -667,7 +674,7 @@ def test_finish_upgrade_refuses_when_tbad_already_manages_another_instance(owner
     run = run_legacy_script(owner, directory, "status")
 
     assert run.returncode != 0
-    assert f"This account already has an Instance at {owner.home / 'tallybadger-uat'}" in run.stderr
+    assert f"This account already has an Instance at {owner.home / 'tallybadger'}" in run.stderr
     assert (directory / ".env").read_text() == LEGACY_ENV
     assert (directory / "tallybadger.sh").exists()
     assert owner.tbad_path.read_text() == tbad_before

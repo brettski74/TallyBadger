@@ -250,8 +250,7 @@ case "$kind" in
     *) fail 'Instance kind must be uat or prod.' ;;
 esac
 name=${name:-$(ask 'Instance name' "$default_name")}
-slug=$(printf '%s' "$name" | slugify)
-default_dir="$HOME/tallybadger-${slug:-$kind}"
+default_dir="$HOME/tallybadger"
 available_dir=$default_dir
 suffix=2
 while [ -e "$available_dir" ] || [ -L "$available_dir" ]; do
