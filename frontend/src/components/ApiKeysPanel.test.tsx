@@ -5,7 +5,7 @@ import type { ApiKey } from "../api/apiKeys";
 import type { Identity } from "../api/auth";
 import { AuthContext } from "../auth/AuthContext";
 import { UserMenu } from "../auth/UserMenu";
-import { ApiKeysSection } from "./ApiKeysSection";
+import { ApiKeysSection, MyApiKeysSection } from "./ApiKeysSection";
 
 const SECRET = "tb_0123456789abcdef_" + "A".repeat(43);
 
@@ -55,11 +55,6 @@ function renderAs(ui: React.ReactNode, permissions: string[]) {
   );
 }
 
-function openMyKeys() {
-  fireEvent.click(screen.getByRole("button", { name: "alice" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "My API keys" }));
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -75,8 +70,7 @@ describe("My API keys", () => {
 
   it("offers only the Role's permissions and shows the secret once", async () => {
     const calls = serveKeys([]);
-    renderAs(<UserMenu />, ["accounts:read", "api-keys:create", "journal-entries:create"]);
-    openMyKeys();
+    renderAs(<MyApiKeysSection />, ["accounts:read", "api-keys:create", "journal-entries:create"]);
     const form = await screen.findByRole("form", { name: "New API key" });
     const offered = within(form).getAllByRole("checkbox").map((box) => box.parentElement?.textContent);
     expect(offered).toEqual(["accounts:read", "api-keys:create", "journal-entries:create"]);
@@ -100,8 +94,7 @@ describe("My API keys", () => {
   it("lists your keys and revokes one", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const calls = serveKeys([apiKey(1, "phone", { last_used_at: "2026-12-02T08:00:00Z" })]);
-    renderAs(<UserMenu />, ["accounts:read", "api-keys:create"]);
-    openMyKeys();
+    renderAs(<MyApiKeysSection />, ["accounts:read", "api-keys:create"]);
     fireEvent.click(await screen.findByRole("button", { name: "Revoke phone" }));
     await waitFor(() => expect(screen.getByText(/^Revoked /)).toBeTruthy());
     expect(calls.map((c) => c.key)).toContain("DELETE /api-keys/1");

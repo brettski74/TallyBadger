@@ -11,7 +11,7 @@ import { PartiesSection } from "./components/PartiesSection";
 import { ConfigurationSection } from "./components/ConfigurationSection";
 import { UsersSection } from "./components/UsersSection";
 import { RolesSection } from "./components/RolesSection";
-import { ApiKeysSection } from "./components/ApiKeysSection";
+import { ApiKeysSection, MyApiKeysSection } from "./components/ApiKeysSection";
 import { SecuritySettingsSection } from "./components/SecuritySettingsSection";
 import { SettlementsSection } from "./components/SettlementsSection";
 import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
@@ -69,16 +69,20 @@ const TAB_PERMISSIONS: Record<MainTab, readonly string[]> = {
   reports: ["reports:read"],
 };
 
-/** The tab lives in the URL hash so a sign-in can return to it. */
-function tabFromLocation(visible: readonly MainTab[]): MainTab {
+/** A page shown in place of a tab without a tab of its own, such as My API keys from the user menu. */
+type Page = MainTab | "api_keys";
+
+/** The page lives in the URL hash so a sign-in can return to it. */
+function pageFromLocation(visible: readonly Page[]): Page {
   const hash = window.location.hash.replace(/^#/, "");
-  return (visible as readonly string[]).includes(hash) ? (hash as MainTab) : (visible[0] ?? "accounts");
+  return (visible as readonly string[]).includes(hash) ? (hash as Page) : (visible[0] ?? "accounts");
 }
 
 function App() {
   const can = useCan();
   const visibleTabs = MAIN_TABS.filter((t) => TAB_PERMISSIONS[t].some((p) => can(p)));
-  const [tab, setTab] = useState<MainTab>(() => tabFromLocation(visibleTabs));
+  const visiblePages: Page[] = can("api-keys:create") ? [...visibleTabs, "api_keys"] : visibleTabs;
+  const [tab, setTab] = useState<Page>(() => pageFromLocation(visiblePages));
   useEffect(() => {
     window.history.replaceState(null, "", `#${tab}`);
   }, [tab]);
@@ -176,7 +180,7 @@ function App() {
             {instance && instance !== "unavailable" && <p className="app-release">Release {instance.release}</p>}
           </div>
         </div>
-        <UserMenu />
+        <UserMenu onOpenApiKeys={() => setTab("api_keys")} />
         <nav className="app-nav" aria-label="Main">
           {visibleTabs.map((t) => (
             <button
@@ -242,6 +246,7 @@ function App() {
             }}
           />
         )}
+        {tab === "api_keys" && <MyApiKeysSection />}
         {tab === "reports" && (
           <>
             <BalanceSheetReportSection />
