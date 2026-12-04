@@ -104,3 +104,54 @@ describe("Permission-aware Configuration", () => {
     expect(screen.queryByRole("heading", { name: "Security settings" })).not.toBeInTheDocument();
   });
 });
+
+describe("User menu", () => {
+  it("opens My API keys as a page, not a dialog, and keeps it on reload", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderSignedInAs(ADMINISTRATOR, <App />);
+    await user.click(await screen.findByRole("button", { name: "pat" }));
+    await user.click(screen.getByRole("menuitem", { name: "My API keys" }));
+    expect(await screen.findByRole("heading", { name: "My API keys" })).toBeInTheDocument();
+    expect(await screen.findByRole("form", { name: "New API key" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#api_keys");
+    unmount();
+
+    renderSignedInAs(ADMINISTRATOR, <App />);
+    expect(await screen.findByRole("heading", { name: "My API keys" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cheques" }));
+    expect(screen.queryByRole("heading", { name: "My API keys" })).not.toBeInTheDocument();
+  });
+
+  it("does not open My API keys from the link without api-keys:create", async () => {
+    window.history.replaceState(null, "", "/#api_keys");
+    renderSignedInAs(VIEWER, <App />);
+    await screen.findByRole("navigation", { name: "Main" });
+    expect(screen.queryByRole("heading", { name: "My API keys" })).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#accounts");
+  });
+
+  it("closes when the User clicks outside it, such as on a tab", async () => {
+    const user = userEvent.setup();
+    renderSignedInAs(ADMINISTRATOR, <App />);
+    await user.click(await screen.findByRole("button", { name: "pat" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cheques" }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "pat" }));
+    await user.click(screen.getByRole("heading", { name: "TallyBadger" }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("stays open for clicks inside it and closes on Escape", async () => {
+    const user = userEvent.setup();
+    renderSignedInAs(ADMINISTRATOR, <App />);
+    await user.click(await screen.findByRole("button", { name: "pat" }));
+    await user.click(screen.getByRole("menu"));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+});
