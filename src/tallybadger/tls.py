@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import ipaddress
@@ -273,17 +274,18 @@ def describe(tls_dir: Path, *, now: datetime | None = None) -> list[str]:
     return lines
 
 
-def leaf_sha256(tls_dir: Path) -> str | None:
-    """Lowercase hex SHA-256 of the served leaf certificate's DER, or None if there isn't a readable one.
+def leaf_public_key_sha256(tls_dir: Path) -> str | None:
+    """Lowercase hex SHA-256 of the served leaf's public key (SubjectPublicKeyInfo DER), or None if unreadable.
 
-    This is the fingerprint a paired phone pins (#369). Reading the served file keeps it correct
+    This is the hash a paired phone pins (#369, #377). It survives a renewal that keeps the key. Reading the served file keeps it correct
     after ``tbad install-cert`` without any state of its own.
     """
     try:
         leaf = x509.load_pem_x509_certificates((tls_dir / CERT_NAME).read_bytes())[0]
     except (OSError, ValueError, IndexError):
         return None
-    return leaf.fingerprint(hashes.SHA256()).hex()
+    spki = leaf.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(spki).hexdigest()
 
 
 def internal_url(host: str = "127.0.0.1", mode: str | None = None) -> str:

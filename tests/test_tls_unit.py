@@ -275,16 +275,19 @@ def test_cli_self_signed_and_describe(instance_env, capsys):
     assert "(in 825 days)" in out and "Certificate SHA-256: " in out
 
 
-def test_leaf_sha256_is_lowercase_hex_of_the_first_certificate(tmp_path):
+def test_leaf_public_key_sha256_is_lowercase_hex_of_the_first_certificates_spki(tmp_path):
     cert_pem, _ = make_pair(["books"])
     (tmp_path / "cert.pem").write_bytes(cert_pem)
 
-    expected = hashlib.sha256(load_cert(tmp_path / "cert.pem").public_bytes(serialization.Encoding.DER)).hexdigest()
-    assert tls.leaf_sha256(tmp_path) == expected
+    spki = load_cert(tmp_path / "cert.pem").public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    expected = hashlib.sha256(spki).hexdigest()
+    assert tls.leaf_public_key_sha256(tmp_path) == expected
     assert len(expected) == 64 and expected == expected.lower()
 
 
-def test_leaf_sha256_is_none_without_a_readable_certificate(tmp_path):
-    assert tls.leaf_sha256(tmp_path) is None
+def test_leaf_public_key_sha256_is_none_without_a_readable_certificate(tmp_path):
+    assert tls.leaf_public_key_sha256(tmp_path) is None
     (tmp_path / "cert.pem").write_text("not a certificate")
-    assert tls.leaf_sha256(tmp_path) is None
+    assert tls.leaf_public_key_sha256(tmp_path) is None

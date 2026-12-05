@@ -38,7 +38,7 @@ function mockApi(opts: { version?: "present" | "missing" | "error"; fingerprint?
         id: 5, name: body.name, username: "pat", permissions: body.permissions, is_system: false,
         created_at: "2026-04-01T00:00:00Z", last_used_at: null, expires_at: null, revoked_at: null,
         secret: SECRET,
-        certificate_sha256: opts.fingerprint === undefined ? FINGERPRINT : opts.fingerprint,
+        public_key_sha256: opts.fingerprint === undefined ? FINGERPRINT : opts.fingerprint,
       }, { status: 201 });
     }
     return new Response("{}", { status: 404 });
@@ -94,7 +94,7 @@ describe("SetUpPhone", () => {
     const post = calls.find((c) => c.method === "POST" && c.path.endsWith("/api-keys"))!;
     expect(post.body).toMatchObject({ name: "Pat's Pixel", permissions: ["captures:create", "accounts:read", "parties:read"] });
     const payload = JSON.parse(qr.encoded.find((t) => t.includes(SECRET))!);
-    expect(payload).toMatchObject({ v: 1, key: SECRET, sha256: FINGERPRINT });
+    expect(payload).toMatchObject({ v: 2, key: SECRET, sha256: FINGERPRINT });
     expect(payload.url).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Done" }));

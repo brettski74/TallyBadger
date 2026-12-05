@@ -238,7 +238,7 @@ def test_a_password_due_users_keys_are_refused_until_the_password_changes(
         assert c.get("/accounts").status_code == 200
 
 
-def test_created_key_reports_the_certificate_fingerprint_for_pairing(
+def test_created_key_reports_the_public_key_hash_for_pairing(
     signed_in, monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     from tallybadger import tls
@@ -254,9 +254,17 @@ def test_created_key_reports_the_certificate_fingerprint_for_pairing(
             listed = c.get("/api-keys").json()
     finally:
         get_settings.cache_clear()
-    assert key["certificate_sha256"] == tls.leaf_sha256(tmp_path)
-    assert key["certificate_sha256"] is not None
-    assert all("certificate_sha256" not in k and "secret" not in k for k in listed)
+    import hashlib
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    spki = x509.load_pem_x509_certificate(cert_pem).public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    assert key["public_key_sha256"] == hashlib.sha256(spki).hexdigest()
+    assert "certificate_sha256" not in key
+    assert all("public_key_sha256" not in k and "secret" not in k for k in listed)
 
 
 def test_created_key_has_no_fingerprint_when_the_app_holds_no_certificate(
@@ -271,4 +279,4 @@ def test_created_key_has_no_fingerprint_when_the_app_holds_no_certificate(
             key = create(c, "phone", ["captures:create"])
     finally:
         get_settings.cache_clear()
-    assert key["certificate_sha256"] is None
+    assert key["public_key_sha256"] is None

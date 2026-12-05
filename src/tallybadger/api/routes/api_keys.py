@@ -42,12 +42,12 @@ def create_api_key(
 ) -> dict:
     """The response carries ``secret`` this once; only its SHA-256 is stored.
 
-    It also carries ``certificate_sha256``, the fingerprint of the certificate this app serves
+    It also carries ``public_key_sha256``, the SHA-256 of the public key of the certificate this app serves
     (null when it holds none, e.g. behind a proxy), so the desktop can build the phone pairing QR.
     """
     try:
         created = _public(auth.create_api_key(user, body.name, body.permissions, body.expires_at))
-        return {**created, "certificate_sha256": tls.leaf_sha256(get_settings().tls_dir)}
+        return {**created, "public_key_sha256": tls.leaf_public_key_sha256(get_settings().tls_dir)}
     except (ApiKeyInvalidError, UnknownPermissionError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except ApiKeyExistsError as exc:
