@@ -63,6 +63,30 @@ jobs:
             test-results/frontend-vitest.xml
             test-results/frontend-vitest.html
 
+  android-core:
+    name: Capture app core tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+      - name: Build the core module and run its JVM tests
+        working-directory: android
+        run: ./gradlew --no-daemon :core:build
+      - name: Upload core test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-core-test-reports
+          path: android/core/build/reports/tests/test/
+
   app-image:
     name: Deployed app image
     runs-on: ubuntu-24.04
