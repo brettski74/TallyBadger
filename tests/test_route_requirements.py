@@ -20,7 +20,10 @@ try:  # FastAPI >= 0.165 resolves included routers lazily.
 except ImportError:  # pragma: no cover - older FastAPI lists routes flat
     iter_route_contexts = None
 
-PUBLIC = {("GET", "/health"), ("GET", "/"), ("POST", "/auth/login")}
+PUBLIC = {
+    ("GET", "/health"), ("GET", "/"), ("POST", "/auth/login"),
+    ("GET", "/capture-app/apk"), ("GET", "/capture-app/version"),
+}
 SIGNED_IN_ONLY = {("GET", "/date-range/resolve"), ("GET", "/openapi.json"), ("GET", "/docs")}
 PASSWORD_DUE_ALLOWED = {
     ("GET", "/auth/me"), ("POST", "/auth/password"), ("POST", "/auth/password-check"),
