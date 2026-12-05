@@ -105,6 +105,13 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [instance, setInstance] = useState<InstanceIdentity | "unavailable" | null>(null);
 
+  const [loanToOpen, setLoanToOpen] = useState<number | null>(null);
+  const canReadLoans = can("loans:read");
+  const openLoan = useCallback((loanId: number) => {
+    setLoanToOpen(loanId);
+    setTab("loans");
+  }, []);
+
   const [pendingCaptures, setPendingCaptures] = useState(0);
   const canReadCaptures = can("captures:read");
   useEffect(() => {
@@ -244,6 +251,7 @@ function App() {
             accountsError={error}
             initialImportBasename={journalInitialImportBasename}
             onInitialImportBasenameApplied={clearJournalInitialImportBasename}
+            onOpenLoan={canReadLoans ? openLoan : undefined}
           />
         )}
         {tab === "captures" && (
@@ -263,7 +271,14 @@ function App() {
           />
         )}
         {tab === "accruals" && <AccrualPlansSection accounts={accounts} parties={parties} />}
-        {tab === "loans" && <LoansSection accounts={accounts} parties={parties} />}
+        {tab === "loans" && (
+          <LoansSection
+            accounts={accounts}
+            parties={parties}
+            openLoanId={loanToOpen}
+            onOpenLoanHandled={() => setLoanToOpen(null)}
+          />
+        )}
         {tab === "configuration" && (
           <>
             <ConfigurationSection accounts={accounts} />

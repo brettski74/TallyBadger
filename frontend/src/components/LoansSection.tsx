@@ -36,6 +36,9 @@ import { TableRowIconButton } from "./TableRowIconButton";
 interface Props {
   accounts: Account[];
   parties: Party[];
+  /** A Loan to open on arrival, e.g. from a Loan-owned journal entry (#381). */
+  openLoanId?: number | null;
+  onOpenLoanHandled?: () => void;
 }
 
 const STATUS_LABELS: Record<LoanStatus, string> = { active: "Active", matured: "Matured", paid_out: "Paid out" };
@@ -164,7 +167,7 @@ function createInputOf(f: Form, terms: LoanTermsInput, adjustmentAccountId?: num
 }
 
 /** Loans tab: the register of Loans, the New Loan form with its live preview, and a Loan's terms. */
-export function LoansSection({ accounts, parties }: Props) {
+export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanHandled }: Props) {
   const can = useCan();
   const canManage = can("loans:manage");
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
@@ -207,6 +210,15 @@ export function LoansSection({ accounts, parties }: Props) {
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, []);
+
+  useEffect(() => {
+    if (openLoanId == null) return;
+    onOpenLoanHandled?.();
+    setViewError(null);
+    getLoan(openLoanId).then(setViewing, (err) =>
+      setViewError(errorText(err, `Could not open Loan #${openLoanId}`)),
+    );
+  }, [openLoanId, onOpenLoanHandled]);
 
   async function openView(l: Loan) {
     setViewError(null);

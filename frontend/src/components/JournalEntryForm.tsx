@@ -6,7 +6,9 @@ import type { Cheque } from "../api/cheques";
 import type { Party } from "../api/parties";
 import {
   deleteJournalEntryReviewMessage,
+  LOAN_ENTRY_KIND_LABELS,
   type JournalEntryReviewMessage,
+  type LoanEntryKind,
   type JournalEntrySettlementAllocationOut,
   type JournalEntryWrite,
 } from "../api/journalEntries";
@@ -216,6 +218,10 @@ export interface JournalEntryFormProps {
   planTargetAccountByPlanId?: Map<number, number>;
   accrualPlanId?: number | null;
   accrualPlanName?: string | null;
+  /** The Loan that owns this entry (#381): the form is read-only, with a link to the Loan. */
+  loan?: { name: string; kind: LoanEntryKind } | null;
+  /** Opens the owning Loan; omitted, the Loan's name shows without a link. */
+  onOpenLoan?: () => void;
   settlementAllocations?: JournalEntrySettlementAllocationOut[];
   sourceObligationId?: number | null;
   openAmount?: string | null;
@@ -244,12 +250,15 @@ export function JournalEntryForm({
   planTargetAccountByPlanId = new Map(),
   accrualPlanId = null,
   accrualPlanName = null,
+  loan = null,
+  onOpenLoan,
   settlementAllocations: _settlementAllocations = [],
   sourceObligationId = null,
   openAmount = null,
   sourceLineId = null,
 }: JournalEntryFormProps) {
   const isAccrualEntry = accrualPlanId != null;
+  const isLoanOwned = loan != null;
   const [entryDate, setEntryDate] = useState(initialEntryDate);
   const [summary, setSummary] = useState(initialSummary);
   const [description, setDescription] = useState(initialDescription);
@@ -611,6 +620,7 @@ export function JournalEntryForm({
   }
 
   async function handleSubmit() {
+    if (isLoanOwned) return;
     setClientError(null);
     setApiError(null);
 
@@ -773,6 +783,27 @@ export function JournalEntryForm({
         </div>
       </div>
 
+      {loan != null ? (
+        <div className="banner-info journal-loan-banner" role="status">
+          {LOAN_ENTRY_KIND_LABELS[loan.kind]} owned by Loan{" "}
+          {onOpenLoan ? (
+            <a
+              href="#loans"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenLoan();
+              }}
+            >
+              {loan.name}
+            </a>
+          ) : (
+            <strong>{loan.name}</strong>
+          )}{" "}
+          — read-only here; change the Loan instead.
+        </div>
+      ) : null}
+
+      <fieldset className="journal-loan-readonly" disabled={isLoanOwned}>
       {isAccrualEntry ? (
         <div className="banner-info journal-accrual-banner" role="status">
           Accrual plan entry: <strong>{accrualPlanName ?? `Plan #${accrualPlanId}`}</strong>
@@ -1171,6 +1202,8 @@ export function JournalEntryForm({
         </tbody>
       </table>
 
+      </fieldset>
+
       {clientError && (
         <p className="error" role="alert">
           {clientError}
@@ -1182,7 +1215,7 @@ export function JournalEntryForm({
         </p>
       )}
 
-      {!isAccrualEntry || isAccrualSettlementMode ? (
+      {!isLoanOwned && (!isAccrualEntry || isAccrualSettlementMode) ? (
       <button
         type="submit"
         disabled={submitting || !(canSaveAccrual || canSaveStandard)}

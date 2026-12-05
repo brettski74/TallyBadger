@@ -325,6 +325,15 @@ th {
   color: var(--text);
 }
 
+/* Wraps the journal form's fields so a Loan-owned entry (#381) disables them all; no box of its own. */
+fieldset.journal-loan-readonly {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 .app-nav {
   display: flex;
   flex-wrap: wrap;
