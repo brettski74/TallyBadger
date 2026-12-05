@@ -19,6 +19,7 @@ from tallybadger.loans.calc import (
     interest_charges,
     payments_per_year,
     periodic_rate,
+    project_from_latest_actual,
     project_schedule,
     scheduled_payment_dates,
     standard_payment,
@@ -249,6 +250,38 @@ def test_projection_from_a_date_mid_life_starts_from_that_balance() -> None:
         (date(2026, 6, 15), Decimal("490.96"), Decimal("99263.02")),
     ]
     assert projection.balance_at_maturity == Decimal("99263.02")
+
+
+def test_projection_after_a_reconciliation_starts_from_the_reconciled_balance() -> None:
+    # Reconciled on 2026-03-15 at the lender's 99,732.38 (the books said 99,707.38). Activity on
+    # or before the reconciliation is already in the lender's figure.
+    terms = _terms(start_date=date(2026, 1, 15), first_payment_date=date(2026, 2, 15), maturity_date=date(2026, 5, 15))
+    projection = project_from_latest_actual(
+        terms, reconciled_on=date(2026, 3, 15), lender_balance=Decimal("99732.38"),
+        activity=[(date(2026, 2, 15), Decimal("-146.00")), (date(2026, 3, 15), Decimal("-146.67"))],
+        as_of=date(2026, 3, 20), annual_rate=Decimal("6"), payment=Decimal("639.81"),
+    )
+    # 99,732.38 x 0.4938622% = 492.54.
+    assert [(r.date, r.interest, r.balance) for r in projection.rows] == [
+        (date(2026, 4, 15), Decimal("492.54"), Decimal("99585.11")),
+        (date(2026, 5, 15), Decimal("491.81"), Decimal("99437.11")),
+    ]
+
+
+def test_projection_after_a_reconciliation_follows_the_actual_activity_since_up_to_as_of() -> None:
+    terms = _terms(start_date=date(2026, 1, 15), first_payment_date=date(2026, 2, 15), maturity_date=date(2026, 5, 15))
+    projection = project_from_latest_actual(
+        terms, reconciled_on=date(2026, 3, 15), lender_balance=Decimal("99732.38"),
+        # April's charge and payment, then a payment after as_of that hasn't happened yet.
+        activity=[
+            (date(2026, 4, 15), Decimal("492.54")), (date(2026, 4, 15), Decimal("-639.81")),
+            (date(2026, 5, 15), Decimal("-5000.00")),
+        ],
+        as_of=date(2026, 4, 20), annual_rate=Decimal("6"), payment=Decimal("639.81"),
+    )
+    assert [(r.date, r.interest, r.balance) for r in projection.rows] == [
+        (date(2026, 5, 15), Decimal("491.81"), Decimal("99437.11")),
+    ]
 
 
 # --- Interest charges from actual activity (#381) ------------------------------------------

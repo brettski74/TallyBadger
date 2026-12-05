@@ -138,6 +138,15 @@ class LoanChangeOut(Audited):
     updated_at: datetime
 
 
+class LoanReconciliationCreate(BaseModel):
+    """``POST /loans/{id}/reconciliations``: the lender's balance on a statement date, taken as the truth."""
+
+    reconciled_on: date
+    lender_balance: Decimal = Field(ge=Decimal("0"), max_digits=18, decimal_places=2)
+    adjustment_account_id: int | None = Field(default=None, gt=0)
+    """Absorbs any difference; omitted, the Loan's interest expense account."""
+
+
 class LoanReconciliationOut(Audited):
     id: int
     reconciled_on: date

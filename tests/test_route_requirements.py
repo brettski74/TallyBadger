@@ -112,6 +112,8 @@ PERMISSIONS = {
     ("GET", "/loans/{loan_id}"): ("loans:read",),
     ("POST", "/loans/preview"): ("loans:manage",),
     ("POST", "/loans"): ("loans:manage",),
+    ("POST", "/loans/{loan_id}/reconciliations"): ("loans:manage",),
+    ("DELETE", "/loans/{loan_id}/reconciliations/{reconciliation_id}"): ("loans:manage",),
     ("POST", "/backup/export"): ("backup:export",),
     ("POST", "/backup/import"): ("backup:import",),
     ("GET", "/users"): ("users:manage",),

@@ -27,8 +27,8 @@ from tallybadger.ledger.service import (
 )
 from tallybadger.loans.calc import LoanTerms, charge_dates, interest_charges, project_schedule, standard_payment, to_cents
 from tallybadger.loans.models import (
-    LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationOut, LoanStatus,
-    LoanTermsIn, ScheduleRowOut,
+    LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationCreate,
+    LoanReconciliationOut, LoanStatus, LoanTermsIn, ScheduleRowOut,
 )
 
 # Advisory-lock key base: one lock per Loan for operations that post or recompute (#381 on).
@@ -303,13 +303,16 @@ class LoanService(ActsAs):
             if not account["is_active"]:
                 raise LedgerValidationError(f'{role} "{account["name"]}" is inactive')
         if payload.adjustment_account_id is not None:
-            account = self._account(cur, payload.adjustment_account_id)
-            if not account["is_active"]:
-                raise LedgerValidationError(f'adjustment account "{account["name"]}" is inactive')
-            if account["id"] == payload.liability_account_id:
-                raise LedgerValidationError(
-                    f'adjustment account "{account["name"]}" can\'t be the Loan\'s own liability account'
-                )
+            self._check_adjustment_account(cur, payload.adjustment_account_id, payload.liability_account_id)
+
+    def _check_adjustment_account(self, cur, account_id: int, liability_account_id: int) -> None:
+        account = self._account(cur, account_id)
+        if not account["is_active"]:
+            raise LedgerValidationError(f'adjustment account "{account["name"]}" is inactive')
+        if account["id"] == liability_account_id:
+            raise LedgerValidationError(
+                f'adjustment account "{account["name"]}" can\'t be the Loan\'s own liability account'
+            )
 
     @staticmethod
     def _refuse_overlap(cur, payload: LoanCreate, liability_name: str) -> None:
@@ -346,6 +349,116 @@ class LoanService(ActsAs):
         return to_cents(Decimal(cur.fetchone()["owed"]))
 
 
+    # --- Loan reconciliations (#383) ---------------------------------------------------------
+
+    def reconcile(self, loan_id: int, payload: LoanReconciliationCreate) -> LoanOut:
+        """Record a Loan reconciliation (``record_reconciliation``) in its own transaction."""
+        with self._transaction() as tx:
+            tx.record_reconciliation(
+                loan_id, reconciled_on=payload.reconciled_on, lender_balance=payload.lender_balance,
+                adjustment_account_id=payload.adjustment_account_id,
+            )
+        return self.get(loan_id)
+
+    def record_reconciliation(
+        self, loan_id: int, *, reconciled_on: date, lender_balance: Decimal, adjustment_account_id: int | None = None,
+    ) -> int:
+        """Accept the lender's balance on ``reconciled_on`` as the truth; returns the reconciliation's id.
+
+        The entry point for a reconciliation from any flow (the API, Renew's closing one, Pay
+        out's closing one). Posts the Interest charges due up to the date (with one dated on it),
+        then a Loan-owned ``reconciliation_adjustment`` entry for what is left of the difference,
+        against ``adjustment_account_id`` (default: the Loan's interest expense account). From
+        then on the account is frozen on and before the date; charges after it are recomputed
+        from the reconciled balance. Must run inside a transaction (``on_connection``).
+        """
+        self._lock(loan_id)
+        loan = self._charge_basis(loan_id)
+        name = loan["name"]
+        if reconciled_on <= loan["reconciled_on"]:
+            raise LedgerValidationError(
+                f'Loan "{name}" is already reconciled to {loan["reconciled_on"]}: '
+                f"a new Loan reconciliation must be dated after it, not {reconciled_on}"
+            )
+        if reconciled_on > loan["end_date"]:
+            raise LedgerValidationError(
+                f'Loan "{name}" ends {loan["end_date"]}: it can\'t be reconciled to {reconciled_on}'
+            )
+        if reconciled_on > self._today():
+            raise LedgerValidationError(f'Loan "{name}" can\'t be reconciled to {reconciled_on}, after today')
+        account_id = adjustment_account_id or loan["interest_account_id"]
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                self._check_adjustment_account(cur, account_id, loan["liability_account_id"])
+        self.recompute_charges(loan_id, after=reconciled_on, through=reconciled_on, charge_on_through=True)
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                adjustment = lender_balance - self._balance_owed(cur, loan["liability_account_id"], reconciled_on)
+        entry_id = None
+        if adjustment != 0:
+            entry_id = self._ledger.create_loan_entry(JournalEntryWrite(
+                entry_date=reconciled_on,
+                summary=f"Loan reconciliation adjustment: {name}"[:200],
+                lines=[
+                    JournalLineIn(account_id=loan["liability_account_id"], amount=-adjustment),
+                    JournalLineIn(account_id=account_id, amount=adjustment),
+                ],
+            ), loan_id=loan_id, kind="reconciliation_adjustment")
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    INSERT INTO loan_reconciliations (
+                      loan_id, reconciled_on, lender_balance, adjustment_amount, adjustment_account_id,
+                      adjustment_entry_id
+                    ) VALUES (%s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        loan_id, reconciled_on, lender_balance, adjustment,
+                        account_id if entry_id is not None else None, entry_id,
+                    ),
+                )
+                reconciliation_id = cur.fetchone()["id"]
+        # Charges already posted after the date were worked on the unreconciled balance.
+        self.recompute_charges(loan_id, after=reconciled_on)
+        return reconciliation_id
+
+    def remove_reconciliation(self, loan_id: int, reconciliation_id: int) -> None:
+        """Remove the Loan's latest reconciliation and its adjustment, unfreezing its period.
+
+        Never the opening one. Charges after its date are recomputed without the adjustment;
+        the charge dated on it stays, as an on-demand one would.
+        """
+        with self._transaction() as tx:
+            tx._lock(loan_id)
+            loan = tx._charge_basis(loan_id)
+            with tx._connection_factory() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(
+                        "SELECT id, reconciled_on, adjustment_entry_id FROM loan_reconciliations "
+                        "WHERE loan_id = %s ORDER BY reconciled_on",
+                        (loan_id,),
+                    )
+                    rows = cur.fetchall()
+                    target = next((r for r in rows if r["id"] == reconciliation_id), None)
+                    if target is None:
+                        raise LedgerNotFoundError(
+                            f"Loan reconciliation {reconciliation_id} of loan {loan_id} not found"
+                        )
+                    if target is rows[0]:
+                        raise LedgerConflictError(
+                            f'the opening Loan reconciliation of Loan "{loan["name"]}" can\'t be removed'
+                        )
+                    if target is not rows[-1]:
+                        raise LedgerConflictError(
+                            f'only the latest Loan reconciliation of Loan "{loan["name"]}" '
+                            f"({rows[-1]['reconciled_on']}) can be removed, not the one on {target['reconciled_on']}"
+                        )
+                    cur.execute("DELETE FROM loan_reconciliations WHERE id = %s", (reconciliation_id,))
+                    if target["adjustment_entry_id"] is not None:
+                        cur.execute("DELETE FROM journal_entries WHERE id = %s", (target["adjustment_entry_id"],))
+            tx.recompute_charges(loan_id, after=target["reconciled_on"])
 
     # --- Interest charges (#381) ---------------------------------------------------------------
 
