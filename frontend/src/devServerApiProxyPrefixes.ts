@@ -10,6 +10,7 @@ export const DEV_SERVER_API_PROXY_PREFIXES = [
   "accounts",
   "auth",
   "backup",
+  "capture-app",
   "cheques",
   "cheque-register-filter-presets",
   "date-range",

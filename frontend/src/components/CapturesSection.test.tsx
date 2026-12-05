@@ -118,7 +118,7 @@ afterEach(() => {
 });
 
 function show(permissions: string[], onPendingCountChange = vi.fn(), onPartyCreated = vi.fn()) {
-  renderSignedInAs(
+  const view = renderSignedInAs(
     permissions,
     <CapturesSection
       accounts={accounts}
@@ -127,7 +127,7 @@ function show(permissions: string[], onPendingCountChange = vi.fn(), onPartyCrea
       onPendingCountChange={onPendingCountChange}
     />,
   );
-  return { onPendingCountChange, onPartyCreated };
+  return { onPendingCountChange, onPartyCreated, unmount: view.unmount };
 }
 
 async function openFirst() {
@@ -380,3 +380,30 @@ describe("CapturesSection", () => {
     expect(calls.some((c) => c.method === "PATCH")).toBe(false);
   });
 });
+
+describe("CapturesSection Set up phone", () => {
+  it("is shown only to Users who hold captures:create", async () => {
+    mockApi([]);
+    show(["captures:read", "captures:create"]);
+    expect(await screen.findByRole("button", { name: "Set up phone" })).toBeInTheDocument();
+  });
+
+  it("is hidden from Users without captures:create", async () => {
+    mockApi([]);
+    show(["captures:read", "captures:review"]);
+    await screen.findByText("No Captures are waiting for review.");
+    expect(screen.queryByRole("button", { name: "Set up phone" })).not.toBeInTheDocument();
+  });
+
+  it("is open while there are no Captures and collapsed once any exist", async () => {
+    mockApi([]);
+    const first = show(["captures:read", "captures:create"]);
+    expect(await screen.findByRole("button", { name: "Pair phone" })).toBeInTheDocument();
+    first.unmount();
+    mockApi([capture()]);
+    show(["captures:read", "captures:create"]);
+    await screen.findByText("Fence bolts");
+    expect(screen.getByRole("button", { name: "Set up phone" })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
