@@ -26,6 +26,7 @@ erDiagram
     loans ||--|{ loan_changes : "rate and payment from effective_date"
     loans ||--|{ loan_reconciliations : "lender balance on reconciled_on"
     journal_entries ||--o| loan_reconciliations : "adjustment_entry_id"
+    loans ||--o{ journal_entries : "owns (loan_id, loan_entry_kind)"
 
     import_batches {
         bigint id PK
@@ -41,6 +42,8 @@ erDiagram
         bigint import_batch_id FK "nullable — set only for CSV batch JEs"
         bigint accrual_plan_id FK "nullable — set only for plan-posted accruals"
         bigint cheque_id FK "nullable"
+        bigint loan_id FK "nullable — set only for Loan-owned entries"
+        text loan_entry_kind "nullable — interest_charge, reconciliation_adjustment, balance_transfer, prepayment_penalty"
     }
 
     journal_lines {
@@ -109,6 +112,17 @@ erDiagram
 ```
 
 **Loans** ([#378](https://github.com/brettski74/TallyBadger/issues/378), [ADR-0007](adr/0007-loan-interest-is-charged-separately-from-actuals.md)) own their liability account over `(start_date, payout_date or maturity_date]`: an exclusion constraint refuses a second Loan on the same account over overlapping dates, and a Renewal starting on the maturity date covers only the days after it. Payments are ordinary journal lines on that account; the Loan's balance *is* the account balance.
+
+**Loan-owned entries** ([#381](https://github.com/brettski74/TallyBadger/issues/381)): entries a Loan posts carry `journal_entries.loan_id` and `loan_entry_kind` (both set or both null, migration `043`). Journal edit and delete refuse them (409, naming the Loan); the Loan replaces them itself. Payments are never Loan-owned.
+
+| `loan_entry_kind` | Posted by | Lines |
+|-------------------|-----------|-------|
+| `interest_charge` | the posting hook (any journal write or import touching the Loan's account), on-demand catch-up | Dr interest expense, Cr the Loan's account |
+| `reconciliation_adjustment` | a Loan reconciliation (including the opening one) with a difference | the Loan's account against the adjustment account |
+| `balance_transfer` | Renew onto a new account | old account against the Renewal's account |
+| `prepayment_penalty` | Pay out with a penalty | Dr the penalty expense account, Cr the Loan's account |
+
+Interest charges dated after the latest Loan reconciliation are recomputed whenever earlier activity on the account changes; on or before it nothing changes ([ADR-0007](adr/0007-loan-interest-is-charged-separately-from-actuals.md)).
 
 Each journal entry must have **at least two lines** and **line amounts that sum to zero**; PostgreSQL enforces this at **transaction commit** via deferrable constraint triggers (migration `027`), in addition to application validation in `LedgerService`.
 
