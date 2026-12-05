@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from tallybadger.audit import Audited
 from tallybadger.loans.calc import Compounding, InterestAdjustmentMode, LoanTerms, PaymentFrequency, RowKind
+from tallybadger.loans.warnings import WarningKind
 
 LoanStatus = Literal["active", "matured", "paid_out"]
 RateChangePolicy = Literal["held", "recalculated"]
@@ -166,6 +167,21 @@ class LoanReconciliationOut(Audited):
     updated_at: datetime
 
 
+class LoanWarningOut(BaseModel):
+    """A live warning (#386), worked out on every read; only its acknowledgement is stored."""
+
+    key: str
+    """``<kind>:<ISO date>``, the path segment that acknowledges it."""
+    kind: WarningKind
+    date: date
+    message: str
+    information: bool
+    """Shown as information (a prepayment) rather than as a problem."""
+    acknowledged: bool
+    acknowledged_by: str | None = None
+    acknowledged_at: datetime | None = None
+
+
 class LoanOut(Audited):
     id: int
     name: str
@@ -197,6 +213,10 @@ class LoanOut(Audited):
     """Balance owed on the liability account (credit positive), counting activity up to today."""
     changes: list[LoanChangeOut]
     reconciliations: list[LoanReconciliationOut]
+    warnings: list[LoanWarningOut] = []
+    """Live warnings, acknowledged ones included (#386)."""
+    warning_count: int = 0
+    """Unacknowledged warnings."""
     created_at: datetime
     updated_at: datetime
 
@@ -216,6 +236,8 @@ class LoanOut(Audited):
 
 class LoanListOut(BaseModel):
     loans: list[LoanOut]
+    loans_with_warnings: int = 0
+    """Loans with unacknowledged warnings, whatever the status filter: the Loans tab badge (#386)."""
 
 
 class LoanChangeCreate(BaseModel):

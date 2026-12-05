@@ -123,9 +123,11 @@ CAPTURES_TABLE = "captures"
 
 # Loans (``format_version`` ≥ 2.4.0, financial scope, #380): ``loans`` and ``loan_changes`` load
 # before ``journal_entries`` (Loan-owned entries will reference their Loan, #381);
-# ``loan_reconciliations`` loads after, since it references its adjustment entry.
+# ``loan_reconciliations`` loads after, since it references its adjustment entry; warning
+# acknowledgements (#386) load after it.
 LOAN_TABLES_BEFORE_JOURNAL: tuple[str, ...] = ("loans", "loan_changes")
 LOAN_RECONCILIATIONS_TABLE = "loan_reconciliations"
+LOAN_WARNING_ACKNOWLEDGEMENTS_TABLE = "loan_warning_acknowledgements"
 
 SUPPORTED_EXPORT_TYPES: frozenset[str] = frozenset({"complete", "data", "configuration", "financial"})
 
@@ -166,7 +168,7 @@ DATE_COLUMNS = frozenset(
     {
         "entry_date", "event_date", "start_date", "end_date", "bill_date", "due_date",
         "advance_date", "interest_adjustment_date", "maturity_date", "first_payment_date",
-        "payout_date", "effective_date", "reconciled_on",
+        "payout_date", "effective_date", "reconciled_on", "warning_date",
     }
 )
 DECIMAL_COLUMNS = frozenset(
@@ -283,7 +285,7 @@ def financial_tables_core(format_version: str) -> tuple[str, ...]:
         parts.append("settlement_events")
     parts.append("settlement_allocations")
     if snapshot_includes_loans(format_version):
-        parts.append(LOAN_RECONCILIATIONS_TABLE)
+        parts.extend((LOAN_RECONCILIATIONS_TABLE, LOAN_WARNING_ACKNOWLEDGEMENTS_TABLE))
     return tuple(parts)
 
 
@@ -537,6 +539,7 @@ def _truncate_complete_scope(conn: Connection) -> None:
         cur.execute(
             """
             TRUNCATE TABLE
+              loan_warning_acknowledgements,
               loan_reconciliations,
               loan_changes,
               loans,
@@ -1335,7 +1338,7 @@ def _validate_loan_fks(
     je: set[int],
     scope: str,
 ) -> None:
-    """Loan, Loan change, Loan reconciliation and Loan-owned entry references must resolve in ``scope``."""
+    """Loan, Loan change, Loan reconciliation, warning acknowledgement and Loan-owned entry references must resolve in ``scope``."""
     refs = {
         "journal_entries": (("loan_id", loans, "loans"),),
         "loans": (
@@ -1350,6 +1353,7 @@ def _validate_loan_fks(
             ("adjustment_account_id", acct, "accounts"),
             ("adjustment_entry_id", je, "journal_entries"),
         ),
+        LOAN_WARNING_ACKNOWLEDGEMENTS_TABLE: (("loan_id", loans, "loans"),),
     }
     for table, columns in refs.items():
         for i, row in enumerate(payloads.get(table, [])):
@@ -2079,6 +2083,7 @@ def _resync_serials(conn: Connection) -> None:
         "loans",
         "loan_changes",
         "loan_reconciliations",
+        "loan_warning_acknowledgements",
         "import_templates",
         "journal_entry_filter_presets",
         "cheque_register_filter_presets",

@@ -42,6 +42,8 @@ from tallybadger.loans.models import (
     LoanReconciliationCreate,
     LoanReconciliationOut, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
 )
+from tallybadger.loans.models import LoanWarningOut
+from tallybadger.loans.warnings import LoanWarning, loan_warnings, parse_warning_key, warning_key
 
 # Advisory-lock key base: one lock per Loan for operations that post or recompute (#381 on).
 # Taken with pg_advisory_xact_lock (blocking, released at commit); Loans in ascending id order.
@@ -133,8 +135,12 @@ class LoanService(ActsAs):
         )
 
     def list_loans(self, status: LoanStatus | None = None) -> LoanListOut:
-        """Loans with ``status`` (any when None), by name."""
-        return LoanListOut(loans=self._select(status=status))
+        """Loans with ``status`` (any when None), by name, and how many Loans of any status have unacknowledged warnings."""
+        loans = self._select()
+        return LoanListOut(
+            loans=[loan for loan in loans if status is None or loan.status == status],
+            loans_with_warnings=sum(1 for loan in loans if loan.warning_count),
+        )
 
     def get(self, loan_id: int) -> LoanOut:
         loans = self._select(loan_id=loan_id)
@@ -177,7 +183,7 @@ class LoanService(ActsAs):
                     (ids,),
                 )
                 reconciliations = cur.fetchall()
-        return [
+        loans = [
             LoanOut.model_validate({
                 **row,
                 "changes": [LoanChangeOut.model_validate(c) for c in changes if c["loan_id"] == row["id"]],
@@ -187,6 +193,85 @@ class LoanService(ActsAs):
             })
             for row in rows
         ]
+        return self._with_warnings(loans)
+
+    # --- warnings (#386) ---------------------------------------------------------------------
+
+    def _with_warnings(self, loans: list[LoanOut]) -> list[LoanOut]:
+        """``loans`` with their live warnings, each marked acknowledged or not, and the unacknowledged count."""
+        if not loans:
+            return loans
+        ids = [loan.id for loan in loans]
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT loan_id, warning_kind, warning_date, created_by, created_at
+                    FROM loan_warning_acknowledgements WHERE loan_id = ANY(%s)
+                    """,
+                    (ids,),
+                )
+                acks = {(r["loan_id"], warning_key(r["warning_kind"], r["warning_date"])): r for r in cur.fetchall()}
+                cur.execute("SELECT predecessor_loan_id FROM loans WHERE predecessor_loan_id = ANY(%s)", (ids,))
+                renewed = {r["predecessor_loan_id"] for r in cur.fetchall()}
+        result = []
+        for loan in loans:
+            warnings = []
+            for warning in self._live_warnings(loan, renewed=loan.id in renewed):
+                ack = acks.get((loan.id, warning.key))
+                warnings.append(LoanWarningOut(
+                    key=warning.key, kind=warning.kind, date=warning.date, message=warning.message,
+                    information=warning.information, acknowledged=ack is not None,
+                    acknowledged_by=ack["created_by"] if ack else None,
+                    acknowledged_at=ack["created_at"] if ack else None,
+                ))
+            result.append(loan.model_copy(update={
+                "warnings": warnings, "warning_count": sum(1 for w in warnings if not w.acknowledged),
+            }))
+        return result
+
+    def _live_warnings(self, loan: LoanOut, *, renewed: bool) -> list[LoanWarning]:
+        """The Loan's warnings today, from its schedule view (payments to today, the projection, balance at maturity).
+
+        ``renewed``: a Renewal names this Loan as its predecessor (#387), which settles a maturity.
+        """
+        view = self.schedule(loan.id)
+        return loan_warnings(
+            loan.calc_terms(),
+            today=self._today(),
+            grace_days=loan.grace_days,
+            changes=[LoanChange(c.effective_date, c.annual_rate, c.payment) for c in loan.changes],
+            payments=[(row.date, -row.amount) for row in view.actual_rows if row.kind == "payment"],
+            projected=view.projected_rows,
+            balance_at_maturity=view.balance_at_maturity,
+            payout_date=loan.payout_date,
+            renewed=renewed,
+        )
+
+    def acknowledge_warning(self, loan_id: int, key: str) -> LoanOut:
+        """Acknowledge one of the Loan's live warnings by key; it stays listed but stops counting.
+
+        Acknowledging again is harmless. A key that isn't one of the Loan's warnings today is
+        refused (404), a malformed one 422.
+        """
+        try:
+            kind, on = parse_warning_key(key)
+        except ValueError as exc:
+            raise LedgerValidationError(str(exc)) from exc
+        loan = self.get(loan_id)
+        if key not in {w.key for w in loan.warnings}:
+            raise LedgerNotFoundError(f'Loan "{loan.name}" has no warning {key} to acknowledge')
+        with self._transaction() as tx:
+            with tx._connection_factory() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO loan_warning_acknowledgements (loan_id, warning_kind, warning_date)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (loan_id, warning_kind, warning_date) DO NOTHING
+                    """,
+                    (loan_id, kind, on),
+                )
+        return self.get(loan_id)
 
     def schedule(self, loan_id: int) -> LoanScheduleOut:
         """The Loan's schedule view: actual rows to ``as_of``, unposted interest, then the projection.

@@ -16,7 +16,7 @@ from test_snapshot_captures_integration import _export, _import, _members, _olde
 
 pytestmark = pytest.mark.integration
 
-LOAN_TABLES = ("loans", "loan_changes", "loan_reconciliations")
+LOAN_TABLES = ("loans", "loan_changes", "loan_reconciliations", "loan_warning_acknowledgements")
 
 
 def _table(db_url: str, table: str) -> list[dict]:
@@ -59,7 +59,7 @@ def test_loans_changes_and_reconciliations_round_trip(
     integration_db_url: str, api, seeded, export_type: str,
 ) -> None:
     before = _state(integration_db_url)
-    assert [len(before[t]) for t in LOAN_TABLES] == [2, 2, 2]
+    assert [len(before[t]) for t in LOAN_TABLES] == [2, 2, 2, 0]
     archive = _export(integration_db_url, export_type)
 
     _import(integration_db_url, archive, "overwrite" if export_type == "financial" else "erase-reload")
@@ -179,6 +179,49 @@ def test_an_entry_owned_by_a_missing_loan_is_refused(integration_db_url: str, ch
     envelope = json.loads(members["journal_entries.json"])
     next(r for r in envelope["rows"] if r["loan_id"])["loan_id"] = 99999
     members["journal_entries.json"] = json.dumps(envelope).encode()
+    bodies = {i["path"]: members[i["path"]] for i in meta["member_manifest"]}
+
+    with pytest.raises(SnapshotValidationError, match="loan_id=99999"):
+        _import(integration_db_url, _pack(bodies, meta))
+
+
+# --- Loan warning acknowledgements (#386) ----------------------------------------------------
+
+
+@pytest.fixture
+def acknowledged(api, seeded) -> dict:
+    """``seeded`` with Oak Ave's first live warning acknowledged (it has had no payments)."""
+    oak = seeded["oak"]
+    key = oak["warnings"][0]["key"]
+    r = api.post(f"/loans/{oak['id']}/warnings/{key}/acknowledge")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("export_type", ["financial", "data", "complete"])
+def test_warning_acknowledgements_round_trip(
+    integration_db_url: str, api, acknowledged, export_type: str,
+) -> None:
+    before = _table(integration_db_url, "loan_warning_acknowledgements")
+    assert len(before) == 1
+    archive = _export(integration_db_url, export_type)
+    assert "loan_warning_acknowledgements.json" in _members(archive)
+
+    _import(integration_db_url, archive, "overwrite" if export_type == "financial" else "erase-reload")
+
+    assert _table(integration_db_url, "loan_warning_acknowledgements") == before
+    after = api.get(f"/loans/{acknowledged['id']}").json()
+    assert after["warnings"][0]["acknowledged"] is True
+    assert after["warning_count"] == acknowledged["warning_count"]
+
+
+def test_an_acknowledgement_of_a_missing_loan_is_refused(integration_db_url: str, acknowledged) -> None:
+    archive = _export(integration_db_url, "data")
+    members = _members(archive)
+    meta = json.loads(members.pop("metadata.json"))
+    envelope = json.loads(members["loan_warning_acknowledgements.json"])
+    envelope["rows"][0]["loan_id"] = 99999
+    members["loan_warning_acknowledgements.json"] = json.dumps(envelope).encode()
     bodies = {i["path"]: members[i["path"]] for i in meta["member_manifest"]}
 
     with pytest.raises(SnapshotValidationError, match="loan_id=99999"):
