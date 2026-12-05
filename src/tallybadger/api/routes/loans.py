@@ -1,11 +1,11 @@
-"""Loans API (#380): preview, create, list and read Loans."""
+"""Loans API (#380): preview, create, list and read Loans; correct terms and record changes (#385)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from tallybadger.api.routes.ledger import get_ledger_service
 from tallybadger.auth.access import needs
@@ -15,7 +15,9 @@ from tallybadger.ledger.service import (
     LedgerService,
     LedgerValidationError,
 )
-from tallybadger.loans.models import LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanStatus, LoanTermsIn
+from tallybadger.loans.models import (
+    LoanChangeCreate, LoanCreate, LoanListOut, LoanOut, LoanPatch, LoanPreviewOut, LoanStatus, LoanTermsIn,
+)
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
 
 router = APIRouter(prefix="", tags=["loans"])
@@ -50,6 +52,33 @@ def create_loan(payload: LoanCreate, service: LoanService = Depends(get_loan_ser
 def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> LoanOut:
     with _http_errors():
         return service.get(loan_id)
+
+
+@router.patch("/loans/{loan_id}", dependencies=needs("loans:manage"), response_model=LoanOut)
+def patch_loan(loan_id: int, payload: LoanPatch, service: LoanService = Depends(get_loan_service)) -> LoanOut:
+    with _http_errors():
+        return service.patch(loan_id, payload)
+
+
+@router.post(
+    "/loans/{loan_id}/changes", dependencies=needs("loans:manage"), response_model=LoanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_loan_change(
+    loan_id: int, payload: LoanChangeCreate, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    with _http_errors():
+        return service.add_change(loan_id, payload)
+
+
+@router.delete(
+    "/loans/{loan_id}/changes/{change_id}", dependencies=needs("loans:manage"),
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_loan_change(loan_id: int, change_id: int, service: LoanService = Depends(get_loan_service)) -> Response:
+    with _http_errors():
+        service.delete_change(loan_id, change_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @contextmanager
