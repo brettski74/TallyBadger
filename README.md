@@ -583,7 +583,7 @@ Use **decimal types** (e.g. Python `Decimal` or integer minor units), not binary
 
 ### Application snapshot (tar.gz / legacy ZIP)
 
-TallyBadger exports **tar.gz** snapshots (`format_version` **2.2.0**) and still imports legacy **ZIP** archives in the supported version window (see **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**).
+TallyBadger exports **tar.gz** snapshots (`format_version` **2.3.0**) and still imports legacy **ZIP** archives in the supported version window (see **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**).
 
 - **UI:** **Configuration** tab — export scope, restore mode (how to handle duplicate keys on import), download and file picker.
 - **API:** `POST /backup/export` streams **`application/gzip`** (`.tar.gz`). `POST /backup/import` accepts a **raw body** upload with **`restore_mode`** as a query parameter. Container (ZIP vs tar.gz) is detected from **magic bytes**, not filename. OpenAPI: `/docs`.

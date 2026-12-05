@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import tarfile
+import uuid
 import zipfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -53,6 +54,7 @@ FORMAT_VERSION_HISTORY: tuple[str, ...] = (
     "2.0.0",
     "2.1.0",
     "2.2.0",
+    "2.3.0",
 )
 
 
@@ -114,6 +116,10 @@ CHEQUE_REGISTER_FILTER_PRESET_TABLE = "cheque_register_filter_presets"
 # Journal entry attachment metadata + links (``format_version`` ≥ 1.1.0, complete/financial only).
 ATTACHMENT_SNAPSHOT_TABLES: tuple[str, ...] = ("attachments", "journal_entry_attachments")
 
+# Phone Captures (``format_version`` ≥ 2.3.0, financial scope). Only a pending Capture keeps its
+# document, as a ``captures/<id>.<ext>`` blob member after ``captures.json``; the rows omit it.
+CAPTURES_TABLE = "captures"
+
 SUPPORTED_EXPORT_TYPES: frozenset[str] = frozenset({"complete", "data", "configuration", "financial"})
 
 # User data (``format_version`` ≥ 2.2.0, ``complete`` only), in load order. Sessions are never
@@ -149,13 +155,15 @@ _USER_DATA_EXPORT_QUERIES: dict[str, str] = {
 RestoreMode = Literal["abort", "overwrite", "erase-reload"]
 SUPPORTED_RESTORE_MODES: frozenset[str] = frozenset({"abort", "overwrite", "erase-reload"})
 
-DATE_COLUMNS = frozenset({"entry_date", "event_date", "start_date", "end_date"})
+DATE_COLUMNS = frozenset(
+    {"entry_date", "event_date", "start_date", "end_date", "bill_date", "due_date"}
+)
 DECIMAL_COLUMNS = frozenset(
     {"amount", "original_amount", "open_amount"},
 )
-JSON_COLUMNS = frozenset({"definition", "columns_definition"})
+JSON_COLUMNS = frozenset({"definition", "columns_definition", "review_reasons"})
 HEX_BYTEA_COLUMNS = frozenset({"content_sha256", "secret_hash"})
-TEXT_COLUMNS = frozenset({"key_id"})
+TEXT_COLUMNS = frozenset({"key_id", "client_id"})
 
 
 def _format_version_tuple(version: str) -> tuple[int, ...]:
@@ -199,6 +207,11 @@ def snapshot_includes_user_data(format_version: str) -> bool:
 def snapshot_imports_as_data(export_type: str, format_version: str) -> bool:
     """A ``complete`` archive older than 2.2.0 has no user data: it imports as ``data``."""
     return export_type == "complete" and not snapshot_includes_user_data(format_version)
+
+
+def snapshot_includes_captures(format_version: str) -> bool:
+    """``captures.json`` is a financial member for ``format_version`` ≥ 2.3.0 (#367)."""
+    return _format_version_tuple(format_version) >= (2, 3, 0)
 
 
 def snapshot_includes_accrual_plans_in_financial(format_version: str) -> bool:
@@ -255,7 +268,9 @@ def financial_tables_for_format(format_version: str) -> tuple[str, ...]:
     """Financial snapshot members for ``format_version`` (core ± attachment sidecars)."""
     core = financial_tables_core(format_version)
     if snapshot_includes_attachment_tables(format_version):
-        return core + ATTACHMENT_SNAPSHOT_TABLES
+        core = core + ATTACHMENT_SNAPSHOT_TABLES
+    if snapshot_includes_captures(format_version):
+        core = core + (CAPTURES_TABLE,)
     return core
 
 
@@ -293,6 +308,11 @@ def attachment_blob_member_path(attachment_id: int, mime_type: str) -> str:
     return f"attachments/{attachment_id}.{ext}"
 
 
+def capture_blob_member_path(capture_id: int, mime_type: str) -> str:
+    ext = mime_type_to_snapshot_extension(mime_type)
+    return f"captures/{capture_id}.{ext}"
+
+
 def snapshot_uses_json_envelopes(format_version: str) -> bool:
     """JSON table members are ``{format_version, table, rows}`` objects for ``format_version`` ≥ 2.0.0."""
     return _format_version_tuple(format_version) >= (2, 0, 0)
@@ -323,6 +343,10 @@ def manifest_member_paths(
     paths: list[str] = []
     attachment_blobs: list[str] = []
     for table in tables_for_import(export_type, format_version):
+        if table == CAPTURES_TABLE:
+            paths.append("captures.json")
+            paths.extend(sorted(p for p in payloads if p.startswith("captures/")))
+            continue
         if table == "attachments":
             paths.append("attachments.json")
             attachment_blobs = sorted(
@@ -390,6 +414,8 @@ def _cell_to_jsonable(column: str, value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
     return value
 
 
@@ -488,6 +514,7 @@ def _truncate_complete_scope(conn: Connection) -> None:
         cur.execute(
             """
             TRUNCATE TABLE
+              captures,
               cheque_register_filter_presets,
               journal_entry_filter_presets,
               import_templates,
@@ -579,6 +606,14 @@ def _build_export_pack_inputs(
                     {k: _cell_to_jsonable(k, v) for k, v in row.items() if k != "blob"},
                 )
             payloads["attachments.json"] = _canonical_envelope_bytes("attachments", raw_out, fmt)
+        elif table == CAPTURES_TABLE:
+            raw_out = []
+            for row in rows:
+                if row["status"] == "pending_review":
+                    path = capture_blob_member_path(int(row["id"]), str(row["mime_type"]))
+                    payloads[path] = _bytea_to_bytes(row["document"])
+                raw_out.append({k: _cell_to_jsonable(k, v) for k, v in row.items() if k != "document"})
+            payloads["captures.json"] = _canonical_envelope_bytes(table, raw_out, fmt)
         else:
             raw = _rows_jsonable(rows)
             payloads[f"{table}.json"] = _canonical_envelope_bytes(table, raw, fmt)
@@ -1236,6 +1271,35 @@ def _validate_legacy_settlement_events_fks(
             )
 
 
+def _validate_capture_fks(
+    payloads: dict[str, list[dict[str, Any]]],
+    *,
+    acct: set[int],
+    party: set[int],
+    plans: set[int],
+    je: set[int],
+    scope: str,
+) -> None:
+    """Capture references must resolve in ``scope`` (the archive, or the target database)."""
+    refs = (
+        ("expense_account_id", acct, "accounts"),
+        ("cash_account_id", acct, "accounts"),
+        ("party_id", party, "parties"),
+        ("accrual_plan_id", plans, "accrual_plans"),
+        ("journal_entry_id", je, "journal_entries"),
+        ("settlement_entry_id", je, "journal_entries"),
+        ("merged_entry_id", je, "journal_entries"),
+    )
+    for i, row in enumerate(payloads.get(CAPTURES_TABLE, [])):
+        for column, allowed, table in refs:
+            value = row.get(column)
+            if value is not None and int(value) not in allowed:
+                raise SnapshotValidationError(
+                    f"captures[{i}] (client_id={row.get('client_id')}) {column}={value} "
+                    f"has no matching row in {table} ({scope})"
+                )
+
+
 def _validate_complete_fk_graph(
     payloads: dict[str, list[dict[str, Any]]],
     format_version: str,
@@ -1374,6 +1438,10 @@ def _validate_complete_fk_graph(
                     f"journal_entry_attachments[{i}] attachment_id={aid} "
                     "has no matching row in attachments.json"
                 )
+
+    _validate_capture_fks(
+        payloads, acct=acct, party=party, plans=plans, je=je, scope="this archive"
+    )
 
 
 def _validate_financial_fks(
@@ -1551,6 +1619,15 @@ def _validate_financial_fks(
                     "has no matching row in attachments.json"
                 )
 
+    _validate_capture_fks(
+        payloads,
+        acct=acct_db,
+        party=party_db,
+        plans=plan_db,
+        je=je,
+        scope="the target database or this archive",
+    )
+
 
 def _expected_manifest_paths(
     export_type: str,
@@ -1571,6 +1648,12 @@ def _expected_manifest_paths(
             expected.add(
                 attachment_blob_member_path(int(row["id"]), str(row["mime_type"])),
             )
+    if CAPTURES_TABLE in tables:
+        for row in _parse_table_file(
+            "captures.json", files["captures.json"], format_version=format_version
+        ):
+            if row.get("status") == "pending_review":
+                expected.add(capture_blob_member_path(int(row["id"]), str(row["mime_type"])))
     return expected
 
 
@@ -1702,6 +1785,13 @@ def _apply_snapshot_import(
                     aid = int(row["id"])
                     blob_path = attachment_blob_member_path(aid, str(row["mime_type"]))
                     row["blob"] = files.get(blob_path, b"")
+            if table == CAPTURES_TABLE:
+                for row in rows:
+                    row["document"] = (
+                        files[capture_blob_member_path(int(row["id"]), str(row["mime_type"]))]
+                        if row["status"] == "pending_review"
+                        else None
+                    )
             if not rows:
                 continue
             cols = list(rows[0].keys())
@@ -1911,6 +2001,7 @@ def _resync_serials(conn: Connection) -> None:
         "settlement_allocations",
         "attachments",
         "journal_entry_attachments",
+        "captures",
         "import_templates",
         "journal_entry_filter_presets",
         "cheque_register_filter_presets",

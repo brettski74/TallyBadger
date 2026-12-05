@@ -29,13 +29,13 @@ from tallybadger.backup.snapshot import (
 )
 
 
-def test_export_format_version_is_two_two_zero() -> None:
-    assert export_format_version() == "2.2.0"
-    assert FORMAT_VERSION_HISTORY[-1] == "2.2.0"
+def test_export_format_version_is_two_three_zero() -> None:
+    assert export_format_version() == "2.3.0"
+    assert FORMAT_VERSION_HISTORY[-1] == "2.3.0"
 
 
 def test_supported_import_window_after_two_two_zero() -> None:
-    assert supported_import_format_versions() == frozenset({"1.8.0", "2.0.0", "2.1.0", "2.2.0"})
+    assert supported_import_format_versions() == frozenset({"2.0.0", "2.1.0", "2.2.0", "2.3.0"})
 
 
 def test_snapshot_uses_json_envelopes_from_two_zero_zero() -> None:
