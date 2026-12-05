@@ -2346,3 +2346,29 @@ tr.row-selected {
 .set-up-phone h4 {
   margin: 0.75rem 0 0.25rem;
 }
+
+/* Loans (#380): terms in the Loan view, the create form's preview and opening-difference prompt. */
+.loan-terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+}
+
+.loan-terms-item dt {
+  font-size: 0.85rem;
+  color: var(--muted, #666);
+}
+
+.loan-terms-item dd {
+  margin: 0;
+}
+
+.loan-preview {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.loan-opening-difference {
+  margin: 0.75rem 0;
+}

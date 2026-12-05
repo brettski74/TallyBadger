@@ -1,0 +1,169 @@
+import type { AuditFields } from "./audit";
+import { apiFetch } from "./http";
+import { getApiBase } from "./baseUrl";
+import { messageFromErrorBody } from "./errors";
+
+export type LoanStatus = "active" | "matured" | "paid_out";
+export type Compounding = "monthly" | "semi_annual" | "annual";
+export type PaymentFrequency =
+  | "monthly"
+  | "semi_monthly"
+  | "fortnightly"
+  | "weekly"
+  | "accelerated_fortnightly"
+  | "accelerated_weekly";
+export type InterestAdjustmentMode = "separate" | "deducted_from_advance";
+export type RateChangePolicy = "held" | "recalculated";
+
+/** What a Loan's payment and Amortization schedule are worked out from (`POST /loans/preview`). Rates are percentages. */
+export interface LoanTermsInput {
+  start_date: string;
+  maturity_date: string;
+  amortization_months: number;
+  compounding: Compounding;
+  payment_frequency: PaymentFrequency;
+  first_payment_date: string;
+  second_payment_day?: number | null;
+  interest_adjustment_date?: string | null;
+  interest_adjustment_mode?: InterestAdjustmentMode | null;
+  opening_balance: string;
+  annual_rate: string;
+  /** The lender's payment; omitted, the standard payment is used. */
+  payment?: string | null;
+}
+
+export interface LoanCreateInput extends LoanTermsInput {
+  name: string;
+  lender_party_id: number;
+  liability_account_id: number;
+  interest_account_id: number;
+  advance_date?: string | null;
+  original_principal?: string | null;
+  rate_change_policy?: RateChangePolicy;
+  grace_days?: number;
+  /** Absorbs any difference between the account balance and the opening balance at the start date. */
+  adjustment_account_id?: number | null;
+}
+
+export interface ScheduleRow {
+  date: string;
+  kind: "payment" | "interest_adjustment";
+  payment: string;
+  interest: string;
+  principal: string;
+  balance: string;
+}
+
+export interface LoanPreview {
+  standard_payment: string;
+  payment: string;
+  rows: ScheduleRow[];
+  balance_at_maturity: string;
+}
+
+export interface LoanChange extends AuditFields {
+  id: number;
+  effective_date: string;
+  annual_rate: string | null;
+  payment: string | null;
+}
+
+export interface LoanReconciliation extends AuditFields {
+  id: number;
+  reconciled_on: string;
+  lender_balance: string;
+  adjustment_amount: string;
+  adjustment_account_id: number | null;
+  adjustment_account_name: string | null;
+  adjustment_entry_id: number | null;
+}
+
+export interface Loan extends AuditFields {
+  id: number;
+  name: string;
+  status: LoanStatus;
+  lender_party_id: number;
+  lender_name: string;
+  liability_account_id: number;
+  liability_account_name: string;
+  interest_account_id: number;
+  interest_account_name: string;
+  start_date: string;
+  advance_date: string | null;
+  original_principal: string | null;
+  interest_adjustment_date: string | null;
+  interest_adjustment_mode: InterestAdjustmentMode | null;
+  maturity_date: string;
+  amortization_months: number;
+  compounding: Compounding;
+  payment_frequency: PaymentFrequency;
+  first_payment_date: string;
+  second_payment_day: number | null;
+  rate_change_policy: RateChangePolicy;
+  grace_days: number;
+  predecessor_loan_id: number | null;
+  payout_date: string | null;
+  current_rate: string | null;
+  current_payment: string | null;
+  current_balance: string;
+  changes: LoanChange[];
+  reconciliations: LoanReconciliation[];
+}
+
+/** `POST /loans` refused because the account balance at the start date differs from the opening balance. */
+export class OpeningDifferenceError extends Error {
+  readonly accountBalance: string;
+  readonly openingBalance: string;
+  readonly difference: string;
+
+  constructor(detail: { message: string; account_balance: string; opening_balance: string; difference: string }) {
+    super(detail.message);
+    this.name = "OpeningDifferenceError";
+    this.accountBalance = detail.account_balance;
+    this.openingBalance = detail.opening_balance;
+    this.difference = detail.difference;
+  }
+}
+
+async function json<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      /* no JSON body */
+    }
+    const detail = (data as { detail?: unknown } | null)?.detail as Record<string, string> | undefined;
+    if (response.status === 422 && detail && detail.code === "opening_difference") {
+      throw new OpeningDifferenceError(detail as never);
+    }
+    throw new Error(messageFromErrorBody(data) ?? `Request failed (${response.status})`);
+  }
+  return (await response.json()) as T;
+}
+
+function send(path: string, body: unknown): Promise<Response> {
+  return apiFetch(`${getApiBase()}/loans${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function listLoans(status?: LoanStatus): Promise<Loan[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await json<{ loans?: Loan[] }>(await apiFetch(`${getApiBase()}/loans${query}`));
+  return data.loans ?? [];
+}
+
+export async function getLoan(id: number): Promise<Loan> {
+  return json(await apiFetch(`${getApiBase()}/loans/${id}`));
+}
+
+export async function previewLoan(terms: LoanTermsInput): Promise<LoanPreview> {
+  return json(await send("/preview", terms));
+}
+
+export async function createLoan(input: LoanCreateInput): Promise<Loan> {
+  return json(await send("", input));
+}

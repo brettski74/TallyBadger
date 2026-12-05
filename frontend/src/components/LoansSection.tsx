@@ -1,0 +1,762 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Eye, FilePlus2, RefreshCcw } from "lucide-react";
+
+import type { Account } from "../api/accounts";
+import { errorText } from "../api/errors";
+import {
+  Compounding,
+  InterestAdjustmentMode,
+  Loan,
+  LoanCreateInput,
+  LoanPreview,
+  LoanStatus,
+  LoanTermsInput,
+  OpeningDifferenceError,
+  PaymentFrequency,
+  RateChangePolicy,
+  createLoan,
+  getLoan,
+  listLoans,
+  previewLoan,
+} from "../api/loans";
+import type { Party } from "../api/parties";
+import { useCan } from "../auth/permissions";
+import { isNewChord } from "../lib/keyboardChords";
+import {
+  newActionTooltip,
+  newAriaKeyShortcuts,
+  newEntityAriaLabel,
+  saveActionTooltip,
+  saveAriaKeyShortcuts,
+} from "../lib/keyboardHints";
+import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
+import { TableRowIconButton } from "./TableRowIconButton";
+
+interface Props {
+  accounts: Account[];
+  parties: Party[];
+}
+
+const STATUS_LABELS: Record<LoanStatus, string> = { active: "Active", matured: "Matured", paid_out: "Paid out" };
+const COMPOUNDING_LABELS: Record<Compounding, string> = {
+  monthly: "Monthly",
+  semi_annual: "Semi-annual",
+  annual: "Annual",
+};
+const FREQUENCY_LABELS: Record<PaymentFrequency, string> = {
+  monthly: "Monthly",
+  semi_monthly: "Semi-monthly",
+  fortnightly: "Fortnightly",
+  weekly: "Weekly",
+  accelerated_fortnightly: "Accelerated fortnightly",
+  accelerated_weekly: "Accelerated weekly",
+};
+const ADJUSTMENT_MODE_LABELS: Record<InterestAdjustmentMode, string> = {
+  separate: "Paid separately",
+  deducted_from_advance: "Deducted from the advance",
+};
+const POLICY_LABELS: Record<RateChangePolicy, string> = {
+  held: "Payment held",
+  recalculated: "Payment recalculated",
+};
+
+const PREVIEW_DELAY_MS = 300;
+const COLUMNS = 8;
+
+const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function formatMoney(value: string | null | undefined): string {
+  if (value == null || value === "") return "—";
+  const n = Number(value);
+  return Number.isFinite(n) ? money.format(n) : value;
+}
+
+function formatRate(value: string | null | undefined): string {
+  if (value == null) return "—";
+  const n = Number(value);
+  return Number.isFinite(n) ? `${n}%` : value;
+}
+
+interface Form {
+  name: string;
+  lender_party_id: string;
+  liability_account_id: string;
+  interest_account_id: string;
+  start_date: string;
+  opening_balance: string;
+  advance_date: string;
+  original_principal: string;
+  interest_adjustment_date: string;
+  interest_adjustment_mode: InterestAdjustmentMode;
+  maturity_date: string;
+  amortization_months: string;
+  compounding: Compounding;
+  payment_frequency: PaymentFrequency;
+  first_payment_date: string;
+  second_payment_day: string;
+  annual_rate: string;
+  payment: string;
+  rate_change_policy: RateChangePolicy;
+  grace_days: string;
+}
+
+const EMPTY_FORM: Form = {
+  name: "",
+  lender_party_id: "",
+  liability_account_id: "",
+  interest_account_id: "",
+  start_date: "",
+  opening_balance: "",
+  advance_date: "",
+  original_principal: "",
+  interest_adjustment_date: "",
+  interest_adjustment_mode: "separate",
+  maturity_date: "",
+  amortization_months: "",
+  compounding: "semi_annual",
+  payment_frequency: "monthly",
+  first_payment_date: "",
+  second_payment_day: "",
+  annual_rate: "",
+  payment: "",
+  rate_change_policy: "held",
+  grace_days: "5",
+};
+
+/** The preview's terms, or null while any required term is missing. */
+function termsOf(f: Form): LoanTermsInput | null {
+  const required = [f.start_date, f.opening_balance, f.maturity_date, f.amortization_months, f.first_payment_date, f.annual_rate];
+  if (required.some((v) => !v.trim())) return null;
+  if (f.payment_frequency === "semi_monthly" && !f.second_payment_day.trim()) return null;
+  const months = Number(f.amortization_months);
+  if (!Number.isInteger(months) || months <= 0) return null;
+  return {
+    start_date: f.start_date,
+    maturity_date: f.maturity_date,
+    amortization_months: months,
+    compounding: f.compounding,
+    payment_frequency: f.payment_frequency,
+    first_payment_date: f.first_payment_date,
+    second_payment_day: f.payment_frequency === "semi_monthly" ? Number(f.second_payment_day) : null,
+    interest_adjustment_date: f.interest_adjustment_date || null,
+    interest_adjustment_mode: f.interest_adjustment_date ? f.interest_adjustment_mode : null,
+    opening_balance: f.opening_balance.trim(),
+    annual_rate: f.annual_rate.trim(),
+    payment: f.payment.trim() || null,
+  };
+}
+
+function createInputOf(f: Form, terms: LoanTermsInput, adjustmentAccountId?: number): LoanCreateInput {
+  const input: LoanCreateInput = {
+    ...terms,
+    name: f.name.trim(),
+    lender_party_id: Number(f.lender_party_id),
+    liability_account_id: Number(f.liability_account_id),
+    interest_account_id: Number(f.interest_account_id),
+    advance_date: f.advance_date || null,
+    original_principal: f.original_principal.trim() || null,
+    rate_change_policy: f.rate_change_policy,
+    grace_days: Number(f.grace_days || "5"),
+  };
+  if (adjustmentAccountId) input.adjustment_account_id = adjustmentAccountId;
+  return input;
+}
+
+/** Loans tab: the register of Loans, the New Loan form with its live preview, and a Loan's terms. */
+export function LoansSection({ accounts, parties }: Props) {
+  const can = useCan();
+  const canManage = can("loans:manage");
+  const isMac = useMemo(() => isMacLikeUserAgent(), []);
+
+  const [status, setStatus] = useState<LoanStatus | "">("");
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const [creating, setCreating] = useState(false);
+  const [viewing, setViewing] = useState<Loan | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setListError(null);
+    try {
+      setLoans(await listLoans(status || undefined));
+    } catch (err) {
+      setListError(errorText(err, "Failed to load Loans"));
+    } finally {
+      setLoading(false);
+    }
+  }, [status]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const modalOpen = creating || viewing != null;
+  const keys = useRef({ modalOpen, canManage });
+  keys.current = { modalOpen, canManage };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!keys.current.modalOpen && keys.current.canManage && isNewChord(e)) {
+        e.preventDefault();
+        setCreating(true);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  async function openView(l: Loan) {
+    setViewError(null);
+    try {
+      setViewing(await getLoan(l.id));
+    } catch (err) {
+      setViewError(errorText(err, `Could not open Loan "${l.name}"`));
+    }
+  }
+
+  return (
+    <>
+      <RegisterListCard>
+        <RegisterListChrome>
+          <div className="cheque-register-toolbar">
+            <h2>Loans</h2>
+            <div className="cheque-register-actions">
+              {canManage && (
+                <TableRowIconButton
+                  aria-label={newEntityAriaLabel("New loan", isMac)}
+                  title={newActionTooltip(isMac)}
+                  aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
+                  onClick={() => setCreating(true)}
+                >
+                  <FilePlus2 size={18} strokeWidth={2} aria-hidden />
+                </TableRowIconButton>
+              )}
+              <TableRowIconButton
+                aria-label="Refresh list"
+                title="Refresh list"
+                disabled={loading}
+                onClick={() => void refresh()}
+              >
+                <RefreshCcw size={18} strokeWidth={2} aria-hidden />
+              </TableRowIconButton>
+            </div>
+          </div>
+          <div className="cheque-register-filters">
+            <label>
+              Status
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as LoanStatus | "")}
+                aria-label="Filter loans by status"
+              >
+                <option value="">All</option>
+                {(Object.keys(STATUS_LABELS) as LoanStatus[]).map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {listError && <p className="error-text">{listError}</p>}
+          {viewError && <p className="error-text">{viewError}</p>}
+        </RegisterListChrome>
+
+        <RegisterListTable
+          aria-label="Loans register"
+          header={
+            <tr>
+              <th>Lender</th>
+              <th>Account</th>
+              <th>Rate</th>
+              <th>Payment</th>
+              <th>Balance</th>
+              <th>Maturity</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          }
+        >
+          {loading && loans.length === 0 ? (
+            <tr>
+              <td colSpan={COLUMNS} className="muted">
+                Loading…
+              </td>
+            </tr>
+          ) : loans.length === 0 ? (
+            <tr>
+              <td colSpan={COLUMNS} className="muted">
+                No Loans for this filter.
+              </td>
+            </tr>
+          ) : (
+            loans.map((l) => (
+              <tr key={l.id}>
+                <td>{l.lender_name}</td>
+                <td>{l.liability_account_name}</td>
+                <td>{formatRate(l.current_rate)}</td>
+                <td>{formatMoney(l.current_payment)}</td>
+                <td>{formatMoney(l.current_balance)}</td>
+                <td>{l.maturity_date}</td>
+                <td>{STATUS_LABELS[l.status]}</td>
+                <td>
+                  <div className="table-row-actions">
+                    <TableRowIconButton
+                      aria-label={`View loan ${l.name}`}
+                      title="View loan"
+                      onClick={() => void openView(l)}
+                    >
+                      <Eye size={18} strokeWidth={2} aria-hidden />
+                    </TableRowIconButton>
+                  </div>
+                </td>
+              </tr>
+            ))
+          )}
+        </RegisterListTable>
+      </RegisterListCard>
+
+      {creating && (
+        <NewLoanDialog
+          accounts={accounts}
+          parties={parties}
+          isMac={isMac}
+          onClose={() => setCreating(false)}
+          onCreated={() => {
+            setCreating(false);
+            void refresh();
+          }}
+        />
+      )}
+      {viewing && <LoanDialog loan={viewing} onClose={() => setViewing(null)} />}
+    </>
+  );
+}
+
+function useModal(onClose: () => void) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const el = ref.current;
+    if (el && !el.open) el.showModal();
+  }, []);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close.current();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+  return ref;
+}
+
+function LoanDialog({ loan, onClose }: { loan: Loan; onClose: () => void }) {
+  const ref = useModal(onClose);
+  const opening = loan.changes[0];
+  const terms: [string, string][] = [
+    ["Lender", loan.lender_name],
+    ["Liability account", loan.liability_account_name],
+    ["Interest expense account", loan.interest_account_name],
+    ["Status", STATUS_LABELS[loan.status]],
+    ["Start date", loan.start_date],
+    ["Advance date", loan.advance_date ?? "—"],
+    ["Original principal", formatMoney(loan.original_principal)],
+    ["Interest adjustment date", loan.interest_adjustment_date ?? "—"],
+    ["Interest adjustment", loan.interest_adjustment_mode ? ADJUSTMENT_MODE_LABELS[loan.interest_adjustment_mode] : "—"],
+    ["Maturity date", loan.maturity_date],
+    ["Amortization", `${loan.amortization_months} months`],
+    ["Compounding", COMPOUNDING_LABELS[loan.compounding]],
+    ["Payment frequency", FREQUENCY_LABELS[loan.payment_frequency]],
+    ["First payment date", loan.first_payment_date],
+    ["Second payment day", loan.second_payment_day == null ? "—" : String(loan.second_payment_day)],
+    ["Opening rate", formatRate(opening?.annual_rate)],
+    ["Opening payment", formatMoney(opening?.payment)],
+    ["Current balance", formatMoney(loan.current_balance)],
+    ["Rate change", POLICY_LABELS[loan.rate_change_policy]],
+    ["Grace period", `${loan.grace_days} days`],
+  ];
+  return (
+    <dialog ref={ref} className="cheque-dialog" aria-labelledby="loan-view-dialog-title" onClose={onClose}>
+      <div className="cheque-dialog-inner">
+        <div className="cheque-dialog-header">
+          <h2 id="loan-view-dialog-title">{loan.name}</h2>
+          <button type="button" className="button-secondary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <dl className="loan-terms">
+          {terms.map(([label, value]) => (
+            <div key={label} className="loan-terms-item">
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </dialog>
+  );
+}
+
+interface NewLoanDialogProps {
+  accounts: Account[];
+  parties: Party[];
+  isMac: boolean;
+  onClose: () => void;
+  onCreated: (loan: Loan) => void;
+}
+
+function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoanDialogProps) {
+  const ref = useModal(onClose);
+  const [form, setForm] = useState<Form>(EMPTY_FORM);
+  const [preview, setPreview] = useState<LoanPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [difference, setDifference] = useState<OpeningDifferenceError | null>(null);
+  const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
+
+  const terms = useMemo(() => termsOf(form), [form]);
+  const termsKey = JSON.stringify(terms);
+
+  useEffect(() => {
+    if (!terms) {
+      setPreview(null);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      previewLoan(terms).then(
+        (p) => {
+          if (!active) return;
+          setPreview(p);
+          setPreviewError(null);
+        },
+        (err) => {
+          if (!active) return;
+          setPreview(null);
+          setPreviewError(errorText(err, "Could not preview the Loan"));
+        },
+      );
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+    // termsKey stands for terms: a new object each render with the same content must not re-preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [termsKey]);
+
+  function field<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((f) => ({ ...f, [key]: value }));
+    setDifference(null);
+  }
+
+  const active = (list: Account[], type: string) => list.filter((a) => a.type === type && a.is_active);
+  const liabilityAccounts = active(accounts, "liability");
+  const expenseAccounts = active(accounts, "expense");
+  const activeParties = parties.filter((p) => p.is_active);
+  const adjustmentAccounts = accounts.filter(
+    (a) => a.is_active && String(a.id) !== form.liability_account_id,
+  );
+
+  const ready =
+    terms != null && form.name.trim() !== "" && form.lender_party_id !== "" &&
+    form.liability_account_id !== "" && form.interest_account_id !== "";
+
+  async function save(adjustment?: number) {
+    if (!terms || !ready || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      onCreated(await createLoan(createInputOf(form, terms, adjustment)));
+    } catch (err) {
+      if (err instanceof OpeningDifferenceError) {
+        setDifference(err);
+      } else {
+        setError(errorText(err, "Could not create the Loan"));
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        void saveRef.current();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  const text = (key: keyof Form, label: string, type = "text", extra: Record<string, string> = {}) => (
+    <label className="cheque-form-col">
+      {label}
+      <input type={type} value={form[key] as string} onChange={(e) => field(key, e.target.value)} {...extra} />
+    </label>
+  );
+
+  return (
+    <dialog
+      ref={ref}
+      className="cheque-dialog cheque-dialog-preview"
+      aria-labelledby="loan-create-dialog-title"
+      onClose={onClose}
+    >
+      <form
+        method="dialog"
+        className="cheque-dialog-inner"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <div className="cheque-dialog-header">
+          <h2 id="loan-create-dialog-title">New Loan</h2>
+          <button type="button" className="button-secondary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <p className="muted">
+          A new Loan starts from its advance; an existing one from the lender&apos;s balance on a statement date.
+          Creating a Loan never posts the advance.
+        </p>
+
+        <label className="cheque-form-summary">
+          Name
+          <input type="text" value={form.name} onChange={(e) => field("name", e.target.value)} />
+        </label>
+        <div className="cheque-form-grid">
+          <label className="cheque-form-col">
+            Lender
+            <select value={form.lender_party_id} onChange={(e) => field("lender_party_id", e.target.value)}>
+              <option value="">Select…</option>
+              {activeParties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="cheque-form-col">
+            Liability account
+            <select
+              value={form.liability_account_id}
+              onChange={(e) => field("liability_account_id", e.target.value)}
+            >
+              <option value="">Select…</option>
+              {liabilityAccounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="cheque-form-col">
+            Interest expense account
+            <select value={form.interest_account_id} onChange={(e) => field("interest_account_id", e.target.value)}>
+              <option value="">Select…</option>
+              {expenseAccounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="cheque-form-grid">
+          {text("start_date", "Start date", "date")}
+          {text("opening_balance", "Opening balance", "text", { inputMode: "decimal" })}
+          {text("advance_date", "Advance date", "date")}
+          {text("original_principal", "Original principal", "text", { inputMode: "decimal" })}
+          {text("interest_adjustment_date", "Interest adjustment date", "date")}
+          <label className="cheque-form-col">
+            Interest adjustment
+            <select
+              value={form.interest_adjustment_mode}
+              disabled={!form.interest_adjustment_date}
+              onChange={(e) => field("interest_adjustment_mode", e.target.value as InterestAdjustmentMode)}
+            >
+              {(Object.keys(ADJUSTMENT_MODE_LABELS) as InterestAdjustmentMode[]).map((m) => (
+                <option key={m} value={m}>
+                  {ADJUSTMENT_MODE_LABELS[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="cheque-form-grid">
+          {text("maturity_date", "Maturity date", "date")}
+          {text("amortization_months", "Amortization (months)", "text", { inputMode: "numeric" })}
+          <label className="cheque-form-col">
+            Compounding
+            <select value={form.compounding} onChange={(e) => field("compounding", e.target.value as Compounding)}>
+              {(Object.keys(COMPOUNDING_LABELS) as Compounding[]).map((c) => (
+                <option key={c} value={c}>
+                  {COMPOUNDING_LABELS[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="cheque-form-col">
+            Payment frequency
+            <select
+              value={form.payment_frequency}
+              onChange={(e) => field("payment_frequency", e.target.value as PaymentFrequency)}
+            >
+              {(Object.keys(FREQUENCY_LABELS) as PaymentFrequency[]).map((f) => (
+                <option key={f} value={f}>
+                  {FREQUENCY_LABELS[f]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {text("first_payment_date", "First payment date", "date")}
+          {form.payment_frequency === "semi_monthly" &&
+            text("second_payment_day", "Second payment day", "text", { inputMode: "numeric" })}
+          {text("annual_rate", "Annual rate (%)", "text", { inputMode: "decimal" })}
+          <label className="cheque-form-col">
+            Payment
+            <input
+              type="text"
+              inputMode="decimal"
+              value={form.payment}
+              placeholder={preview ? preview.standard_payment : ""}
+              onChange={(e) => field("payment", e.target.value)}
+            />
+          </label>
+          <div className="cheque-form-col">
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={!preview}
+              onClick={() => preview && field("payment", preview.standard_payment)}
+            >
+              Calculate payment
+            </button>
+          </div>
+          <label className="cheque-form-col">
+            Rate change
+            <select
+              value={form.rate_change_policy}
+              onChange={(e) => field("rate_change_policy", e.target.value as RateChangePolicy)}
+            >
+              {(Object.keys(POLICY_LABELS) as RateChangePolicy[]).map((p) => (
+                <option key={p} value={p}>
+                  {POLICY_LABELS[p]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {text("grace_days", "Grace period (days)", "text", { inputMode: "numeric" })}
+        </div>
+
+        {previewError && (
+          <p className="error" role="alert">
+            {previewError}
+          </p>
+        )}
+        {preview && (
+          <div className="loan-preview">
+            <p>
+              Standard payment: {preview.standard_payment}
+              {form.payment.trim() && form.payment.trim() !== preview.standard_payment
+                ? ` (using the lender's ${preview.payment})`
+                : ""}
+              {" · "}Balance at maturity: {formatMoney(preview.balance_at_maturity)}
+            </p>
+            <table className="journal-table" aria-label="Projected amortization schedule">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Payment</th>
+                  <th>Interest</th>
+                  <th>Principal</th>
+                  <th>Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.rows.map((r) => (
+                  <tr key={`${r.kind}-${r.date}`}>
+                    <td>
+                      {r.date}
+                      {r.kind === "interest_adjustment" ? " (interest adjustment)" : ""}
+                    </td>
+                    <td>{formatMoney(r.payment)}</td>
+                    <td>{formatMoney(r.interest)}</td>
+                    <td>{formatMoney(r.principal)}</td>
+                    <td>{formatMoney(r.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {difference && (
+          <fieldset aria-label="Opening difference" className="loan-opening-difference">
+            <legend>Opening difference</legend>
+            <p>
+              The account balance {formatMoney(difference.accountBalance)} at {form.start_date} differs from the
+              opening balance {formatMoney(difference.openingBalance)}: difference{" "}
+              {formatMoney(difference.difference)}. Choose the account that absorbs it (for example where the
+              advance went, or opening balance equity).
+            </p>
+            <label>
+              Account to absorb the difference
+              <select value={adjustmentAccountId} onChange={(e) => setAdjustmentAccountId(e.target.value)}>
+                <option value="">Select…</option>
+                {adjustmentAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={!adjustmentAccountId || saving}
+              onClick={() => void save(Number(adjustmentAccountId))}
+            >
+              Create with adjustment
+            </button>
+          </fieldset>
+        )}
+
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="button-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!ready || saving}
+            title={saveActionTooltip(isMac)}
+            aria-label={isMac ? "Create loan (⌘+S)" : "Create loan (Ctrl+S)"}
+            aria-keyshortcuts={saveAriaKeyShortcuts(isMac)}
+          >
+            {saving ? "Creating…" : "Create loan"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

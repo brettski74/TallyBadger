@@ -6,7 +6,7 @@ import App from "./App";
 import { ADMINISTRATOR, BOOKKEEPER, VIEWER, renderSignedInAs } from "./test/signedInAs";
 
 const ALL_TABS = [
-  "Accounts", "Journal entries", "Captures", "Cheques", "Parties", "Accrual plans",
+  "Accounts", "Journal entries", "Captures", "Cheques", "Parties", "Accrual plans", "Loans",
   "Configuration", "Settlements", "Import rules", "CSV import", "Reports",
 ];
 
@@ -68,6 +68,11 @@ describe("Permission-aware tabs", () => {
     renderSignedInAs(["captures:read"], <App />);
     const tab = await screen.findByRole("button", { name: /Captures/ });
     expect(await within(tab).findByText("3")).toBeInTheDocument();
+  });
+
+  it("shows the Loans tab only with loans:read", async () => {
+    renderSignedInAs(["loans:read", "reports:read"], <App />);
+    expect(await tabNames()).toEqual(["Loans", "Reports"]);
   });
 
   it("hides the Captures tab and never asks for Captures without captures:read", async () => {

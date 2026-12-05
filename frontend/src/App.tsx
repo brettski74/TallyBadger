@@ -21,6 +21,7 @@ import { BalanceSheetReportSection } from "./components/BalanceSheetReportSectio
 import { CapturesSection } from "./components/CapturesSection";
 import { listCaptures } from "./api/captures";
 import { ChequesSection } from "./components/ChequesSection";
+import { LoansSection } from "./components/LoansSection";
 import { UserMenu } from "./auth/UserMenu";
 import { useCan } from "./auth/permissions";
 
@@ -31,6 +32,7 @@ type MainTab =
   | "cheques"
   | "parties"
   | "accruals"
+  | "loans"
   | "configuration"
   | "settlements"
   | "import_rules"
@@ -38,7 +40,7 @@ type MainTab =
   | "reports";
 
 const MAIN_TABS: readonly MainTab[] = [
-  "accounts", "journal", "captures", "cheques", "parties", "accruals",
+  "accounts", "journal", "captures", "cheques", "parties", "accruals", "loans",
   "configuration", "settlements", "import_rules", "csv_import", "reports",
 ];
 
@@ -49,6 +51,7 @@ const TAB_LABELS: Record<MainTab, string> = {
   cheques: "Cheques",
   parties: "Parties",
   accruals: "Accrual plans",
+  loans: "Loans",
   configuration: "Configuration",
   settlements: "Settlements",
   import_rules: "Import rules",
@@ -64,6 +67,7 @@ const TAB_PERMISSIONS: Record<MainTab, readonly string[]> = {
   cheques: ["cheques:read"],
   parties: ["parties:read"],
   accruals: ["accrual-plans:read"],
+  loans: ["loans:read"],
   configuration: [
     "ledger-settings:read", "backup:export", "backup:import",
     "users:manage", "roles:manage", "security-settings:read",
@@ -259,6 +263,7 @@ function App() {
           />
         )}
         {tab === "accruals" && <AccrualPlansSection accounts={accounts} parties={parties} />}
+        {tab === "loans" && <LoansSection accounts={accounts} parties={parties} />}
         {tab === "configuration" && (
           <>
             <ConfigurationSection accounts={accounts} />
