@@ -5,12 +5,13 @@ domain operation the desktop scan-a-bill flow uses, supplied with the phone's PD
 a scan. The ``LedgerService`` handed in already acts as the request's Actor, so the Bill and
 the Capture are attributed to the API key's User and key name.
 
-Capture review rules (#365) are not here yet: a Capture that cannot be posted cleanly is
-rejected with a validation error and stores nothing.
+Anything doubtful (``review.py``) leaves the Capture in ``pending_review`` with every reason
+recorded; nothing is posted. The upload still succeeds, so no Bill is lost.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from uuid import UUID
@@ -20,16 +21,17 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from tallybadger.audit import Actor, audit_columns_sql
-from tallybadger.captures.models import CaptureDetails, CaptureOut, CaptureStatusOut
+from tallybadger.captures.models import CaptureDetails, CaptureOut, CaptureStatusOut, ReviewReason
+from tallybadger.captures.review import Assessment, CaptureReviewRules
 from tallybadger.ledger.models import AccrualPlanScanCreate, SettlementAllocationIn, SettlementWrite
 from tallybadger.ledger.service import (
     LedgerConflictError,
-    LedgerError,
     LedgerService,
-    LedgerValidationError,
 )
 
 PDF_MIME = "application/pdf"
+
+logger = logging.getLogger(__name__)
 
 _COLUMNS = f"""
     id, client_id, status, review_reasons, party_id, party_name, expense_account_id, amount,
@@ -52,23 +54,30 @@ class CaptureService:
     ) -> None:
         self._ledger = ledger
         self._connection_factory = connection_factory
+        self._rules = CaptureReviewRules(connection_factory)
 
     def upload(
         self, details: CaptureDetails, document: bytes, uploader: Actor,
+        role_permissions: frozenset[str],
     ) -> tuple[CaptureOut, bool]:
-        """Store and post a Capture; returns it and whether this call created it."""
+        """Store a Capture, then post it or leave it in review; returns it and whether this call created it.
+
+        ``role_permissions`` is what the uploading User's Role grants (not the key's own).
+        """
         existing = self._get_by_client_id(details.client_id)
         if existing is not None:
             return self._for_uploader(existing, details.client_id, uploader), False
 
-        self._validate(details)
+        assessment = self._rules.assess(details, role_permissions)
         try:
-            capture_id = self._insert(details, document, uploader)
+            capture_id = self._insert(details, document, uploader, assessment)
         except errors.UniqueViolation:
             # A concurrent retry of the same upload won the insert.
             existing = self._get_by_client_id(details.client_id)
             assert existing is not None
             return self._for_uploader(existing, details.client_id, uploader), False
+        if assessment.reasons:
+            return self.get(capture_id), True
 
         try:
             bill = self._ledger.create_accrual_plan_from_document(
@@ -86,9 +95,10 @@ class CaptureService:
                 mime=PDF_MIME,
                 extension="pdf",
             )
-        except LedgerError:
-            self._delete(capture_id)
-            raise
+        except Exception as exc:  # the Capture is stored: keep it for review rather than lose the Bill
+            logger.exception("Posting capture %s failed", details.client_id)
+            self._mark_post_failed(capture_id, None, None, _failure_message(exc))
+            return self.get(capture_id), True
 
         settlement_entry_id: int | None = None
         if details.payment_kind == "cash":
@@ -107,10 +117,13 @@ class CaptureService:
                         ],
                     )
                 )
-            except LedgerError as exc:
+            except Exception as exc:
                 # The Bill is already posted: keep the Capture, with the reason, so a retry
                 # of the same client_id can't post it a second time.
-                self._mark_post_failed(capture_id, bill.plan.id, bill.source_entry_id, str(exc))
+                logger.exception("Settling capture %s failed", details.client_id)
+                self._mark_post_failed(
+                    capture_id, bill.plan.id, bill.source_entry_id, _failure_message(exc),
+                )
                 return self.get(capture_id), True
             settlement_entry_id = settlement.entry_id
 
@@ -160,47 +173,9 @@ class CaptureService:
             )
         return capture
 
-    def _validate(self, details: CaptureDetails) -> None:
-        with self._connection_factory() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                if details.party_id is None:
-                    name = details.party_name or "(none)"
-                    raise LedgerValidationError(
-                        f'capture client_id {details.client_id} names party "{name}" without a '
-                        "party id; pick an existing party"
-                    )
-                cur.execute("SELECT name, is_active FROM parties WHERE id = %s", (details.party_id,))
-                party = cur.fetchone()
-                if party is None:
-                    raise LedgerValidationError(f"party {details.party_id} not found")
-                if not party["is_active"]:
-                    raise LedgerValidationError(
-                        f'party "{party["name"]}" (id={details.party_id}) is inactive'
-                    )
-                self._check_account(cur, details.expense_account_id, "expense", "expense account")
-                if details.payment_kind == "cash":
-                    if details.cash_account_id is None:
-                        raise LedgerValidationError(
-                            f"cash account is required for payment kind cash "
-                            f"(capture {details.client_id})"
-                        )
-                    self._check_account(cur, details.cash_account_id, "asset", "cash account")
-
-    @staticmethod
-    def _check_account(cur, account_id: int, account_type: str, label: str) -> None:
-        cur.execute("SELECT name, type, is_active FROM accounts WHERE id = %s", (account_id,))
-        row = cur.fetchone()
-        if row is None:
-            raise LedgerValidationError(f"{label} {account_id} not found")
-        if not row["is_active"]:
-            raise LedgerValidationError(f'{label} "{row["name"]}" (id={account_id}) is inactive')
-        if row["type"] != account_type:
-            raise LedgerValidationError(
-                f'{label} "{row["name"]}" (id={account_id}) is type {row["type"]}; '
-                f"expected {account_type}"
-            )
-
-    def _insert(self, details: CaptureDetails, document: bytes, uploader: Actor) -> int:
+    def _insert(
+        self, details: CaptureDetails, document: bytes, uploader: Actor, assessment: Assessment,
+    ) -> int:
         with self._connection_factory() as conn:
             with conn.transaction():
                 with conn.cursor(row_factory=dict_row) as cur:
@@ -210,19 +185,20 @@ class CaptureService:
                           client_id, party_id, party_name, expense_account_id, amount, bill_date,
                           due_date, summary, external_reference, payment_kind, cash_account_id,
                           captured_at, document, mime_type, page_count, status,
-                          uploaded_by, uploaded_via
+                          uploaded_by, uploaded_via, review_reasons
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                'pending_review', %s, %s)
+                                'pending_review', %s, %s, %s)
                         RETURNING id
                         """,
                         (
-                            details.client_id, details.party_id, details.party_name,
+                            details.client_id, assessment.known_party_id, details.party_name,
                             details.expense_account_id, details.amount, details.bill_date,
                             details.due_date, details.summary, details.external_reference,
-                            details.payment_kind, details.cash_account_id, details.captured_at,
-                            document, PDF_MIME, details.page_count, uploader.username,
-                            uploader.via,
+                            details.payment_kind, assessment.known_cash_account_id,
+                            details.captured_at, document, PDF_MIME, details.page_count,
+                            uploader.username, uploader.via,
+                            Jsonb([r.model_dump(mode="json") for r in assessment.reasons]),
                         ),
                     )
                     return int(cur.fetchone()["id"])
@@ -242,8 +218,10 @@ class CaptureService:
                     (plan_id, entry_id, settlement_entry_id, capture_id),
                 )
 
-    def _mark_post_failed(self, capture_id: int, plan_id: int, entry_id: int, message: str) -> None:
-        reasons = [{"code": "post_failed", "message": message}]
+    def _mark_post_failed(
+        self, capture_id: int, plan_id: int | None, entry_id: int | None, message: str,
+    ) -> None:
+        reasons = [ReviewReason(code="post_failed", message=message).model_dump(mode="json")]
         with self._connection_factory() as conn:
             with conn.transaction():
                 conn.execute(
@@ -255,7 +233,6 @@ class CaptureService:
                     (Jsonb(reasons), plan_id, entry_id, capture_id),
                 )
 
-    def _delete(self, capture_id: int) -> None:
-        with self._connection_factory() as conn:
-            with conn.transaction():
-                conn.execute("DELETE FROM captures WHERE id = %s", (capture_id,))
+
+def _failure_message(exc: Exception) -> str:
+    return str(exc) or exc.__class__.__name__
