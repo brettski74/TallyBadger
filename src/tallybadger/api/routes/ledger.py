@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from starlette.responses import StreamingResponse
 
 from tallybadger.audit import Actor
-from tallybadger.auth.access import needs, request_actor
+from tallybadger.auth.access import needs, request_actor, requires_any
 from tallybadger.api.upload_limits import (
     UploadTooLargeError,
     read_upload_part_limited,
@@ -329,7 +329,11 @@ def cancel_accrual_plan(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.get("/ledger-settings", dependencies=needs("ledger-settings:read"), response_model=LedgerSettingsOut)
+@router.get(
+    "/ledger-settings",
+    dependencies=[Depends(requires_any("ledger-settings:read", "accounts:read"))],
+    response_model=LedgerSettingsOut,
+)
 def get_ledger_settings(service: LedgerService = Depends(get_ledger_service)) -> LedgerSettingsOut:
     return service.get_ledger_settings()
 

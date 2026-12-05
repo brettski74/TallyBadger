@@ -55,8 +55,8 @@ def test_created_secret_is_shown_once_and_works_as_bearer(api_key_auth: AuthServ
 
     with new_client() as program:
         assert program.get("/accounts", headers=bearer(key["secret"])).status_code == 200
-        r = program.get("/ledger-settings", headers=bearer(key["secret"]))
-        assert r.status_code == 403 and r.json()["detail"] == "Missing permission ledger-settings:read."
+        r = program.get("/cheques", headers=bearer(key["secret"]))
+        assert r.status_code == 403 and r.json()["detail"] == "Missing permission cheques:read."
     with new_client() as program:
         listed = program.get("/api-keys", headers=bearer(key["secret"]))
     assert listed.status_code == 403  # the key lacks api-keys:create

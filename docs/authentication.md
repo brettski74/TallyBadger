@@ -74,9 +74,10 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `import-templates` | read, create, update, delete | |
 | `cel-rule-sets` | read, create, update, delete | CEL evaluate = read |
 | `filter-presets` | read, create, update, delete | journal entry and cheque register presets |
-| `ledger-settings` | read, update | |
+| `ledger-settings` | read, update | `GET /ledger-settings` also accepts `accounts:read`, so a phone key can read the upload limit |
 | `reports` | read | all reports and exports |
 | `scanner` | use | flatbed, and the `…/scan` endpoints with their resource's create |
+| `captures` | create, read, review | `create`: `POST /captures` and `GET /captures/status` (phone upload and status lookup; status shows only Captures uploaded with the caller's own keys); `read` and `review`: Capture review (later tickets). Administrator and Bookkeeper hold all three, Viewer `captures:read` |
 | `backup` | export, import | |
 | `users` | manage | Users and password resets |
 | `roles` | manage | Roles and the catalogue |
