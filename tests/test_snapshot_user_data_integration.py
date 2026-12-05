@@ -175,7 +175,7 @@ def test_data_export_has_configuration_and_financial_members_but_no_user_data(
     assert "accounts.json" in data and "journal_entries.json" in data
     assert not USER_DATA_MEMBERS & set(data)
     assert set(complete) == set(data) | USER_DATA_MEMBERS
-    assert json.loads(data["metadata.json"])["format_version"] == "2.3.0"
+    assert json.loads(data["metadata.json"])["format_version"] == "2.4.0"
 
 
 def test_complete_export_excludes_system_user_built_in_roles_system_keys_and_sessions(

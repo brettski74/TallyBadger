@@ -106,7 +106,7 @@ def test_captures_belong_to_the_financial_scope(integration_db_url: str, seeded,
     assert "captures.json" in members
     config = _members(_export(integration_db_url, "configuration"))
     assert "captures.json" not in config
-    assert json.loads(members["metadata.json"])["format_version"] == "2.3.0"
+    assert json.loads(members["metadata.json"])["format_version"] == "2.4.0"
 
 
 def test_only_a_pending_capture_carries_its_document(integration_db_url: str, seeded) -> None:

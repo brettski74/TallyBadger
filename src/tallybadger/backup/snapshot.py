@@ -55,6 +55,7 @@ FORMAT_VERSION_HISTORY: tuple[str, ...] = (
     "2.1.0",
     "2.2.0",
     "2.3.0",
+    "2.4.0",
 )
 
 
@@ -120,6 +121,12 @@ ATTACHMENT_SNAPSHOT_TABLES: tuple[str, ...] = ("attachments", "journal_entry_att
 # document, as a ``captures/<id>.<ext>`` blob member after ``captures.json``; the rows omit it.
 CAPTURES_TABLE = "captures"
 
+# Loans (``format_version`` ≥ 2.4.0, financial scope, #380): ``loans`` and ``loan_changes`` load
+# before ``journal_entries`` (Loan-owned entries will reference their Loan, #381);
+# ``loan_reconciliations`` loads after, since it references its adjustment entry.
+LOAN_TABLES_BEFORE_JOURNAL: tuple[str, ...] = ("loans", "loan_changes")
+LOAN_RECONCILIATIONS_TABLE = "loan_reconciliations"
+
 SUPPORTED_EXPORT_TYPES: frozenset[str] = frozenset({"complete", "data", "configuration", "financial"})
 
 # User data (``format_version`` ≥ 2.2.0, ``complete`` only), in load order. Sessions are never
@@ -156,10 +163,17 @@ RestoreMode = Literal["abort", "overwrite", "erase-reload"]
 SUPPORTED_RESTORE_MODES: frozenset[str] = frozenset({"abort", "overwrite", "erase-reload"})
 
 DATE_COLUMNS = frozenset(
-    {"entry_date", "event_date", "start_date", "end_date", "bill_date", "due_date"}
+    {
+        "entry_date", "event_date", "start_date", "end_date", "bill_date", "due_date",
+        "advance_date", "interest_adjustment_date", "maturity_date", "first_payment_date",
+        "payout_date", "effective_date", "reconciled_on",
+    }
 )
 DECIMAL_COLUMNS = frozenset(
-    {"amount", "original_amount", "open_amount"},
+    {
+        "amount", "original_amount", "open_amount", "original_principal", "annual_rate", "payment",
+        "lender_balance", "adjustment_amount",
+    },
 )
 JSON_COLUMNS = frozenset({"definition", "columns_definition", "review_reasons"})
 HEX_BYTEA_COLUMNS = frozenset({"content_sha256", "secret_hash"})
@@ -214,6 +228,11 @@ def snapshot_includes_captures(format_version: str) -> bool:
     return _format_version_tuple(format_version) >= (2, 3, 0)
 
 
+def snapshot_includes_loans(format_version: str) -> bool:
+    """Loan members are financial for ``format_version`` ≥ 2.4.0 (#380)."""
+    return _format_version_tuple(format_version) >= (2, 4, 0)
+
+
 def snapshot_includes_accrual_plans_in_financial(format_version: str) -> bool:
     """``accrual_plans.json`` is a financial member for ``format_version`` ≥ 1.7.0 (#157)."""
     return _format_version_tuple(format_version) >= (1, 7, 0)
@@ -249,6 +268,8 @@ def financial_tables_core(format_version: str) -> tuple[str, ...]:
         parts.append("import_batches")
     if snapshot_includes_accrual_plans_in_financial(format_version):
         parts.append("accrual_plans")
+    if snapshot_includes_loans(format_version):
+        parts.extend(LOAN_TABLES_BEFORE_JOURNAL)
     parts.append("journal_entries")
     if _format_version_tuple(format_version) >= (1, 2, 0):
         parts.append("journal_entry_review_messages")
@@ -261,6 +282,8 @@ def financial_tables_core(format_version: str) -> tuple[str, ...]:
     if snapshot_includes_settlement_events(format_version):
         parts.append("settlement_events")
     parts.append("settlement_allocations")
+    if snapshot_includes_loans(format_version):
+        parts.append(LOAN_RECONCILIATIONS_TABLE)
     return tuple(parts)
 
 
@@ -514,6 +537,9 @@ def _truncate_complete_scope(conn: Connection) -> None:
         cur.execute(
             """
             TRUNCATE TABLE
+              loan_reconciliations,
+              loan_changes,
+              loans,
               captures,
               cheque_register_filter_presets,
               journal_entry_filter_presets,
@@ -1300,6 +1326,41 @@ def _validate_capture_fks(
                 )
 
 
+def _validate_loan_fks(
+    payloads: dict[str, list[dict[str, Any]]],
+    *,
+    acct: set[int],
+    party: set[int],
+    loans: set[int],
+    je: set[int],
+    scope: str,
+) -> None:
+    """Loan, Loan change and Loan reconciliation references must resolve in ``scope``."""
+    refs = {
+        "loans": (
+            ("lender_party_id", party, "parties"),
+            ("liability_account_id", acct, "accounts"),
+            ("interest_account_id", acct, "accounts"),
+            ("predecessor_loan_id", loans, "loans"),
+        ),
+        "loan_changes": (("loan_id", loans, "loans"),),
+        LOAN_RECONCILIATIONS_TABLE: (
+            ("loan_id", loans, "loans"),
+            ("adjustment_account_id", acct, "accounts"),
+            ("adjustment_entry_id", je, "journal_entries"),
+        ),
+    }
+    for table, columns in refs.items():
+        for i, row in enumerate(payloads.get(table, [])):
+            for column, allowed, target in columns:
+                value = row.get(column)
+                if value is not None and int(value) not in allowed:
+                    raise SnapshotValidationError(
+                        f"{table}[{i}] (id={row.get('id')}) {column}={value} "
+                        f"has no matching row in {target} ({scope})"
+                    )
+
+
 def _validate_complete_fk_graph(
     payloads: dict[str, list[dict[str, Any]]],
     format_version: str,
@@ -1441,6 +1502,10 @@ def _validate_complete_fk_graph(
 
     _validate_capture_fks(
         payloads, acct=acct, party=party, plans=plans, je=je, scope="this archive"
+    )
+    _validate_loan_fks(
+        payloads, acct=acct, party=party, loans={int(r["id"]) for r in payloads.get("loans", [])},
+        je=je, scope="this archive",
     )
 
 
@@ -1624,6 +1689,14 @@ def _validate_financial_fks(
         acct=acct_db,
         party=party_db,
         plans=plan_db,
+        je=je,
+        scope="the target database or this archive",
+    )
+    _validate_loan_fks(
+        payloads,
+        acct=acct_db,
+        party=party_db,
+        loans={int(r["id"]) for r in payloads.get("loans", [])} | _existing_ids(conn, "loans"),
         je=je,
         scope="the target database or this archive",
     )
@@ -2002,6 +2075,9 @@ def _resync_serials(conn: Connection) -> None:
         "attachments",
         "journal_entry_attachments",
         "captures",
+        "loans",
+        "loan_changes",
+        "loan_reconciliations",
         "import_templates",
         "journal_entry_filter_presets",
         "cheque_register_filter_presets",
