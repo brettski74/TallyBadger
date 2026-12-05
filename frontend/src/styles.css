@@ -2175,6 +2175,19 @@ fieldset legend {
 .auth-page {
   max-width: 28rem;
   margin: 4rem auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.auth-page h2 {
+  margin: 0;
+}
+
+.auth-sticker {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .auth-form {
