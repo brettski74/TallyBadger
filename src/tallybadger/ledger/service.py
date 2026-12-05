@@ -6888,6 +6888,31 @@ class LedgerService(ActsAs):
         *,
         scan_backend: ScanBackend | None = None,
     ) -> AccrualPlanScanResult:
+        party_name, summary_clean, plan_payload, preview = self._prepare_document_accrual(payload)
+        jpeg_bytes = self.scan_flatbed_jpeg(scan_backend=scan_backend)
+        return self._post_document_accrual(
+            payload, party_name, summary_clean, plan_payload, preview,
+            document=jpeg_bytes, mime="image/jpeg", extension="jpg",
+        )
+
+    def create_accrual_plan_from_document(
+        self,
+        payload: AccrualPlanScanCreate,
+        *,
+        document: bytes,
+        mime: str,
+        extension: str,
+    ) -> AccrualPlanScanResult:
+        """Post a Bill from a supplied document: the scan-a-bill result without driving the scanner (#364)."""
+        party_name, summary_clean, plan_payload, preview = self._prepare_document_accrual(payload)
+        return self._post_document_accrual(
+            payload, party_name, summary_clean, plan_payload, preview,
+            document=document, mime=mime, extension=extension,
+        )
+
+    def _prepare_document_accrual(
+        self, payload: AccrualPlanScanCreate,
+    ) -> tuple[str, str, AccrualPlanCreate, list]:
         summary_clean = payload.summary.strip()
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -6934,11 +6959,25 @@ class LedgerService(ActsAs):
                 f"bill_date={payload.bill_date} scheduled entry_date={preview[0].entry_date}"
             )
 
-        jpeg_bytes = self.scan_flatbed_jpeg(scan_backend=scan_backend)
+        return party_name, summary_clean, plan_payload, preview
+
+    def _post_document_accrual(
+        self,
+        payload: AccrualPlanScanCreate,
+        party_name: str,
+        summary_clean: str,
+        plan_payload: AccrualPlanCreate,
+        preview: list,
+        *,
+        document: bytes,
+        mime: str,
+        extension: str,
+    ) -> AccrualPlanScanResult:
         filename = build_accrual_scan_filename(
             entry_date=payload.bill_date,
             party_name=party_name,
             summary=summary_clean,
+            extension=extension,
         )
         ext_ref = payload.external_reference.strip() if payload.external_reference else None
         if ext_ref == "":
@@ -7018,10 +7057,10 @@ class LedgerService(ActsAs):
                         attachment = self._insert_journal_entry_attachment_row(
                             cur,
                             entry_id=entry_id,
-                            file_bytes=jpeg_bytes,
+                            file_bytes=document,
                             summary_clean=summary_clean,
                             ext_ref=ext_ref,
-                            mime="image/jpeg",
+                            mime=mime,
                             original_name=filename,
                         )
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
