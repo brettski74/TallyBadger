@@ -32,6 +32,16 @@ import {
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { LoanChangesSection, LoanTermsForm } from "./LoanChangesAndTerms";
+import {
+  ADJUSTMENT_MODE_LABELS,
+  COMPOUNDING_LABELS,
+  FREQUENCY_LABELS,
+  POLICY_LABELS,
+  STATUS_LABELS,
+  formatMoney,
+  formatRate,
+} from "./loanLabels";
 
 interface Props {
   accounts: Account[];
@@ -41,45 +51,8 @@ interface Props {
   onOpenLoanHandled?: () => void;
 }
 
-const STATUS_LABELS: Record<LoanStatus, string> = { active: "Active", matured: "Matured", paid_out: "Paid out" };
-const COMPOUNDING_LABELS: Record<Compounding, string> = {
-  monthly: "Monthly",
-  semi_annual: "Semi-annual",
-  annual: "Annual",
-};
-const FREQUENCY_LABELS: Record<PaymentFrequency, string> = {
-  monthly: "Monthly",
-  semi_monthly: "Semi-monthly",
-  fortnightly: "Fortnightly",
-  weekly: "Weekly",
-  accelerated_fortnightly: "Accelerated fortnightly",
-  accelerated_weekly: "Accelerated weekly",
-};
-const ADJUSTMENT_MODE_LABELS: Record<InterestAdjustmentMode, string> = {
-  separate: "Paid separately",
-  deducted_from_advance: "Deducted from the advance",
-};
-const POLICY_LABELS: Record<RateChangePolicy, string> = {
-  held: "Payment held",
-  recalculated: "Payment recalculated",
-};
-
 const PREVIEW_DELAY_MS = 300;
 const COLUMNS = 8;
-
-const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function formatMoney(value: string | null | undefined): string {
-  if (value == null || value === "") return "—";
-  const n = Number(value);
-  return Number.isFinite(n) ? money.format(n) : value;
-}
-
-function formatRate(value: string | null | undefined): string {
-  if (value == null) return "—";
-  const n = Number(value);
-  return Number.isFinite(n) ? `${n}%` : value;
-}
 
 interface Form {
   name: string;
@@ -343,7 +316,17 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
           }}
         />
       )}
-      {viewing && <LoanDialog loan={viewing} onClose={() => setViewing(null)} />}
+      {viewing && (
+        <LoanDialog
+          loan={viewing}
+          canManage={canManage}
+          onChanged={(changed) => {
+            setViewing(changed);
+            void refresh();
+          }}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </>
   );
 }
@@ -369,8 +352,17 @@ function useModal(onClose: () => void) {
   return ref;
 }
 
-function LoanDialog({ loan, onClose }: { loan: Loan; onClose: () => void }) {
+interface LoanDialogProps {
+  loan: Loan;
+  canManage: boolean;
+  /** The Loan after a change or a term correction (#385). */
+  onChanged: (loan: Loan) => void;
+  onClose: () => void;
+}
+
+function LoanDialog({ loan, canManage, onChanged, onClose }: LoanDialogProps) {
   const ref = useModal(onClose);
+  const [editing, setEditing] = useState(false);
   const opening = loan.changes[0];
   const terms: [string, string][] = [
     ["Lender", loan.lender_name],
@@ -399,18 +391,35 @@ function LoanDialog({ loan, onClose }: { loan: Loan; onClose: () => void }) {
       <div className="cheque-dialog-inner">
         <div className="cheque-dialog-header">
           <h2 id="loan-view-dialog-title">{loan.name}</h2>
+          {canManage && !editing && (
+            <button type="button" className="button-secondary" onClick={() => setEditing(true)}>
+              Edit terms
+            </button>
+          )}
           <button type="button" className="button-secondary" onClick={onClose}>
             Close
           </button>
         </div>
-        <dl className="loan-terms">
-          {terms.map(([label, value]) => (
-            <div key={label} className="loan-terms-item">
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        {editing ? (
+          <LoanTermsForm
+            loan={loan}
+            onCancel={() => setEditing(false)}
+            onSaved={(saved) => {
+              setEditing(false);
+              onChanged(saved);
+            }}
+          />
+        ) : (
+          <dl className="loan-terms">
+            {terms.map(([label, value]) => (
+              <div key={label} className="loan-terms-item">
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
       </div>
     </dialog>
   );
