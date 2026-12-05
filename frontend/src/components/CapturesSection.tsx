@@ -19,6 +19,7 @@ import {
 import { Party, createParty } from "../api/parties";
 import { useCan } from "../auth/permissions";
 import { useFormSaveRevertShortcuts } from "../hooks/useFormSaveRevertShortcuts";
+import { SetUpPhone } from "./SetUpPhone";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -104,6 +105,7 @@ function matchText(m: DuplicateMatch): string {
 export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCountChange }: Props) {
   const can = useCan();
   const canReview = can("captures:review");
+  const canSetUpPhone = can("captures:create");
   const canMerge = canReview;
   const canCreateParty = canReview && can("parties:create");
 
@@ -336,6 +338,7 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
         </div>
         <p className="muted">Bills photographed on the phone that need a look before they are posted.</p>
         {listError && <p role="alert" className="error">{listError}</p>}
+        {canSetUpPhone && <SetUpPhone collapsed={!loading && pending.length + recent.length > 0} />}
       </RegisterListChrome>
 
       <RegisterListTable
