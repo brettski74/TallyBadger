@@ -44,10 +44,13 @@ const match: DuplicateMatch = {
   journal_entry_id: 55, obligation_id: 9, entry_date: "2026-04-02", amount: "42.50", summary: "Bolt Barn fence bolts",
 };
 
-interface Calls { method: string; path: string; body: unknown }
+interface Calls { method: string; path: string; body: unknown; query: string }
 
 /** A stateful stand-in for the Captures API. */
-function mockApi(initial: CaptureOut[], opts: { matches?: DuplicateMatch[]; onPatch?: (c: CaptureOut) => void } = {}) {
+function mockApi(
+  initial: CaptureOut[],
+  opts: { matches?: DuplicateMatch[] | (() => DuplicateMatch[]); onPatch?: (c: CaptureOut) => void; delayList?: Promise<void> } = {},
+) {
   const store = new Map(initial.map((c) => [c.id, c]));
   const calls: Calls[] = [];
   const pending = () => [...store.values()].filter((c) => c.status === "pending_review").length;
@@ -55,10 +58,13 @@ function mockApi(initial: CaptureOut[], opts: { matches?: DuplicateMatch[]; onPa
     const url = new URL(String(input), "http://test");
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    calls.push({ method, path: url.pathname, body });
+    calls.push({ method, path: url.pathname, body, query: url.search });
     const m = url.pathname.match(/\/captures\/(\d+)(\/\w+)?$/);
     if (url.pathname.endsWith("/captures") && method === "GET") {
-      return Response.json({ captures: [...store.values()], pending_count: pending() });
+      await opts.delayList;
+      const wanted = url.searchParams.get("status");
+      const rows = [...store.values()].filter((c) => !wanted || c.status === wanted);
+      return Response.json({ captures: rows, pending_count: pending() });
     }
     if (url.pathname.endsWith("/parties") && method === "POST") {
       return Response.json({
@@ -70,7 +76,8 @@ function mockApi(initial: CaptureOut[], opts: { matches?: DuplicateMatch[]; onPa
       const c = store.get(id)!;
       const action = m[2];
       if (!action && method === "GET") {
-        return Response.json({ ...c, duplicate_matches: opts.matches ?? [] });
+        const found = typeof opts.matches === "function" ? opts.matches() : (opts.matches ?? []);
+        return Response.json({ ...c, duplicate_matches: found });
       }
       if (action === "/document") return new Response(new Blob(["%PDF"]), { status: 200 });
       if (!action && method === "PATCH") {
@@ -279,11 +286,97 @@ describe("CapturesSection", () => {
     expect(screen.getByLabelText("Amount")).toBeDisabled();
   });
 
-  it("hides Merge without attachments:create", async () => {
+  it("offers Merge with captures:review alone", async () => {
     mockApi([capture()], { matches: [match] });
     show(["captures:read", "captures:review"]);
     await openFirst();
     expect(screen.getByRole("button", { name: "Post" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Merge into existing…" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge into existing…" })).toBeInTheDocument();
+  });
+
+  it("saves edits before posting and asks again when that finds duplicates the reviewer has not seen", async () => {
+    let found: DuplicateMatch[] = [];
+    const calls = mockApi([capture({ party_id: 10, party_name: null, review_reasons: [] })], {
+      matches: () => found,
+      onPatch: () => {
+        found = [match];
+      },
+    });
+    show(REVIEWER);
+    const user = await openFirst();
+    await user.clear(screen.getByLabelText("Amount"));
+    await user.type(screen.getByLabelText("Amount"), "42.50");
+    await user.clear(screen.getByLabelText("Summary"));
+    await user.type(screen.getByLabelText("Summary"), "Fence bolts, corrected");
+    await user.click(screen.getByRole("button", { name: "Post" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/possible duplicates you have not seen/);
+    expect(await screen.findByRole("region", { name: "Possible duplicates" })).toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith("/post"))).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith("/post"))).toBe(true));
+    expect(calls.find((c) => c.path.endsWith("/post"))!.body).toEqual({ duplicates_seen: true });
+  });
+
+  it("posts edits in one click when saving them finds no new duplicates", async () => {
+    const calls = mockApi([capture({ party_id: 10, party_name: null, review_reasons: [] })]);
+    show(REVIEWER);
+    const user = await openFirst();
+    await user.clear(screen.getByLabelText("Summary"));
+    await user.type(screen.getByLabelText("Summary"), "Fence bolts, corrected");
+    await user.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith("/post"))).toBe(true));
+    const order = calls.map((c) => c.method + c.path.replace(/.*\/captures/, ""));
+    expect(order.indexOf("PATCH/7")).toBeLessThan(order.indexOf("POST/7/post"));
+    expect(calls.find((c) => c.path.endsWith("/post"))!.body).toEqual({ duplicates_seen: false });
+  });
+
+  it("fetches waiting Captures on their own, so a long history cannot hide them", async () => {
+    const calls = mockApi([
+      capture(),
+      capture({ id: 8, status: "posted", summary: "Old posted", review_reasons: [], journal_entry_id: 3 }),
+    ]);
+    show(REVIEWER);
+    await screen.findByRole("button", { name: /Fence bolts/ });
+    const lists = calls.filter((c) => c.method === "GET" && c.path.endsWith("/captures")).map((c) => c.query);
+    expect(lists).toContain("?status=pending_review&limit=500");
+    expect(lists.some((q) => !q.includes("status="))).toBe(false);
+    expect(within(screen.getByRole("table", { name: "Recent Captures" })).getByText("Old posted")).toBeInTheDocument();
+  });
+
+  it("shows Loading… instead of the empty message during the first fetch", async () => {
+    let release: () => void = () => {};
+    mockApi([capture()], { delayList: new Promise<void>((r) => { release = r; }) });
+    show(REVIEWER);
+    const waiting = screen.getByRole("table", { name: "Captures waiting for review" });
+    expect(within(waiting).getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText("No Captures are waiting for review.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No posted or discarded Captures yet.")).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByRole("button", { name: /Fence bolts/ })).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  });
+
+  it("saves the details with Ctrl+S", async () => {
+    const calls = mockApi([capture()]);
+    show(REVIEWER);
+    const user = await openFirst();
+    await user.clear(screen.getByLabelText("Amount"));
+    await user.type(screen.getByLabelText("Amount"), "40.00");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")!.body).toMatchObject({ amount: "40.00" });
+  });
+
+  it("discards unsaved edits with Ctrl+Shift+D", async () => {
+    const calls = mockApi([capture()]);
+    show(REVIEWER);
+    const user = await openFirst();
+    await user.clear(screen.getByLabelText("Amount"));
+    await user.type(screen.getByLabelText("Amount"), "40.00");
+    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+    await waitFor(() => expect(screen.getByLabelText("Amount")).toHaveValue("42.50"));
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
   });
 });

@@ -11,6 +11,9 @@ class InvalidPairingException(message: String) : IllegalArgumentException(messag
 
 /** What the pairing QR code carries: the Instance, the API key secret and the certificate to pin. */
 data class Pairing(val version: Int, val url: String, val key: String, val sha256: String) {
+    /** Leaves the API key out, so a log line or crash report can't leak it. */
+    override fun toString() = "Pairing(version=$version, url=$url, key=<hidden>, sha256=$sha256)"
+
     companion object {
         const val SUPPORTED_VERSION = 1
 

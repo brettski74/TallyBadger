@@ -18,6 +18,7 @@ import {
 } from "../api/captures";
 import { Party, createParty } from "../api/parties";
 import { useCan } from "../auth/permissions";
+import { useFormSaveRevertShortcuts } from "../hooks/useFormSaveRevertShortcuts";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -72,6 +73,9 @@ function toUpdate(f: Form): CaptureUpdateInput {
   };
 }
 
+const PENDING_LIMIT = 500;
+const RECENT_LIMIT = 50;
+
 function errorText(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
@@ -100,10 +104,11 @@ function matchText(m: DuplicateMatch): string {
 export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCountChange }: Props) {
   const can = useCan();
   const canReview = can("captures:review");
-  const canMerge = canReview && can("attachments:create");
+  const canMerge = canReview;
   const canCreateParty = canReview && can("parties:create");
 
-  const [captures, setCaptures] = useState<CaptureOut[]>([]);
+  const [pending, setPending] = useState<CaptureOut[]>([]);
+  const [recent, setRecent] = useState<CaptureOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [detail, setDetail] = useState<CaptureDetailOut | null>(null);
@@ -116,6 +121,8 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
   const [discarding, setDiscarding] = useState(false);
   const [discardReason, setDiscardReason] = useState("");
 
+  const reviewFormRef = useRef<HTMLFormElement>(null);
+  const noFormRef = useRef<HTMLFormElement>(null);
   const notify = useRef(onPendingCountChange);
   notify.current = onPendingCountChange;
 
@@ -123,9 +130,15 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
     setLoading(true);
     setListError(null);
     try {
-      const data = await listCaptures(undefined, 500);
-      setCaptures(data.captures);
-      notify.current?.(data.pending_count);
+      // Waiting Captures are fetched on their own so a long history never pushes them off the list.
+      const [waiting, posted, discarded] = await Promise.all([
+        listCaptures("pending_review", PENDING_LIMIT),
+        listCaptures("posted", RECENT_LIMIT),
+        listCaptures("discarded", RECENT_LIMIT),
+      ]);
+      setPending(waiting.captures);
+      setRecent([...posted.captures, ...discarded.captures].sort((a, b) => b.id - a.id).slice(0, RECENT_LIMIT));
+      notify.current?.(waiting.pending_count);
     } catch (err) {
       setListError(errorText(err, "Failed to load Captures"));
     } finally {
@@ -244,17 +257,53 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
   const dirty = detail != null && form != null && JSON.stringify(form) !== JSON.stringify(toForm(detail));
   const hasDuplicates = (detail?.duplicate_matches.length ?? 0) > 0;
 
-  function post() {
-    if (!detail) return;
-    const seen = detail.review_reasons.some((r) => r.code === "possible_duplicate") || hasDuplicates;
-    void resolve(async () => {
-      if (dirty) await updateCapture(detail.id, toUpdate(form!));
-      await postCapture(detail.id, seen);
-    }, "Could not post the Capture");
+  /** Posts the Capture. Unsaved edits are saved first and the refreshed duplicates shown: the
+   * reviewer only acknowledges duplicates they have seen for the details being posted. */
+  async function post() {
+    if (!detail || !form) return;
+    let current = detail;
+    if (dirty) {
+      setBusy(true);
+      setError(null);
+      try {
+        await updateCapture(detail.id, toUpdate(form));
+        current = await getCapture(detail.id);
+      } catch (err) {
+        setError(errorText(err, "Could not save the details"));
+        setBusy(false);
+        return;
+      }
+      setDetail(current);
+      setForm(toForm(current));
+      const shown = new Set(detail.duplicate_matches.map((m) => m.journal_entry_id));
+      if (current.duplicate_matches.some((m) => !shown.has(m.journal_entry_id))) {
+        setError("Saving your changes found possible duplicates you have not seen. Check them, then click Post again.");
+        setBusy(false);
+        return;
+      }
+      setBusy(false);
+    }
+    const seen =
+      current.duplicate_matches.length > 0 || current.review_reasons.some((r) => r.code === "possible_duplicate");
+    await resolve(() => postCapture(current.id, seen), "Could not post the Capture");
   }
 
-  const pending = captures.filter((c) => c.status === "pending_review");
-  const recent = captures.filter((c) => c.status !== "pending_review");
+  function revertEdits() {
+    if (detail) setForm(toForm(detail));
+  }
+
+  useFormSaveRevertShortcuts({
+    createFormRef: noFormRef,
+    editFormRef: reviewFormRef,
+    editingId: detail?.id ?? null,
+    canSubmitCreate: false,
+    canSubmitEdit: canReview,
+    createSubmitting: false,
+    editSubmitting: busy,
+    requestCreateSubmit: () => {},
+    requestEditSubmit: () => void save(),
+    requestEditRevert: revertEdits,
+  });
 
   const activeFor = (current: string, list: Account[]) =>
     list.filter((a) => a.is_active || String(a.id) === current);
@@ -301,7 +350,11 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
           </tr>
         }
       >
-        {pending.length === 0 && !loading ? (
+        {loading && pending.length === 0 ? (
+          <tr>
+            <td colSpan={5} className="muted">Loading…</td>
+          </tr>
+        ) : pending.length === 0 ? (
           <tr>
             <td colSpan={5}>No Captures are waiting for review.</td>
           </tr>
@@ -343,6 +396,7 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
               )}
             </div>
             <form
+              ref={reviewFormRef}
               style={{ flex: "1 1 20rem" }}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -424,7 +478,20 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
                 )}
               </fieldset>
               {canReview && (
-                <button type="submit" disabled={busy}>Save details</button>
+                <>
+                  <button type="submit" disabled={busy} title="Save details (Ctrl+S)" aria-keyshortcuts="Control+S">
+                    Save details
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !dirty}
+                    onClick={revertEdits}
+                    title="Discard changes (Ctrl+Shift+D)"
+                    aria-keyshortcuts="Control+Shift+D"
+                  >
+                    Discard changes
+                  </button>
+                </>
               )}
             </form>
           </div>
@@ -453,7 +520,7 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
 
           {canReview && (
             <div className="dialog-actions">
-              <button type="button" disabled={busy} onClick={post}>Post</button>
+              <button type="button" disabled={busy} onClick={() => void post()}>Post</button>
               {canMerge && hasDuplicates && (
                 <button type="button" disabled={busy} onClick={() => setMerging((v) => !v)}>
                   Merge into existing…
@@ -516,7 +583,11 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
           </tr>
         }
       >
-        {recent.length === 0 ? (
+        {loading && recent.length === 0 ? (
+          <tr>
+            <td colSpan={6} className="muted">Loading…</td>
+          </tr>
+        ) : recent.length === 0 ? (
           <tr>
             <td colSpan={6}>No posted or discarded Captures yet.</td>
           </tr>
