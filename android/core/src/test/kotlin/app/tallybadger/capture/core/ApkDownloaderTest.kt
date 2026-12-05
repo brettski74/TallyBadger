@@ -24,7 +24,7 @@ class ApkDownloaderTest {
     @Test
     fun `a pinned download saves the file`() {
         instance.server.enqueue(MockResponse().setBody("PK-apk-bytes"))
-        val result = ApkDownloader.fetch(PinnedHttp.client(instance.fingerprint), url, target)
+        val result = ApkDownloader.fetch(PinnedHttp.client(instance.publicKeyHash), url, target)
         assertEquals(ApkFetch.Saved(target), result)
         assertEquals("PK-apk-bytes", target.readText())
     }
@@ -32,7 +32,7 @@ class ApkDownloaderTest {
     @Test
     fun `a pin mismatch is a changed certificate, not an untrusted one`() {
         instance.server.enqueue(MockResponse().setBody("PK"))
-        val other = TestInstance.fingerprintOf(TestInstance.selfSigned())
+        val other = TestInstance.publicKeyHashOf(TestInstance.selfSigned())
         val result = ApkDownloader.fetch(PinnedHttp.client(other), url, target)
         assertEquals(ApkFetch.CertificateChanged, result)
         assertFalse(target.exists())
@@ -48,13 +48,13 @@ class ApkDownloaderTest {
     @Test
     fun `an HTTP error is reported with its code`() {
         instance.server.enqueue(MockResponse().setResponseCode(404))
-        assertEquals(ApkFetch.HttpError(404), ApkDownloader.fetch(PinnedHttp.client(instance.fingerprint), url, target))
+        assertEquals(ApkFetch.HttpError(404), ApkDownloader.fetch(PinnedHttp.client(instance.publicKeyHash), url, target))
     }
 
     @Test
     fun `redirects are not followed`() {
         instance.server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://elsewhere.example/a.apk"))
-        val result = ApkDownloader.fetch(PinnedHttp.client(instance.fingerprint), url, target)
+        val result = ApkDownloader.fetch(PinnedHttp.client(instance.publicKeyHash), url, target)
         assertTrue(result is ApkFetch.HttpError && result.code == 302)
     }
 }

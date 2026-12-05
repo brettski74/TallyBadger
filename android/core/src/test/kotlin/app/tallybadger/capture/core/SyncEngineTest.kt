@@ -163,7 +163,7 @@ class SyncEngineTest {
     @Test
     fun `a changed certificate is reported and nothing is sent`() {
         store.add(draft("c1", t0))
-        val wrongPin = TestInstance.fingerprintOf(TestInstance.selfSigned())
+        val wrongPin = TestInstance.publicKeyHashOf(TestInstance.selfSigned())
         val report = SyncEngine(InstanceClient(instance.pairing(pinned = wrongPin)), store, clock, compressor).sync()
         assertEquals(SyncOutcome.Failed(ApiError.CertificateChanged), report.outcome)
         assertEquals(0, instance.server.requestCount)

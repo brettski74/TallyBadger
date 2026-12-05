@@ -100,3 +100,8 @@ export async function readApiErrorMessage(response: Response): Promise<string> {
     return `Request failed (${response.status})`;
   }
 }
+
+/** The message of a caught error for display, or [fallback] when it is not an Error. */
+export function errorText(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback;
+}
