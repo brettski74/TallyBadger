@@ -14,6 +14,7 @@ from decimal import Decimal
 import pytest
 
 from tallybadger.loans.calc import (
+    LoanChange,
     LoanTerms,
     daily_rate,
     interest_charges,
@@ -368,6 +369,92 @@ def test_an_extra_charge_date_splits_the_period_and_the_next_charge_covers_only_
         (date(2026, 2, 15), Decimal("493.86")),
         (date(2026, 3, 1), first),
         (date(2026, 3, 15), Decimal("227.19")),
+    ]
+
+
+# --- rate and payment changes (#385) -------------------------------------------------------
+#
+# The Elm St Loan changes to 7% from March 15th. Days from the effective date on use the new
+# rate, and payments from it on use the new payment, so the March 15th charge (for the days
+# before it) is still at 6%. The periodic equivalent of 7% compounded semi-annually is
+# 1.035^(1/6) - 1 = 0.5750039%.
+
+SEVEN_FROM_MARCH = LoanChange(date(2026, 3, 15), annual_rate=Decimal("7"))
+
+
+def _elm_projection(changes, policy):
+    return project_schedule(
+        _elm_terms(), from_date=date(2026, 1, 15), balance=Decimal("100000.00"),
+        annual_rate=Decimal("6"), payment=Decimal("639.81"), changes=changes, policy=policy,
+    )
+
+
+def _rows(projection, count=3):
+    return [(r.date, r.payment, r.interest, r.balance) for r in projection.rows[:count]]
+
+
+def test_a_held_rate_change_keeps_the_payment_and_charges_the_new_rate_from_its_date() -> None:
+    projection = _elm_projection([SEVEN_FROM_MARCH], "held")
+    assert _rows(projection) == [
+        (date(2026, 2, 15), Decimal("639.81"), Decimal("493.86"), Decimal("99854.05")),
+        (date(2026, 3, 15), Decimal("639.81"), Decimal("493.14"), Decimal("99707.38")),
+        # 99707.38 x 0.5750039% = 573.32
+        (date(2026, 4, 15), Decimal("639.81"), Decimal("573.32"), Decimal("99640.89")),
+    ]
+    assert projection.changes == [SEVEN_FROM_MARCH]
+
+
+def test_a_recalculated_rate_change_derives_the_payment_that_keeps_the_remaining_amortization() -> None:
+    projection = _elm_projection([SEVEN_FROM_MARCH], "recalculated")
+    # 99854.05 owed going into March 15th, 298 of the 300 months left: the level payment at
+    # 0.5750039% a month is 99854.05 x r / (1 - (1 + r)^-298) = 701.16.
+    assert _rows(projection) == [
+        (date(2026, 2, 15), Decimal("639.81"), Decimal("493.86"), Decimal("99854.05")),
+        (date(2026, 3, 15), Decimal("701.16"), Decimal("493.14"), Decimal("99646.03")),
+        (date(2026, 4, 15), Decimal("701.16"), Decimal("572.97"), Decimal("99517.84")),
+    ]
+    assert projection.changes == [LoanChange(date(2026, 3, 15), Decimal("7"), Decimal("701.16"))]
+
+
+def test_an_explicit_payment_with_a_rate_change_overrides_the_policy() -> None:
+    change = LoanChange(date(2026, 3, 15), annual_rate=Decimal("7"), payment=Decimal("700.00"))
+    projection = _elm_projection([change], "recalculated")
+    assert [r.payment for r in projection.rows[:3]] == [Decimal("639.81"), Decimal("700.00"), Decimal("700.00")]
+    assert projection.rows[2].interest == Decimal("572.98")  # (99854.05 + 493.14 - 700.00) x 0.5750039%
+
+
+def test_a_payment_only_change_keeps_the_rate() -> None:
+    change = LoanChange(date(2026, 3, 15), payment=Decimal("650.00"))
+    projection = _elm_projection([change], "recalculated")
+    assert _rows(projection) == [
+        (date(2026, 2, 15), Decimal("639.81"), Decimal("493.86"), Decimal("99854.05")),
+        (date(2026, 3, 15), Decimal("650.00"), Decimal("493.14"), Decimal("99697.19")),
+        (date(2026, 4, 15), Decimal("650.00"), Decimal("492.37"), Decimal("99539.56")),
+    ]
+
+
+def test_changes_on_or_before_the_projection_start_are_already_in_its_rate_and_payment() -> None:
+    projection = project_schedule(
+        _elm_terms(), from_date=date(2026, 3, 15), balance=Decimal("99707.38"),
+        annual_rate=Decimal("7"), payment=Decimal("639.81"),
+        changes=[SEVEN_FROM_MARCH], policy="recalculated",
+    )
+    assert _rows(projection, 1) == [(date(2026, 4, 15), Decimal("639.81"), Decimal("573.32"), Decimal("99640.89"))]
+
+
+@pytest.mark.parametrize("policy", ["held", "recalculated"])
+def test_charges_after_a_rate_change_follow_the_actual_payments_whatever_the_policy(policy) -> None:
+    # Charges come from the account's activity, so the policy only shows through the payments made.
+    terms = _elm_terms()
+    charges = interest_charges(
+        terms, since=date(2026, 1, 15), balance=Decimal("100000.00"),
+        rates=[*SIX, (date(2026, 3, 15), Decimal("7"))],
+        activity=_on_time_payments(terms, date(2026, 4, 15)), until=date(2026, 4, 15),
+    )
+    assert [(c.date, c.amount) for c in charges] == [
+        (date(2026, 2, 15), Decimal("493.86")),
+        (date(2026, 3, 15), Decimal("493.14")),
+        (date(2026, 4, 15), Decimal("573.32")),
     ]
 
 

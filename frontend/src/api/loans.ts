@@ -182,6 +182,56 @@ export async function createLoan(input: LoanCreateInput): Promise<Loan> {
   return json(await send("", input));
 }
 
+/** `POST /loans/{id}/changes` (#385): a new rate, a new payment, or both, from `effective_date`. */
+export interface LoanChangeInput {
+  effective_date: string;
+  annual_rate?: string;
+  payment?: string;
+}
+
+/** `PATCH /loans/{id}` (#385): corrected terms; `annual_rate` and `payment` correct the opening change. */
+export type LoanPatchInput = Partial<
+  Pick<
+    LoanCreateInput,
+    | "name"
+    | "lender_party_id"
+    | "interest_account_id"
+    | "advance_date"
+    | "original_principal"
+    | "maturity_date"
+    | "amortization_months"
+    | "compounding"
+    | "payment_frequency"
+    | "first_payment_date"
+    | "second_payment_day"
+    | "interest_adjustment_date"
+    | "interest_adjustment_mode"
+    | "rate_change_policy"
+    | "grace_days"
+    | "annual_rate"
+    | "payment"
+  >
+>;
+
+export async function addLoanChange(loanId: number, input: LoanChangeInput): Promise<Loan> {
+  return json(await send(`/${loanId}/changes`, input));
+}
+
+export async function deleteLoanChange(loanId: number, changeId: number): Promise<void> {
+  const response = await apiFetch(`${getApiBase()}/loans/${loanId}/changes/${changeId}`, { method: "DELETE" });
+  if (!response.ok) await json(response);
+}
+
+export async function patchLoan(loanId: number, input: LoanPatchInput): Promise<Loan> {
+  return json(
+    await apiFetch(`${getApiBase()}/loans/${loanId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
 export type ActualRowKind =
   | "payment"
   | "interest_charge"

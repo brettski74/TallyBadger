@@ -36,6 +36,16 @@ import { LoanScheduleView } from "./LoanScheduleView";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { LoanChangesSection, LoanTermsForm } from "./LoanChangesAndTerms";
+import {
+  ADJUSTMENT_MODE_LABELS,
+  COMPOUNDING_LABELS,
+  FREQUENCY_LABELS,
+  POLICY_LABELS,
+  STATUS_LABELS,
+  formatMoney,
+  formatRate,
+} from "./loanLabels";
 
 interface Props {
   accounts: Account[];
@@ -45,45 +55,8 @@ interface Props {
   onOpenLoanHandled?: () => void;
 }
 
-const STATUS_LABELS: Record<LoanStatus, string> = { active: "Active", matured: "Matured", paid_out: "Paid out" };
-const COMPOUNDING_LABELS: Record<Compounding, string> = {
-  monthly: "Monthly",
-  semi_annual: "Semi-annual",
-  annual: "Annual",
-};
-const FREQUENCY_LABELS: Record<PaymentFrequency, string> = {
-  monthly: "Monthly",
-  semi_monthly: "Semi-monthly",
-  fortnightly: "Fortnightly",
-  weekly: "Weekly",
-  accelerated_fortnightly: "Accelerated fortnightly",
-  accelerated_weekly: "Accelerated weekly",
-};
-const ADJUSTMENT_MODE_LABELS: Record<InterestAdjustmentMode, string> = {
-  separate: "Paid separately",
-  deducted_from_advance: "Deducted from the advance",
-};
-const POLICY_LABELS: Record<RateChangePolicy, string> = {
-  held: "Payment held",
-  recalculated: "Payment recalculated",
-};
-
 const PREVIEW_DELAY_MS = 300;
 const COLUMNS = 8;
-
-const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function formatMoney(value: string | null | undefined): string {
-  if (value == null || value === "") return "—";
-  const n = Number(value);
-  return Number.isFinite(n) ? money.format(n) : value;
-}
-
-function formatRate(value: string | null | undefined): string {
-  if (value == null) return "—";
-  const n = Number(value);
-  return Number.isFinite(n) ? `${n}%` : value;
-}
 
 interface Form {
   name: string;
@@ -350,12 +323,13 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
       {viewing && (
         <LoanDialog
           loan={viewing}
+          canManage={canManage}
           accounts={accounts}
-          onClose={() => setViewing(null)}
-          onChanged={(l) => {
-            setViewing(l);
+          onChanged={(changed) => {
+            setViewing(changed);
             void refresh();
           }}
+          onClose={() => setViewing(null)}
         />
       )}
     </>
@@ -385,14 +359,16 @@ function useModal(onClose: () => void) {
 
 interface LoanDialogProps {
   loan: Loan;
+  canManage: boolean;
   accounts: Account[];
-  onClose: () => void;
-  /** An action changed the Loan; here it is as the server now has it. */
+  /** An action changed the Loan (a change, a term correction, posted interest, a reconciliation). */
   onChanged: (loan: Loan) => void;
+  onClose: () => void;
 }
 
-function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
+function LoanDialog({ loan, canManage, accounts, onChanged, onClose }: LoanDialogProps) {
   const ref = useModal(onClose);
+  const [editing, setEditing] = useState(false);
   const opening = loan.changes[0];
   const terms: [string, string][] = [
     ["Lender", loan.lender_name],
@@ -421,23 +397,43 @@ function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
       <div className="cheque-dialog-inner">
         <div className="cheque-dialog-header">
           <h2 id="loan-view-dialog-title">{loan.name}</h2>
+          {canManage && !editing && (
+            <button type="button" className="button-secondary" onClick={() => setEditing(true)}>
+              Edit terms
+            </button>
+          )}
           <button type="button" className="button-secondary" onClick={onClose}>
             Close
           </button>
         </div>
-        <dl className="loan-terms">
-          {terms.map(([label, value]) => (
-            <div key={label} className="loan-terms-item">
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        {editing ? (
+          <LoanTermsForm
+            loan={loan}
+            onCancel={() => setEditing(false)}
+            onSaved={(saved) => {
+              setEditing(false);
+              onChanged(saved);
+            }}
+          />
+        ) : (
+          <dl className="loan-terms">
+            {terms.map(([label, value]) => (
+              <div key={label} className="loan-terms-item">
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanPayOut loan={loan} accounts={accounts} onChanged={onChanged} />
+        <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
-        {/* Posting interest, a reconciliation or a payout changes the Loan: remount to reload the schedule. */}
-        <LoanScheduleView key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.payout_date}`} loanId={loan.id} />
+        {/* Posting interest, a reconciliation, a rate change or a payout changes the Loan: remount to reload the schedule. */}
+        <LoanScheduleView
+          key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.updated_at}:${loan.changes.length}:${loan.payout_date}`}
+          loanId={loan.id}
+        />
       </div>
     </dialog>
   );

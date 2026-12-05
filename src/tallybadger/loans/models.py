@@ -237,6 +237,61 @@ class LoanListOut(BaseModel):
     loans: list[LoanOut]
 
 
+class LoanChangeCreate(BaseModel):
+    """``POST /loans/{id}/changes`` (#385): a new rate, a new payment, or both, from ``effective_date``.
+
+    A rate without a payment follows the Loan's rate-change policy: ``held`` records no payment
+    (the one in effect carries on), ``recalculated`` records the derived payment.
+    """
+
+    effective_date: date
+    annual_rate: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
+    payment: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.annual_rate is None and self.payment is None:
+            raise ValueError("a Loan change needs an annual_rate, a payment, or both")
+        return self
+
+
+class LoanPatch(BaseModel):
+    """``PATCH /loans/{id}`` (#385): correct a Loan's terms. Fields left out are unchanged.
+
+    ``annual_rate`` and ``payment`` correct the opening change. The start date, liability
+    account and opening balance belong to the opening Loan reconciliation and can't be patched.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    lender_party_id: int | None = Field(default=None, gt=0)
+    interest_account_id: int | None = Field(default=None, gt=0)
+    advance_date: date | None = None
+    original_principal: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+    maturity_date: date | None = None
+    amortization_months: int | None = Field(default=None, gt=0, le=1200)
+    compounding: Compounding | None = None
+    payment_frequency: PaymentFrequency | None = None
+    first_payment_date: date | None = None
+    second_payment_day: int | None = Field(default=None, ge=1, le=31)
+    interest_adjustment_date: date | None = None
+    interest_adjustment_mode: InterestAdjustmentMode | None = None
+    rate_change_policy: RateChangePolicy | None = None
+    grace_days: int | None = Field(default=None, ge=0, le=60)
+    annual_rate: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
+    payment: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+
+    @model_validator(mode="after")
+    def _required_stay_set(self):
+        nullable = {"advance_date", "original_principal", "second_payment_day",
+                    "interest_adjustment_date", "interest_adjustment_mode"}
+        for name in self.model_fields_set - nullable:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} can't be cleared")
+        return self
+
+
 ActualRowKind = Literal[
     "payment", "interest_charge", "reconciliation_adjustment", "balance_transfer", "prepayment_penalty", "other",
 ]

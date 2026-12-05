@@ -223,3 +223,19 @@ def test_the_schedule_needs_loans_read(client_with_permissions, chart, ledger) -
     assert (r.status_code, r.json()) == (403, {"detail": "Missing permission loans:read."})
     r = client_with_permissions("journal-entries:read").get("/loans/1/schedule", params={"format": "csv"})
     assert (r.status_code, r.json()) == (403, {"detail": "Missing permission loans:read."})
+
+
+def test_the_projection_applies_known_future_rate_and_payment_changes(api, chart, today) -> None:
+    # #385: 7% from April 15th (held), then $700.00 a month from May 15th.
+    loan = elm_st(api, chart)
+    for change in ({"effective_date": "2026-04-15", "annual_rate": "7"},
+                   {"effective_date": "2026-05-15", "payment": "700.00"}):
+        assert api.post(f"/loans/{loan['id']}/changes", json=change).status_code == 201
+    today(date(2026, 3, 15))
+    rows = [(r["date"], r["payment"], r["interest"], r["balance"]) for r in schedule(api, loan["id"])["projected_rows"]]
+    assert rows[:2] == [
+        # April 15th's charge is for the days before the change: still 6%.
+        ("2026-04-15", "639.81", "492.42", "99559.99"),
+        # 99559.99 x 0.5750039% (7% compounded semi-annually, monthly) = 572.47.
+        ("2026-05-15", "700.00", "572.47", "99432.46"),
+    ]

@@ -1,5 +1,5 @@
 """Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382);
-Loan reconciliations (#383); the schedule view and its CSV (#384)."""
+Loan reconciliations (#383); the schedule view and its CSV (#384); correct terms and record changes (#385)."""
 
 from __future__ import annotations
 
@@ -20,9 +20,11 @@ from tallybadger.ledger.service import (
 )
 from tallybadger.loans.models import (
     InterestChargesIn,
+    LoanChangeCreate,
     LoanCreate,
     LoanListOut,
     LoanOut,
+    LoanPatch,
     LoanPayoutIn,
     LoanPreviewOut,
     LoanReconciliationCreate,
@@ -73,6 +75,33 @@ def post_interest_charges(
     """Post the Loan's Interest charges up to ``as_of`` on demand (#382)."""
     with _http_errors():
         return service.post_interest_to(loan_id, payload.as_of)
+
+
+@router.patch("/loans/{loan_id}", dependencies=needs("loans:manage"), response_model=LoanOut)
+def patch_loan(loan_id: int, payload: LoanPatch, service: LoanService = Depends(get_loan_service)) -> LoanOut:
+    with _http_errors():
+        return service.patch(loan_id, payload)
+
+
+@router.post(
+    "/loans/{loan_id}/changes", dependencies=needs("loans:manage"), response_model=LoanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_loan_change(
+    loan_id: int, payload: LoanChangeCreate, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    with _http_errors():
+        return service.add_change(loan_id, payload)
+
+
+@router.delete(
+    "/loans/{loan_id}/changes/{change_id}", dependencies=needs("loans:manage"),
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_loan_change(loan_id: int, change_id: int, service: LoanService = Depends(get_loan_service)) -> Response:
+    with _http_errors():
+        service.delete_change(loan_id, change_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
