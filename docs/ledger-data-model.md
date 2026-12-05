@@ -22,6 +22,10 @@ erDiagram
     accrual_obligations ||--o{ settlement_allocations : "obligation_id"
     parties ||--o{ journal_lines : "optional party_id"
     accounts ||--o{ journal_lines : "account_id"
+    accounts ||--o{ loans : "liability_account_id (owned over the Loan's dates)"
+    loans ||--|{ loan_changes : "rate and payment from effective_date"
+    loans ||--|{ loan_reconciliations : "lender balance on reconciled_on"
+    journal_entries ||--o| loan_reconciliations : "adjustment_entry_id"
 
     import_batches {
         bigint id PK
@@ -74,8 +78,37 @@ erDiagram
         numeric amount "applied to this obligation"
     }
 
+    loans {
+        bigint id PK
+        bigint lender_party_id FK
+        bigint liability_account_id FK "one Loan per account per date"
+        bigint interest_account_id FK
+        date start_date
+        date maturity_date
+        text payment_frequency
+    }
+
+    loan_changes {
+        bigint id PK
+        bigint loan_id FK
+        date effective_date "the opening change is dated start_date"
+        numeric annual_rate "nullable"
+        numeric payment "nullable"
+    }
+
+    loan_reconciliations {
+        bigint id PK
+        bigint loan_id FK
+        date reconciled_on "the opening one is dated start_date"
+        numeric lender_balance
+        numeric adjustment_amount
+        bigint adjustment_entry_id FK "nullable"
+    }
+
     journal_lines ||--o| settlement_allocations : "settlement_allocation_id (optional bridge)"
 ```
+
+**Loans** ([#378](https://github.com/brettski74/TallyBadger/issues/378), [ADR-0007](adr/0007-loan-interest-is-charged-separately-from-actuals.md)) own their liability account over `(start_date, payout_date or maturity_date]`: an exclusion constraint refuses a second Loan on the same account over overlapping dates, and a Renewal starting on the maturity date covers only the days after it. Payments are ordinary journal lines on that account; the Loan's balance *is* the account balance.
 
 Each journal entry must have **at least two lines** and **line amounts that sum to zero**; PostgreSQL enforces this at **transaction commit** via deferrable constraint triggers (migration `027`), in addition to application validation in `LedgerService`.
 

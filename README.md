@@ -24,6 +24,7 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 | Tests | `pytest` with one shared `http_client` fixture (`TestClient`) in `tests/conftest.py` (health, ledger, import rules, …); reports under `test-results/` |
 | Container | `Dockerfile` + `docker-compose.yml` (`api` + `db`) |
 | Front end | React + TypeScript + Vite: chart of accounts, journal entries, accrual plans, settlements |
+| Loans ([#378](https://github.com/brettski74/TallyBadger/issues/378)) | **Loans** tab: create a mortgage (or other term loan) with its lender, liability and interest expense accounts, preview the standard payment and projected Amortization schedule (Canadian semi-annual compounding by default), override the payment with the lender's figure, and record the opening Loan reconciliation; Interest charges, reconciliations, renewals and payouts follow in later tickets ([ADR-0007](docs/adr/0007-loan-interest-is-charged-separately-from-actuals.md)) |
 | Companion app ([#114](https://github.com/brettski74/TallyBadger/issues/114)) | Android app that photographs Bills and uploads them as Captures; Instance auto-posts or queues them for Capture review — **see [Companion app](#companion-app-photograph-bills-from-a-phone) and [docs/companion-app.md](docs/companion-app.md)** |
 
 ---
@@ -57,7 +58,7 @@ TallyBadger is aimed at **accrual** semantics for the ledger, while still lettin
 
 - **Properties & units** as dimensions on transactions (which building, which tenant).
 - **Assets & depreciation** schedules; **budgets** and cash-flow goals.
-- **Debt:** mortgages and lines of credit as liabilities with interest/principal split where needed.
+- **Debt:** mortgages as **Loans**: payments post whole, as the bank shows them, and the Loan charges interest separately from the account's actual balance ([ADR-0007](docs/adr/0007-loan-interest-is-charged-separately-from-actuals.md)); lines of credit later.
 - **Bank import:** ingest downloaded transactions, match rules, learn patterns; **ambiguous rows stay uncategorised** until you confirm—good fit for later **MCP** helpers that suggest accounts but do not silently post money.
 - **Reporting:** rent statements, year-end packs, export for tax prep—not legal advice, but structured data.
 
@@ -652,7 +653,7 @@ Use **decimal types** (e.g. Python `Decimal` or integer minor units), not binary
 
 ### Application snapshot (tar.gz / legacy ZIP)
 
-TallyBadger exports **tar.gz** snapshots (`format_version` **2.3.0**) and still imports legacy **ZIP** archives in the supported version window (see **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**).
+TallyBadger exports **tar.gz** snapshots (`format_version` **2.4.0**) and still imports legacy **ZIP** archives in the supported version window (see **[docs/backup-snapshot-format.md](docs/backup-snapshot-format.md)**).
 
 - **UI:** **Configuration** tab — export scope, restore mode (how to handle duplicate keys on import), download and file picker.
 - **API:** `POST /backup/export` streams **`application/gzip`** (`.tar.gz`). `POST /backup/import` accepts a **raw body** upload with **`restore_mode`** as a query parameter. Container (ZIP vs tar.gz) is detected from **magic bytes**, not filename. OpenAPI: `/docs`.
