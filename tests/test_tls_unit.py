@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 import ipaddress
 from pathlib import Path
@@ -207,7 +208,7 @@ def test_install_self_signed_replaces_the_pair_with_a_fresh_one(tmp_path):
     assert (tls_dir / "key.pem").read_bytes() != key_path.read_bytes()
 
 
-def test_describe_shows_expiry_fingerprint_and_warns_within_30_days(tmp_path):
+def test_describe_shows_expiry_hashes_and_warns_within_30_days(tmp_path):
     tls_dir = tmp_path / "tls"
     tls_dir.mkdir()
     cert_pem, key_pem = make_pair(["books"], not_after=NOW + timedelta(days=45))
@@ -219,6 +220,7 @@ def test_describe_shows_expiry_fingerprint_and_warns_within_30_days(tmp_path):
     assert lines == [
         "Certificate expires: 2027-02-15 (in 45 days)",
         f"Certificate SHA-256: {fingerprint}",
+        f"Public key SHA-256 (the Companion app pairing code carries this): {tls.leaf_public_key_sha256(tls_dir)}",
     ]
 
     soon = tls.describe(tls_dir, now=NOW + timedelta(days=16))
@@ -272,3 +274,22 @@ def test_cli_self_signed_and_describe(instance_env, capsys):
     assert tls.main(["describe"]) == 0
     out = capsys.readouterr().out
     assert "(in 825 days)" in out and "Certificate SHA-256: " in out
+    assert "Public key SHA-256 (the Companion app pairing code carries this): " in out
+
+
+def test_leaf_public_key_sha256_is_lowercase_hex_of_the_first_certificates_spki(tmp_path):
+    cert_pem, _ = make_pair(["books"])
+    (tmp_path / "cert.pem").write_bytes(cert_pem)
+
+    spki = load_cert(tmp_path / "cert.pem").public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    expected = hashlib.sha256(spki).hexdigest()
+    assert tls.leaf_public_key_sha256(tmp_path) == expected
+    assert len(expected) == 64 and expected == expected.lower()
+
+
+def test_leaf_public_key_sha256_is_none_without_a_readable_certificate(tmp_path):
+    assert tls.leaf_public_key_sha256(tmp_path) is None
+    (tmp_path / "cert.pem").write_text("not a certificate")
+    assert tls.leaf_public_key_sha256(tmp_path) is None

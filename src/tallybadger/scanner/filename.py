@@ -29,12 +29,14 @@ def build_journal_entry_scan_filename(
     return f"{date_part}.{party_part}.{summary_part}.jpg"
 
 
-def build_accrual_scan_filename(*, entry_date: date, party_name: str, summary: str) -> str:
-    """Filename for scan-to-accrual (US-2); includes party segment."""
+def build_accrual_scan_filename(
+    *, entry_date: date, party_name: str, summary: str, extension: str = "jpg",
+) -> str:
+    """Filename for scan-to-accrual (US-2); includes party segment. Phone Captures use ``pdf`` (#364)."""
     date_part = entry_date.strftime("%Y%m%d")
     party_part = to_kebab_segment(party_name)
     summary_part = to_kebab_segment(summary)
-    return f"{date_part}.{party_part}.{summary_part}.jpg"
+    return f"{date_part}.{party_part}.{summary_part}.{extension}"
 
 
 def build_accrual_scan_plan_name(*, entry_date: date, party_name: str, summary: str) -> str:

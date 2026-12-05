@@ -74,9 +74,10 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `import-templates` | read, create, update, delete | |
 | `cel-rule-sets` | read, create, update, delete | CEL evaluate = read |
 | `filter-presets` | read, create, update, delete | journal entry and cheque register presets |
-| `ledger-settings` | read, update | |
+| `ledger-settings` | read, update | `GET /ledger-settings` also accepts `accounts:read`, so a phone key can read the upload limit |
 | `reports` | read | all reports and exports |
 | `scanner` | use | flatbed, and the `…/scan` endpoints with their resource's create |
+| `captures` | create, read, review | `create`: `POST /captures` and `GET /captures/status` (phone upload and status lookup; status shows only Captures uploaded with the caller's own keys); `read` and `review`: Capture review (later tickets). Administrator and Bookkeeper hold all three, Viewer `captures:read` |
 | `backup` | export, import | |
 | `users` | manage | Users and password resets |
 | `roles` | manage | Roles and the catalogue |
@@ -147,13 +148,13 @@ A program sends `Authorization: Bearer <secret>`. The secret is `tb_<key id>_<ra
 
 ### User API keys
 
-A User with `api-keys:create` opens **My API keys** in the header's user menu to create keys for their own programs (the Android capture app, scripts). They pick a name (unique among their live keys), an optional expiry and Permissions from those their Role grants. The secret is shown once, on creation, and can't be retrieved afterwards. The list shows each key's Permissions, created, last-used and expiry dates and status; **Revoke** stops a key at once and keeps its row. Administrators (`users:manage`) see and revoke every User's keys under **Configuration → API keys**, where the System API key is listed read-only.
+A User with `api-keys:create` opens **My API keys** in the header's user menu to create keys for their own programs (the Android companion app, scripts). They pick a name (unique among their live keys), an optional expiry and Permissions from those their Role grants. The dialog's **Phone (Companion app)** button selects `captures:create`, `accounts:read` and `parties:read`, and a key with `captures:create` shows a pairing QR (`{v: 2, url, key, sha256}`, where `sha256` is the SHA-256 of the certificate's public key, so a renewal that keeps the key doesn't force re-pairing) beside its secret. The secret and QR are shown once, on creation, and can't be retrieved afterwards. The list shows each key's Permissions, created, last-used and expiry dates and status; **Revoke** stops a key at once and keeps its row. Administrators (`users:manage`) see and revoke every User's keys under **Configuration → API keys**, where the System API key is listed read-only.
 
 An API key acts for its User with **key Permissions ∩ the User's current Role**, worked out on every request: removing a Permission from the Role limits the key at once, and disabling the User blocks all their keys at once.
 
 | Route (all `api-keys:create`) | Effect |
 | --- | --- |
-| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once. 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named 'phone'.` |
+| `POST /api-keys` | `{"name", "permissions", "expires_at"?}` creates a key for you; 201 with `secret` this once and `public_key_sha256` (lowercase hex SHA-256 of the public key (SubjectPublicKeyInfo) of the certificate the app serves, `null` when it serves none, as behind `TALLYBADGER_TLS=proxy`). 422 for a bad name, no Permissions, a Permission your Role lacks or a past expiry; 409 `You already have an API key named 'phone'.` |
 | `GET /api-keys` | Your keys (`id`, `name`, `username`, `permissions`, `is_system`, `created_at`, `last_used_at`, `expires_at`, `revoked_at` and the [audit fields](#audit-attribution)), never a secret. Needs `api-keys:create`. `?all=true` lists every User's and needs `users:manage` instead |
 | `DELETE /api-keys/{id}` | Revokes your key (`api-keys:create`), or anyone's with `users:manage` alone (otherwise 403); 204, and revoking again changes nothing. The System API key answers 409 |
 

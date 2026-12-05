@@ -63,6 +63,40 @@ jobs:
             test-results/frontend-vitest.xml
             test-results/frontend-vitest.html
 
+  # The job id stays `android-core` (required checks may name it); it now covers the whole Companion app.
+  android-core:
+    name: Companion app (core and shell)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+      # The runner image ships the Android SDK and accepts its licences.
+      - name: Test the core and the shell, and build the APK
+        working-directory: android
+        run: ./gradlew --no-daemon :core:build :app:testDebugUnitTest :app:assembleDebug :app:writeVersionMetadata
+      - name: Upload Companion app test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-core-test-reports
+          path: |
+            android/core/build/reports/tests/test/
+            android/app/build/reports/tests/testDebugUnitTest/
+      # A debug-signed APK for quick side-loading. Images build and sign their own (Dockerfile stage `companion-app`).
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-app-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
   app-image:
     name: Deployed app image
     runs-on: ubuntu-24.04

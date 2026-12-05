@@ -140,6 +140,13 @@ asset="$(sed -nE 's|.*<script[^>]+src="(/assets/[^"]+)".*|\1|p' <<< "$index")"
 test -n "$asset"
 curl -fsS "$base_url$asset" -o "$fixture_dir/app.js"
 test -s "$fixture_dir/app.js"
+# Every image bundles the Companion app built from its own source, versioned by its release and build time.
+curl -fsS "$base_url/companion-app/version" | jq -e --arg release "$release" '
+  .version_name == $release and .version_code > 1
+'
+curl -fsS -o "$fixture_dir/capture.apk" -w '%{content_type}' "$base_url/companion-app/apk" |
+  grep -Fxq 'application/vnd.android.package-archive'
+test "$(head -c 2 "$fixture_dir/capture.apk")" = PK
 test "$(curl -sS -o "$fixture_dir/anonymous.json" -w '%{http_code}' "$base_url/accounts")" = 401
 jq -e '.users_exist == false' "$fixture_dir/anonymous.json"
 printf '%s\n%s\n' "$smoke_password" "$smoke_password" |

@@ -20,7 +20,10 @@ try:  # FastAPI >= 0.165 resolves included routers lazily.
 except ImportError:  # pragma: no cover - older FastAPI lists routes flat
     iter_route_contexts = None
 
-PUBLIC = {("GET", "/health"), ("GET", "/"), ("POST", "/auth/login")}
+PUBLIC = {
+    ("GET", "/health"), ("GET", "/"), ("POST", "/auth/login"),
+    ("GET", "/companion-app/apk"), ("GET", "/companion-app/version"),
+}
 SIGNED_IN_ONLY = {("GET", "/date-range/resolve"), ("GET", "/openapi.json"), ("GET", "/docs")}
 PASSWORD_DUE_ALLOWED = {
     ("GET", "/auth/me"), ("POST", "/auth/password"), ("POST", "/auth/password-check"),
@@ -88,7 +91,7 @@ PERMISSIONS = {
             ("DELETE", "/{preset_id}", "delete"),
         )
     },
-    ("GET", "/ledger-settings"): ("ledger-settings:read",),
+    ("GET", "/ledger-settings"): ("any of", "ledger-settings:read", "accounts:read"),
     ("PATCH", "/ledger-settings"): ("ledger-settings:update",),
     **{
         ("GET", f"/reports/{report}{suffix}"): ("reports:read",)
@@ -96,6 +99,15 @@ PERMISSIONS = {
         for suffix in ("", "/export")
     },
     ("POST", "/scanner/flatbed"): ("scanner:use",),
+    ("POST", "/captures"): ("captures:create",),
+    ("GET", "/captures/status"): ("captures:create",),
+    ("GET", "/captures"): ("captures:read",),
+    ("GET", "/captures/{capture_id}"): ("captures:read",),
+    ("GET", "/captures/{capture_id}/document"): ("captures:read",),
+    ("PATCH", "/captures/{capture_id}"): ("captures:review",),
+    ("POST", "/captures/{capture_id}/post"): ("captures:review",),
+    ("POST", "/captures/{capture_id}/merge"): ("captures:review",),
+    ("POST", "/captures/{capture_id}/discard"): ("captures:review",),
     ("POST", "/backup/export"): ("backup:export",),
     ("POST", "/backup/import"): ("backup:import",),
     ("GET", "/users"): ("users:manage",),

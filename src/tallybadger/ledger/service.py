@@ -445,12 +445,27 @@ class ImportBatchPostingContext:
         return self._service.get_entry(entry_id, conn=self._conn)
 
 
+@dataclass(frozen=True)
+class _PreparedDocumentAccrual:
+    """A validated Bill from a document, ready to post: what ``_post_document_accrual`` writes."""
+
+    party_name: str
+    summary_clean: str
+    plan_payload: AccrualPlanCreate
+    preview: list
+
+
 class LedgerService(ActsAs):
     def __init__(
         self,
         connection_factory: Callable[[], AbstractContextManager] = get_connection,
     ) -> None:
         self._connection_factory = connection_factory
+
+    @property
+    def connection_factory(self) -> Callable[[], AbstractContextManager]:
+        """Opens the connections this service works on (acting as its Actor, when bound to one)."""
+        return self._connection_factory
 
     def list_accounts(self) -> list[AccountOut]:
         with self._connection_factory() as conn:
@@ -6888,6 +6903,29 @@ class LedgerService(ActsAs):
         *,
         scan_backend: ScanBackend | None = None,
     ) -> AccrualPlanScanResult:
+        prepared = self._prepare_document_accrual(payload)
+        jpeg_bytes = self.scan_flatbed_jpeg(scan_backend=scan_backend)
+        return self._post_document_accrual(
+            payload, prepared, document=jpeg_bytes, mime="image/jpeg", extension="jpg",
+        )
+
+    def create_accrual_plan_from_document(
+        self,
+        payload: AccrualPlanScanCreate,
+        *,
+        document: bytes,
+        mime: str,
+        extension: str,
+    ) -> AccrualPlanScanResult:
+        """Post a Bill from a supplied document: the scan-a-bill result without driving the scanner (#364)."""
+        prepared = self._prepare_document_accrual(payload)
+        return self._post_document_accrual(
+            payload, prepared, document=document, mime=mime, extension=extension,
+        )
+
+    def _prepare_document_accrual(
+        self, payload: AccrualPlanScanCreate,
+    ) -> _PreparedDocumentAccrual:
         summary_clean = payload.summary.strip()
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -6934,11 +6972,24 @@ class LedgerService(ActsAs):
                 f"bill_date={payload.bill_date} scheduled entry_date={preview[0].entry_date}"
             )
 
-        jpeg_bytes = self.scan_flatbed_jpeg(scan_backend=scan_backend)
+        return _PreparedDocumentAccrual(party_name, summary_clean, plan_payload, preview)
+
+    def _post_document_accrual(
+        self,
+        payload: AccrualPlanScanCreate,
+        prepared: _PreparedDocumentAccrual,
+        *,
+        document: bytes,
+        mime: str,
+        extension: str,
+    ) -> AccrualPlanScanResult:
+        party_name, summary_clean = prepared.party_name, prepared.summary_clean
+        plan_payload, preview = prepared.plan_payload, prepared.preview
         filename = build_accrual_scan_filename(
             entry_date=payload.bill_date,
             party_name=party_name,
             summary=summary_clean,
+            extension=extension,
         )
         ext_ref = payload.external_reference.strip() if payload.external_reference else None
         if ext_ref == "":
@@ -7018,10 +7069,10 @@ class LedgerService(ActsAs):
                         attachment = self._insert_journal_entry_attachment_row(
                             cur,
                             entry_id=entry_id,
-                            file_bytes=jpeg_bytes,
+                            file_bytes=document,
                             summary_clean=summary_clean,
                             ext_ref=ext_ref,
-                            mime="image/jpeg",
+                            mime=mime,
                             original_name=filename,
                         )
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:

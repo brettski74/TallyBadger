@@ -15,7 +15,14 @@ export type ApiKey = {
 };
 
 /** A just-created key: the only time the server returns its secret. */
-export type CreatedApiKey = ApiKey & { secret: string };
+export type CreatedApiKey = ApiKey & {
+  secret: string;
+  /** Lowercase hex SHA-256 of the certificate the Instance serves; null when it serves none (proxy, dev). */
+  public_key_sha256: string | null;
+};
+
+/** What a phone needs and no more: upload Captures and read the pickers' Accounts and Parties. */
+export const PHONE_PRESET = ["captures:create", "accounts:read", "parties:read"];
 
 async function jsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) throw new ApiHttpError(response.status, await readApiErrorMessage(response));

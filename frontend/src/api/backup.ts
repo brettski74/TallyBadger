@@ -2,7 +2,7 @@ import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { ApiHttpError, readApiErrorMessage } from "./errors";
 
-/** `complete` is `data` plus Users, Roles, API keys and Security settings (format 2.2.0). */
+/** `complete` is `data` plus Users, Roles, API keys and Security settings (format 2.3.0). */
 export type BackupExportType = "complete" | "data" | "configuration" | "financial";
 
 /** How to handle conflicts for this restore only (sent on import; never part of the archive). */

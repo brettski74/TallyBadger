@@ -22,7 +22,7 @@ READS = [
     "accounts:read", "parties:read", "journal-entries:read", "attachments:read", "accrual-plans:read",
     "obligations:read", "cheques:read", "import-batches:read", "import-templates:read",
     "cel-rule-sets:read", "filter-presets:read", "ledger-settings:read", "reports:read",
-    "security-settings:read",
+    "captures:read", "security-settings:read",
 ]
 EVERYTHING = [
     "accounts:read", "accounts:create", "accounts:update",
@@ -41,6 +41,7 @@ EVERYTHING = [
     "ledger-settings:read", "ledger-settings:update",
     "reports:read",
     "scanner:use",
+    "captures:create", "captures:read", "captures:review",
     "backup:export", "backup:import",
     "users:manage",
     "roles:manage",
