@@ -153,6 +153,40 @@ class LoanReconciliationCreate(BaseModel):
     """Absorbs any difference; omitted, the Loan's interest expense account."""
 
 
+RenewAccount = Literal["reuse", "new"]
+
+
+class LoanRenew(BaseModel):
+    """``POST /loans/{id}/renew`` (#387): the lender's balance at maturity and what changes.
+
+    Omitted fields are filled in from the maturing Loan: name, lender, interest account,
+    remaining amortization, payment frequency (and second day), compounding, payment-change
+    policy and grace period. ``account`` defaults to ``reuse`` for the same lender and ``new``
+    for a different one.
+    """
+
+    lender_balance: Decimal = Field(gt=Decimal("0"), max_digits=18, decimal_places=2)
+    """The lender's balance at the maturity date: the closing Loan reconciliation's, and the Renewal's opening."""
+    adjustment_account_id: int | None = Field(default=None, gt=0)
+    """Absorbs the closing reconciliation's difference; omitted, the interest expense account."""
+    annual_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
+    maturity_date: date
+    payment: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+    first_payment_date: date
+    account: RenewAccount | None = None
+    new_account_name: str | None = Field(default=None, min_length=1, max_length=120)
+    """The new liability account's name (``account: new``); omitted, the old one's with the maturity date."""
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    lender_party_id: int | None = Field(default=None, gt=0)
+    interest_account_id: int | None = Field(default=None, gt=0)
+    amortization_months: int | None = Field(default=None, gt=0, le=1200)
+    compounding: Compounding | None = None
+    payment_frequency: PaymentFrequency | None = None
+    second_payment_day: int | None = Field(default=None, ge=1, le=31)
+    rate_change_policy: RateChangePolicy | None = None
+    grace_days: int | None = Field(default=None, ge=0, le=60)
+
+
 class LoanReconciliationOut(Audited):
     id: int
     reconciled_on: date
@@ -190,6 +224,10 @@ class LoanOut(Audited):
     rate_change_policy: RateChangePolicy
     grace_days: int
     predecessor_loan_id: int | None
+    predecessor_loan_name: str | None = None
+    renewal_loan_id: int | None = None
+    """The Loan that renewed this one (#387), if any."""
+    renewal_loan_name: str | None = None
     payout_date: date | None
     current_rate: Decimal | None
     current_payment: Decimal | None

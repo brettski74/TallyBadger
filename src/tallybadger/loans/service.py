@@ -16,9 +16,10 @@ from typing import Any, Self
 
 from psycopg import errors
 from psycopg.rows import dict_row
+from pydantic import ValidationError
 
 from tallybadger.audit import ActsAs, audit_columns_sql
-from tallybadger.ledger.models import JournalEntryWrite, JournalLineIn
+from tallybadger.ledger.models import AccountCreate, JournalEntryWrite, JournalLineIn
 from tallybadger.ledger.service import (
     LedgerConflictError,
     LedgerNotFoundError,
@@ -37,7 +38,7 @@ from tallybadger.loans.calc import (
 )
 from tallybadger.loans.models import (
     ActualRowOut, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationCreate,
-    LoanReconciliationOut, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
+    LoanReconciliationOut, LoanRenew, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
 )
 
 # Advisory-lock key base: one lock per Loan for operations that post or recompute (#381 on).
@@ -58,7 +59,8 @@ class LoanOpeningDifferenceError(LedgerValidationError):
 def _status_sql(today_param: str = "%(today)s") -> str:
     return f"""
         CASE WHEN l.payout_date IS NOT NULL THEN 'paid_out'
-             WHEN l.maturity_date < {today_param} THEN 'matured'
+             WHEN l.maturity_date < {today_param}
+               OR EXISTS (SELECT 1 FROM loans rn WHERE rn.predecessor_loan_id = l.id) THEN 'matured'
              ELSE 'active' END
     """
 
@@ -70,7 +72,8 @@ _LOAN_SELECT = f"""
            l.start_date, l.advance_date, l.original_principal, l.interest_adjustment_date,
            l.interest_adjustment_mode, l.maturity_date, l.amortization_months, l.compounding,
            l.payment_frequency, l.first_payment_date, l.second_payment_day, l.rate_change_policy,
-           l.grace_days, l.predecessor_loan_id, l.payout_date, {audit_columns_sql("l")},
+           l.grace_days, l.predecessor_loan_id, pl.name AS predecessor_loan_name,
+           rn.id AS renewal_loan_id, rn.name AS renewal_loan_name, l.payout_date, {audit_columns_sql("l")},
            {_status_sql()} AS status,
            (SELECT c.annual_rate FROM loan_changes c
              WHERE c.loan_id = l.id AND c.annual_rate IS NOT NULL
@@ -89,6 +92,8 @@ _LOAN_SELECT = f"""
     JOIN parties p ON p.id = l.lender_party_id
     JOIN accounts la ON la.id = l.liability_account_id
     JOIN accounts ia ON ia.id = l.interest_account_id
+    LEFT JOIN loans pl ON pl.id = l.predecessor_loan_id
+    LEFT JOIN loans rn ON rn.predecessor_loan_id = l.id
 """
 
 
@@ -284,14 +289,8 @@ class LoanService(ActsAs):
         from the opening balance, ``adjustment_account_id`` must name the account that absorbs it
         (the opening reconciliation's adjustment entry); otherwise ``LoanOpeningDifferenceError``.
         """
-        payment = payload.payment
-        if payment is None:
-            payment = standard_payment(
-                payload.opening_balance, payload.annual_rate, payload.compounding,
-                payload.payment_frequency, payload.amortization_months,
-            )
         with self._transaction() as tx:
-            loan_id = tx._insert_loan(payload, payment)
+            loan_id = tx._insert_loan(payload)
         return self.get(loan_id)
 
     @contextmanager
@@ -301,7 +300,21 @@ class LoanService(ActsAs):
             with conn.transaction():
                 yield self.on_connection(conn)
 
-    def _insert_loan(self, payload: LoanCreate, payment: Decimal) -> int:
+    def _insert_loan(
+        self, payload: LoanCreate, *, predecessor_loan_id: int | None = None, transfer_from: int | None = None,
+    ) -> int:
+        """Insert the Loan, its opening change and its opening reconciliation; returns its id.
+
+        ``transfer_from`` (Renew onto a new account, #387) names the maturing Loan's account:
+        the opening balance moves from it in a ``balance_transfer`` the new Loan owns, dated the
+        start date, before the opening balance is checked.
+        """
+        payment = payload.payment
+        if payment is None:
+            payment = standard_payment(
+                payload.opening_balance, payload.annual_rate, payload.compounding,
+                payload.payment_frequency, payload.amortization_months,
+            )
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 self._check_parties_and_accounts(cur, payload)
@@ -315,8 +328,8 @@ class LoanService(ActsAs):
                           advance_date, original_principal, interest_adjustment_date,
                           interest_adjustment_mode, maturity_date, amortization_months, compounding,
                           payment_frequency, first_payment_date, second_payment_day,
-                          rate_change_policy, grace_days
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                          rate_change_policy, grace_days, predecessor_loan_id
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING id
                         """,
                         (
@@ -326,7 +339,7 @@ class LoanService(ActsAs):
                             payload.interest_adjustment_mode, payload.maturity_date,
                             payload.amortization_months, payload.compounding, payload.payment_frequency,
                             payload.first_payment_date, payload.second_payment_day,
-                            payload.rate_change_policy, payload.grace_days,
+                            payload.rate_change_policy, payload.grace_days, predecessor_loan_id,
                         ),
                     )
                 except errors.ExclusionViolation as exc:
@@ -340,6 +353,17 @@ class LoanService(ActsAs):
                     "INSERT INTO loan_changes (loan_id, effective_date, annual_rate, payment) VALUES (%s, %s, %s, %s)",
                     (loan_id, payload.start_date, payload.annual_rate, payment),
                 )
+        if transfer_from is not None:
+            self._ledger.create_loan_entry(JournalEntryWrite(
+                entry_date=payload.start_date,
+                summary=f"Balance transfer: {payload.name}"[:200],
+                lines=[
+                    JournalLineIn(account_id=transfer_from, amount=payload.opening_balance),
+                    JournalLineIn(account_id=payload.liability_account_id, amount=-payload.opening_balance),
+                ],
+            ), loan_id=loan_id, kind="balance_transfer")
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
                 account_balance = self._balance_owed(cur, payload.liability_account_id, payload.start_date)
         adjustment = payload.opening_balance - account_balance
         entry_id = None
@@ -549,6 +573,14 @@ class LoanService(ActsAs):
                         raise LedgerConflictError(
                             f'the opening Loan reconciliation of Loan "{loan["name"]}" can\'t be removed'
                         )
+                    if target is rows[-1] and loan["end_date"] == target["reconciled_on"]:
+                        cur.execute("SELECT name FROM loans WHERE predecessor_loan_id = %s", (loan_id,))
+                        renewal = cur.fetchone()
+                        if renewal is not None:
+                            raise LedgerConflictError(
+                                f'the closing Loan reconciliation of Loan "{loan["name"]}" on '
+                                f'{target["reconciled_on"]} can\'t be removed: Loan "{renewal["name"]}" renewed it'
+                            )
                     if target is not rows[-1]:
                         raise LedgerConflictError(
                             f'only the latest Loan reconciliation of Loan "{loan["name"]}" '
@@ -558,6 +590,77 @@ class LoanService(ActsAs):
                     if target["adjustment_entry_id"] is not None:
                         cur.execute("DELETE FROM journal_entries WHERE id = %s", (target["adjustment_entry_id"],))
             tx.recompute_charges(loan_id, after=target["reconciled_on"])
+
+    # --- Renew (#387) -------------------------------------------------------------------------
+
+    def renew(self, loan_id: int, payload: LoanRenew) -> LoanOut:
+        """Close a matured Loan at the lender's balance and open its Renewal; returns the Renewal.
+
+        In one transaction under the maturing Loan's lock: record the closing Loan reconciliation
+        dated its maturity date (``record_reconciliation``), then create the Renewal starting on
+        that date (so it covers the days after it) at the lender's balance, filled in from the
+        maturing Loan. ``reuse`` keeps the liability account; ``new`` creates one and moves the
+        balance to it in a ``balance_transfer`` the Renewal owns, leaving the old account at zero.
+        """
+        with self._transaction() as tx:
+            tx._lock(loan_id)
+            old = tx._select(loan_id=loan_id)
+            if not old:
+                raise LedgerNotFoundError(f"loan {loan_id} not found")
+            old = old[0]
+            if old.payout_date is not None:
+                raise LedgerConflictError(f'Loan "{old.name}" was paid out on {old.payout_date}: it can\'t be renewed')
+            if old.renewal_loan_id is not None:
+                raise LedgerConflictError(f'Loan "{old.name}" is already renewed by Loan "{old.renewal_loan_name}"')
+            if old.maturity_date > self._today():
+                raise LedgerValidationError(
+                    f'Loan "{old.name}" matures on {old.maturity_date}: it can\'t be renewed before then'
+                )
+            tx.record_reconciliation(
+                loan_id, reconciled_on=old.maturity_date, lender_balance=payload.lender_balance,
+                adjustment_account_id=payload.adjustment_account_id,
+            )
+            lender_party_id = payload.lender_party_id or old.lender_party_id
+            account = payload.account or ("reuse" if lender_party_id == old.lender_party_id else "new")
+            liability_account_id = old.liability_account_id
+            if account == "new":
+                name = payload.new_account_name or f"{old.liability_account_name} from {old.maturity_date}"
+                liability_account_id = tx._ledger.create_account(
+                    AccountCreate(name=name[:120], type="liability"),
+                ).id
+            frequency = payload.payment_frequency or old.payment_frequency
+            second_day = payload.second_payment_day
+            if second_day is None and frequency == "semi_monthly" == old.payment_frequency:
+                second_day = old.second_payment_day
+            try:
+                renewal = LoanCreate(
+                    name=payload.name or old.name,
+                    lender_party_id=lender_party_id,
+                    liability_account_id=liability_account_id,
+                    interest_account_id=payload.interest_account_id or old.interest_account_id,
+                    start_date=old.maturity_date,
+                    maturity_date=payload.maturity_date,
+                    amortization_months=payload.amortization_months or max(
+                        1, old.amortization_months - _whole_months(old.start_date, old.maturity_date),
+                    ),
+                    compounding=payload.compounding or old.compounding,
+                    payment_frequency=frequency,
+                    first_payment_date=payload.first_payment_date,
+                    second_payment_day=second_day,
+                    opening_balance=payload.lender_balance,
+                    annual_rate=payload.annual_rate,
+                    payment=payload.payment,
+                    rate_change_policy=payload.rate_change_policy or old.rate_change_policy,
+                    grace_days=payload.grace_days if payload.grace_days is not None else old.grace_days,
+                )
+            except ValidationError as exc:
+                problems = "; ".join(error["msg"].removeprefix("Value error, ") for error in exc.errors())
+                raise LedgerValidationError(f'Renewal of Loan "{old.name}": {problems}') from exc
+            renewal_id = tx._insert_loan(
+                renewal, predecessor_loan_id=loan_id,
+                transfer_from=old.liability_account_id if account == "new" else None,
+            )
+        return self.get(renewal_id)
 
     # --- Interest charges (#381) ---------------------------------------------------------------
 
@@ -733,6 +836,11 @@ class LoanService(ActsAs):
         if loan["reconciled_on"] is None:
             loan["reconciled_on"] = loan["start_date"]
         return loan
+
+
+def _whole_months(start: date, end: date) -> int:
+    """Whole calendar months from ``start`` to ``end``."""
+    return (end.year - start.year) * 12 + end.month - start.month - (end.day < start.day)
 
 
 def _calc_terms(loan: dict) -> LoanTerms:

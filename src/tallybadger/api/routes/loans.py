@@ -1,5 +1,5 @@
 """Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382);
-Loan reconciliations (#383); the schedule view and its CSV (#384)."""
+Loan reconciliations (#383); Renew (#387); the schedule view and its CSV (#384)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from tallybadger.loans.models import (
     LoanOut,
     LoanPreviewOut,
     LoanReconciliationCreate,
+    LoanRenew,
     LoanScheduleOut,
     LoanStatus,
     LoanTermsIn,
@@ -95,6 +96,16 @@ def remove_loan_reconciliation(
     with _http_errors():
         service.remove_reconciliation(loan_id, reconciliation_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/loans/{loan_id}/renew", dependencies=needs("loans:manage"), response_model=LoanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def renew_loan(loan_id: int, payload: LoanRenew, service: LoanService = Depends(get_loan_service)) -> LoanOut:
+    """Close the matured Loan at the lender's balance and create its Renewal (#387); returns the Renewal."""
+    with _http_errors():
+        return service.renew(loan_id, payload)
 
 
 @router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)
