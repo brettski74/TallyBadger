@@ -11,7 +11,7 @@ import javax.net.ssl.X509TrustManager
 
 /** The server presented a public key other than the one the phone paired with. */
 class PinMismatchException(val presented: String) :
-    CertificateException("Server certificate $presented is not the pinned public key")
+    CertificateException("Server public key hash $presented is not the pinned public key hash")
 
 /**
  * Trusts exactly one public key: the leaf whose SubjectPublicKeyInfo SHA-256 was paired, so a renewal that
@@ -23,7 +23,7 @@ class PinnedTrustManager(pinnedSha256: String) : X509TrustManager {
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         val leaf = chain?.firstOrNull() ?: throw CertificateException("Server presented no certificate")
-        val presented = fingerprint(leaf)
+        val presented = publicKeyHash(leaf)
         if (presented != pinned) throw PinMismatchException(presented)
     }
 
@@ -33,7 +33,7 @@ class PinnedTrustManager(pinnedSha256: String) : X509TrustManager {
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 
     companion object {
-        fun fingerprint(cert: X509Certificate): String =
+        fun publicKeyHash(cert: X509Certificate): String =
             MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded).joinToString("") { "%02x".format(it) }
     }
 }

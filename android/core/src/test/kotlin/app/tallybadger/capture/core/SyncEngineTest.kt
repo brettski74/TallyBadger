@@ -163,7 +163,7 @@ class SyncEngineTest {
     @Test
     fun `a changed certificate is reported and nothing is sent`() {
         store.add(draft("c1", t0))
-        val wrongPin = TestInstance.fingerprintOf(TestInstance.selfSigned())
+        val wrongPin = TestInstance.publicKeyHashOf(TestInstance.selfSigned())
         val report = SyncEngine(InstanceClient(instance.pairing(pinned = wrongPin)), store, clock, compressor).sync()
         assertEquals(SyncOutcome.Failed(ApiError.CertificateChanged), report.outcome)
         assertEquals(0, instance.server.requestCount)
@@ -232,6 +232,26 @@ class SyncEngineTest {
         assertEquals(CaptureStatus.POSTED, store.row("done").status)
         val statusCall = paths().single { it.startsWith("/captures/status") }
         assertEquals("/captures/status?client_ids=review", statusCall)
+    }
+
+    @Test
+    fun `a background run refreshes statuses hourly while uploaded captures are in review`() {
+        store.add(draft("review", t0))
+        serve(uploadStatus = "pending_review")
+        engine.sync()
+        paths()
+        serve(statuses = { ids -> "[" + ids.joinToString(",") { """{"client_id":"$it","status":"posted","review_reasons":[]}""" } + "]" })
+
+        clock.advance(Duration.ofMinutes(30))
+        assertEquals(SyncOutcome.Idle, engine.sync().outcome)
+        assertEquals(CaptureStatus.PENDING_REVIEW, store.row("review").status)
+
+        clock.advance(Duration.ofMinutes(31))
+        assertEquals(SyncOutcome.Reached, engine.sync().outcome)
+        assertEquals(CaptureStatus.POSTED, store.row("review").status)
+        // Nothing left in review: the next background run has nothing to do.
+        clock.advance(Duration.ofHours(2))
+        assertEquals(SyncOutcome.Idle, engine.sync().outcome)
     }
 
     @Test

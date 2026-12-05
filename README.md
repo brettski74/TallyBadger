@@ -542,7 +542,7 @@ Add four repository secrets (**Settings → Secrets and variables → Actions**)
 | `CAPTURE_APP_KEY_ALIAS` | The key alias (`capture` above) |
 | `CAPTURE_APP_KEY_PASSWORD` | The key password |
 
-Without the secrets (local builds, PRs, or a Release run before they are set) the app is signed with the **debug key** and the Release workflow prints a warning. Debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other. Don't cut a Release without the secrets once phones are using the owner's key.
+The **Release workflow fails** before building when any of these secrets is missing, so a debug-signed app never ships. Local builds and CI (PRs and pushes) have no secrets and sign with the **debug key**; debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other.
 
 **Building locally.** You need JDK 17 and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `android/local.properties`):
 

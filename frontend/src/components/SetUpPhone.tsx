@@ -1,14 +1,11 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { PHONE_PRESET, createApiKey, type CreatedApiKey } from "../api/apiKeys";
+import { errorText } from "../api/errors";
 import { captureAppApkUrl, getCaptureAppVersion, type CaptureAppVersion } from "../api/captureApp";
 import { CreatedApiKeyNotice, QrImage } from "./CreatedApiKeyNotice";
 
 const DEFAULT_KEY_NAME = "Phone (Capture app)";
-
-function errorText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 interface Props {
   /** Start folded away (the owner has already onboarded a phone); the person can still open it. */

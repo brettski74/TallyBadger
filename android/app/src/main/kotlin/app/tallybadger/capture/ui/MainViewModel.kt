@@ -8,15 +8,22 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.tallybadger.capture.BuildConfig
 import app.tallybadger.capture.CaptureApp
+import app.tallybadger.capture.core.ApiError
 import app.tallybadger.capture.core.ReferenceCache
 import app.tallybadger.capture.core.SyncOutcome
 import app.tallybadger.capture.core.SyncState
 import app.tallybadger.capture.data.CaptureEntity
+import app.tallybadger.capture.data.PdfRenderCompressor
 import app.tallybadger.capture.data.StateCodec
 import app.tallybadger.capture.logic.AppUpdate
+import app.tallybadger.capture.logic.ApkPolicy
 import app.tallybadger.capture.logic.AppVersion
+import app.tallybadger.capture.logic.DownloadPlan
 import app.tallybadger.capture.logic.FailureText
 import app.tallybadger.capture.logic.CaptureForm
+import app.tallybadger.capture.logic.DocumentFit
+import app.tallybadger.capture.logic.FitResult
+import app.tallybadger.capture.logic.FormField
 import app.tallybadger.capture.logic.FormResult
 import app.tallybadger.capture.logic.Paired
 import app.tallybadger.capture.logic.PairOutcome
@@ -125,7 +132,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         editor?.let {
             it.pdf = pdf
             it.pageCount = pageCount
-            it.errors = it.errors - app.tallybadger.capture.logic.FormField.DOCUMENT
+            it.errors = it.errors - FormField.DOCUMENT
         }
     }
 
@@ -134,7 +141,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when (val result = CaptureForm.validate(model.toInput(), model.clientId, model.capturedAt)) {
             is FormResult.Invalid -> model.errors = result.errors
             is FormResult.Valid -> viewModelScope.launch(Dispatchers.IO) {
-                store.save(result.draft, model.pdf)
+                var pdf = model.pdf
+                if (pdf != null) {
+                    val compressor = PdfRenderCompressor(getApplication<Application>().cacheDir)
+                    when (val fit = DocumentFit.check(pdf, cache.value?.uploadLimitBytes, compressor)) {
+                        is FitResult.Fits -> pdf = fit.pdf
+                        is FitResult.TooLarge -> {
+                            model.errors = mapOf(FormField.DOCUMENT to fit.message)
+                            return@launch
+                        }
+                    }
+                }
+                store.save(result.draft, pdf)
                 editor = null
                 if (paired.value != null) SyncScheduler.syncSoon(getApplication())
             }
@@ -145,21 +163,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { store.delete(clientId) }
     }
 
+    /** An unpaired download waiting for the owner to confirm its host. */
+    val pendingDownload = MutableStateFlow<DownloadPlan.NeedsConfirmation?>(null)
+
+    fun cancelDownload() {
+        pendingDownload.value = null
+    }
+
+    fun confirmDownload() {
+        val pending = pendingDownload.value ?: return
+        pendingDownload.value = null
+        updateApp(pending.url, confirmed = true)
+    }
+
     /** Update app: from the paired Instance when [url] is null, or from a scanned download link. */
-    fun updateApp(url: String?) = launchBusy("Downloading the app...") {
+    fun updateApp(url: String?, confirmed: Boolean = false) = launchBusy("Downloading the app...") {
         val pairing = paired.value?.pairing
         val source = url ?: pairing?.let(AppUpdate::apkUrl)
         if (source == null) {
             message.value = "Scan the download code, or pair first."
             return@launchBusy
         }
-        when (val result = container.installer.download(source, pairing)) {
-            is DownloadResult.Failed -> {
-                message.value = result.message
-                if (result.openInBrowser) container.installer.openInBrowser(source)
-            }
-            is DownloadResult.Ready -> if (!container.installer.install(result.apk)) {
-                message.value = "Allow this app to install updates, then tap Update app again."
+        when (val plan = ApkPolicy.plan(source, pairing, confirmed)) {
+            is DownloadPlan.NeedsConfirmation -> pendingDownload.value = plan
+            else -> when (val result = container.installer.download(plan, pairing?.sha256)) {
+                DownloadResult.CertificateChanged -> {
+                    val state = store.loadSyncState()
+                    store.saveSyncState(state.copy(lastFailure = ApiError.CertificateChanged))
+                    message.value = FailureText.of(ApiError.CertificateChanged)
+                }
+                is DownloadResult.Failed -> {
+                    message.value = result.message
+                    if (result.openInBrowser) container.installer.openInBrowser(source)
+                }
+                is DownloadResult.Ready -> if (!container.installer.install(result.apk)) {
+                    message.value = "Allow this app to install updates, then tap Update app again."
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { messageFromErrorBody } from "./errors";
+import { errorText, messageFromErrorBody } from "./errors";
 
 describe("messageFromErrorBody", () => {
   it("reads string detail", () => {
@@ -50,5 +50,13 @@ describe("messageFromErrorBody", () => {
   it("returns null for unknown shapes", () => {
     expect(messageFromErrorBody(null)).toBeNull();
     expect(messageFromErrorBody({})).toBeNull();
+  });
+});
+
+describe("errorText", () => {
+  it("uses an Error's message and falls back for anything else", () => {
+    expect(errorText(new Error("boom"), "fallback")).toBe("boom");
+    expect(errorText("boom", "fallback")).toBe("fallback");
+    expect(errorText(undefined, "fallback")).toBe("fallback");
   });
 });

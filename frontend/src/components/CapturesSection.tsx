@@ -16,6 +16,7 @@ import {
   postCapture,
   updateCapture,
 } from "../api/captures";
+import { errorText } from "../api/errors";
 import { Party, createParty } from "../api/parties";
 import { useCan } from "../auth/permissions";
 import { useFormSaveRevertShortcuts } from "../hooks/useFormSaveRevertShortcuts";
@@ -76,10 +77,6 @@ function toUpdate(f: Form): CaptureUpdateInput {
 
 const PENDING_LIMIT = 500;
 const RECENT_LIMIT = 50;
-
-function errorText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 function uploader(c: CaptureOut): string {
   return c.uploaded_via ? `${c.uploaded_by} via ${c.uploaded_via}` : c.uploaded_by;

@@ -32,7 +32,7 @@ class KeystorePairingStorage(context: Context) : PairingStorage {
         }
         val kind = runCatching { InstanceKind.valueOf(prefs.getString(KIND, "OTHER")!!) }.getOrDefault(InstanceKind.OTHER)
         return Paired(
-            Pairing(prefs.getInt("v", Pairing.SUPPORTED_VERSION), url, key, sha),
+            Pairing(prefs.getInt(VERSION, Pairing.SUPPORTED_VERSION), url, key, sha),
             InstanceInfo(prefs.getString(NAME, "TallyBadger")!!, kind, prefs.getString(RELEASE, "")!!),
         )
     }
@@ -40,7 +40,7 @@ class KeystorePairingStorage(context: Context) : PairingStorage {
     override fun save(paired: Paired) {
         val (iv, cipherText) = encrypt(paired.pairing.key)
         prefs.edit()
-            .putInt("v", paired.pairing.version).putString(URL, paired.pairing.url).putString(SHA, paired.pairing.sha256)
+            .putInt(VERSION, paired.pairing.version).putString(URL, paired.pairing.url).putString(SHA, paired.pairing.sha256)
             .putString(KEY_IV, iv).putString(KEY_CIPHER, cipherText)
             .putString(NAME, paired.info.name).putString(KIND, paired.info.kind.name)
             .putString(RELEASE, paired.info.release)
@@ -83,6 +83,7 @@ class KeystorePairingStorage(context: Context) : PairingStorage {
         const val PROVIDER = "AndroidKeyStore"
         const val ALIAS = "tallybadger-pairing-key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val VERSION = "v"
         const val URL = "url"
         const val SHA = "sha256"
         const val KEY_IV = "key_iv"

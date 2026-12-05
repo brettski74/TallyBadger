@@ -71,8 +71,8 @@ class InstanceClientTest {
     @Test
     fun `rejects a certificate whose key does not match the pinned public key`() {
         TestInstance().use { instance ->
-            val otherFingerprint = TestInstance.fingerprintOf(TestInstance.selfSigned())
-            val result = InstanceClient(instance.pairing(pinned = otherFingerprint)).health()
+            val otherPublicKeyHash = TestInstance.publicKeyHashOf(TestInstance.selfSigned())
+            val result = InstanceClient(instance.pairing(pinned = otherPublicKeyHash)).health()
             assertEquals(ApiResult.Failure(ApiError.CertificateChanged), result)
             assertEquals(0, instance.server.requestCount)
         }
@@ -92,7 +92,7 @@ class InstanceClientTest {
         assertTrue(original.certificate.encoded.toList() != renewed.certificate.encoded.toList())
         TestInstance(renewed).use { instance ->
             instance.server.enqueue(json("""{"status":"ok","instance_name":"Home","instance_kind":"prod","release":"r1"}"""))
-            val result = InstanceClient(instance.pairing(pinned = TestInstance.fingerprintOf(original))).health()
+            val result = InstanceClient(instance.pairing(pinned = TestInstance.publicKeyHashOf(original))).health()
             assertIs<ApiResult.Success<InstanceInfo>>(result)
         }
     }
@@ -100,7 +100,7 @@ class InstanceClientTest {
     @Test
     fun `a certificate with a different key is reported as certificate changed`() {
         TestInstance().use { instance ->
-            val result = InstanceClient(instance.pairing(pinned = TestInstance.fingerprintOf(TestInstance.selfSigned()))).health()
+            val result = InstanceClient(instance.pairing(pinned = TestInstance.publicKeyHashOf(TestInstance.selfSigned()))).health()
             assertEquals(ApiResult.Failure(ApiError.CertificateChanged), result)
         }
     }
@@ -116,10 +116,10 @@ class InstanceClientTest {
         try {
             server.enqueue(json("""{"status":"ok","instance_name":"Home","instance_kind":"uat","release":"r1"}"""))
             val url = server.url("/").toString().trimEnd('/')
-            val wrongPin = TestInstance.fingerprintOf(root) // valid CA, but not the leaf key
+            val wrongPin = TestInstance.publicKeyHashOf(root) // valid CA, but not the leaf key
             val rejected = InstanceClient(Pairing(2, url, "k", wrongPin)).health()
             assertEquals(ApiResult.Failure(ApiError.CertificateChanged), rejected)
-            val accepted = InstanceClient(Pairing(2, url, "k", TestInstance.fingerprintOf(leaf))).health()
+            val accepted = InstanceClient(Pairing(2, url, "k", TestInstance.publicKeyHashOf(leaf))).health()
             assertIs<ApiResult.Success<InstanceInfo>>(accepted)
             assertEquals(InstanceKind.UAT, accepted.value.kind)
         } finally {

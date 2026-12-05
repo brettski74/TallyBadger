@@ -25,12 +25,8 @@ val appVersionCode: Int = releaseName?.let {
 
 // Release signing: the owner's keystore from the environment (CI secrets); otherwise the debug key.
 fun signingEnv(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
-val keystoreFile: File? = signingEnv("CAPTURE_APP_KEYSTORE_BASE64")?.let { encoded ->
-    layout.buildDirectory.file("signing/release.keystore").get().asFile.also { file ->
-        file.parentFile.mkdirs()
-        file.writeBytes(Base64.getMimeDecoder().decode(encoded))
-    }
-}
+val keystoreBase64: String? = signingEnv("CAPTURE_APP_KEYSTORE_BASE64")
+val keystoreFile: File = layout.buildDirectory.file("signing/release.keystore").get().asFile
 
 android {
     namespace = "app.tallybadger.capture"
@@ -45,7 +41,7 @@ android {
     }
 
     signingConfigs {
-        if (keystoreFile != null) {
+        if (keystoreBase64 != null) {
             create("release") {
                 storeFile = keystoreFile
                 storePassword = signingEnv("CAPTURE_APP_KEYSTORE_PASSWORD")
@@ -109,4 +105,21 @@ tasks.register("writeVersionMetadata") {
     val json = """{"version_name":"$appVersionName","version_code":$appVersionCode}""" + "\n"
     outputs.file(versionMetadata)
     doLast { versionMetadata.get().asFile.also { it.parentFile.mkdirs() }.writeText(json) }
+}
+
+// The keystore is decoded only when a release signing task runs, and removed again once the APK is packaged,
+// so it never sits in the build directory between builds.
+if (keystoreBase64 != null) {
+    val decodeKeystore = tasks.register("decodeReleaseKeystore") {
+        outputs.upToDateWhen { false }
+        doLast {
+            keystoreFile.parentFile.mkdirs()
+            keystoreFile.writeBytes(Base64.getMimeDecoder().decode(keystoreBase64))
+        }
+    }
+    val removeKeystore = tasks.register<Delete>("removeReleaseKeystore") { delete(keystoreFile) }
+    tasks.configureEach {
+        if (name == "validateSigningRelease") dependsOn(decodeKeystore)
+        if (name == "packageRelease") finalizedBy(removeKeystore)
+    }
 }

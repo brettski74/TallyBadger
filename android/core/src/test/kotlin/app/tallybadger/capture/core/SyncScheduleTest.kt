@@ -54,4 +54,15 @@ class SyncScheduleTest {
         val offline = SyncState(lastAttemptAt = now, lastFailure = ApiError.Unreachable("offline"))
         assertEquals(now.plus(Duration.ofHours(1)), SyncSchedule.nextAttempt(now, offline, 2, null))
     }
+
+    @Test
+    fun `uploaded captures still in review keep the hourly refresh going`() {
+        val state = SyncState(lastAttemptAt = now.minus(Duration.ofMinutes(20)))
+        val fresh = cache(Duration.ofHours(1))
+        assertEquals(now.plus(Duration.ofMinutes(40)), SyncSchedule.nextAttempt(now, state, 0, fresh, awaitingStatusCount = 2))
+        assertFalse(SyncSchedule.attemptOnWifiConnect(0, fresh, now, awaitingStatusCount = 2, lastAttemptAt = state.lastAttemptAt))
+        assertTrue(SyncSchedule.attemptOnWifiConnect(0, fresh, now, awaitingStatusCount = 2, lastAttemptAt = now.minus(Duration.ofHours(1))))
+        assertTrue(SyncSchedule.attemptOnWifiConnect(0, fresh, now, awaitingStatusCount = 1, lastAttemptAt = null))
+        assertFalse(SyncSchedule.attemptOnWifiConnect(0, fresh, now, awaitingStatusCount = 0, lastAttemptAt = null))
+    }
 }

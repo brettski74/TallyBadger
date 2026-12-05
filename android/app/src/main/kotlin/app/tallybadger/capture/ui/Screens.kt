@@ -64,6 +64,21 @@ fun AppScreen(vm: MainViewModel, scanQr: ((String) -> Unit) -> Unit, scanDocumen
             vm.dismissMessage()
         }
     }
+    val pending by vm.pendingDownload.collectAsState()
+    pending?.let { download ->
+        AlertDialog(
+            onDismissRequest = vm::cancelDownload,
+            title = { Text("Download the app from ${download.host}?") },
+            text = {
+                Text(
+                    "Only continue if ${download.host} is your own TallyBadger Instance. " +
+                        "The app is checked before it can be installed.",
+                )
+            },
+            confirmButton = { TextButton(onClick = vm::confirmDownload) { Text("Download") } },
+            dismissButton = { TextButton(onClick = vm::cancelDownload) { Text("Cancel") } },
+        )
+    }
     val editor = vm.editor
     BackHandler(enabled = editor != null) { vm.closeEditor() }
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
