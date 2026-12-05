@@ -167,3 +167,47 @@ export async function previewLoan(terms: LoanTermsInput): Promise<LoanPreview> {
 export async function createLoan(input: LoanCreateInput): Promise<Loan> {
   return json(await send("", input));
 }
+
+export type ActualRowKind =
+  | "payment"
+  | "interest_charge"
+  | "reconciliation_adjustment"
+  | "balance_transfer"
+  | "prepayment_penalty"
+  | "other";
+
+/** A journal entry on the Loan's account. `amount` is the change to the balance owed (positive: more owed). */
+export interface ActualRow {
+  date: string;
+  kind: ActualRowKind;
+  entry_id: number;
+  description: string;
+  amount: string;
+  balance: string;
+}
+
+export interface YearInterest {
+  year: number;
+  posted_interest: string;
+  /** Projected rows' interest in the year, plus (in the as-of year) the unposted interest. */
+  projected_interest: string;
+}
+
+/** `GET /loans/{id}/schedule`: actual rows to `as_of` (today, within the Loan), then the projection. */
+export interface LoanSchedule {
+  loan_id: number;
+  as_of: string;
+  actual_rows: ActualRow[];
+  unposted_interest: string;
+  projected_rows: ScheduleRow[];
+  interest_by_year: YearInterest[];
+  balance_at_maturity: string;
+}
+
+export async function getLoanSchedule(id: number): Promise<LoanSchedule> {
+  return json(await apiFetch(`${getApiBase()}/loans/${id}/schedule`));
+}
+
+export function loanScheduleCsvUrl(id: number): string {
+  return `${getApiBase()}/loans/${id}/schedule?format=csv`;
+}

@@ -30,6 +30,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { LoanScheduleView } from "./LoanScheduleView";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -411,6 +412,7 @@ function LoanDialog({ loan, onClose }: { loan: Loan; onClose: () => void }) {
             </div>
           ))}
         </dl>
+        <LoanScheduleView loanId={loan.id} />
       </div>
     </dialog>
   );
