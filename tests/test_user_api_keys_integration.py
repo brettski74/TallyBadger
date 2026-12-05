@@ -236,3 +236,39 @@ def test_a_password_due_users_keys_are_refused_until_the_password_changes(
         assert r.json()["detail"] == "Password change required: choose a new password before continuing."
         api_key_auth.set_password(KEY_TESTER, "brand new horse battery staple")
         assert c.get("/accounts").status_code == 200
+
+
+def test_created_key_reports_the_certificate_fingerprint_for_pairing(
+    signed_in, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from tallybadger import tls
+    from tallybadger.core.config import get_settings
+
+    cert_pem, _ = tls.generate_self_signed(["books.lan"])
+    (tmp_path / "cert.pem").write_bytes(cert_pem)
+    monkeypatch.setenv("TALLYBADGER_TLS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        with signed_in("alice") as c:
+            key = create(c, "phone", ["captures:create"])
+            listed = c.get("/api-keys").json()
+    finally:
+        get_settings.cache_clear()
+    assert key["certificate_sha256"] == tls.leaf_sha256(tmp_path)
+    assert key["certificate_sha256"] is not None
+    assert all("certificate_sha256" not in k and "secret" not in k for k in listed)
+
+
+def test_created_key_has_no_fingerprint_when_the_app_holds_no_certificate(
+    signed_in, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from tallybadger.core.config import get_settings
+
+    monkeypatch.setenv("TALLYBADGER_TLS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        with signed_in("alice") as c:
+            key = create(c, "phone", ["captures:create"])
+    finally:
+        get_settings.cache_clear()
+    assert key["certificate_sha256"] is None

@@ -273,6 +273,19 @@ def describe(tls_dir: Path, *, now: datetime | None = None) -> list[str]:
     return lines
 
 
+def leaf_sha256(tls_dir: Path) -> str | None:
+    """Lowercase hex SHA-256 of the served leaf certificate's DER, or None if there isn't a readable one.
+
+    This is the fingerprint a paired phone pins (#369). Reading the served file keeps it correct
+    after ``tbad install-cert`` without any state of its own.
+    """
+    try:
+        leaf = x509.load_pem_x509_certificates((tls_dir / CERT_NAME).read_bytes())[0]
+    except (OSError, ValueError, IndexError):
+        return None
+    return leaf.fingerprint(hashes.SHA256()).hex()
+
+
 def internal_url(host: str = "127.0.0.1", mode: str | None = None) -> str:
     """URL Compose-network callers use to reach the app container in the given TALLYBADGER_TLS mode."""
     mode = mode or os.environ.get("TALLYBADGER_TLS", "native")
