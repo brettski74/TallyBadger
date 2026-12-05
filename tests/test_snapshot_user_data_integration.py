@@ -365,6 +365,7 @@ def test_legacy_complete_archive_imports_as_data_with_system_audit_defaults(
     data = _export(integration_db_url, "data")
     meta = json.loads(_members(data)["metadata.json"])
     meta.update(format_version="2.1.0", export_type="complete")
+    meta["member_manifest"] = [i for i in meta["member_manifest"] if not i["path"].startswith("captures")]
     legacy = _repack(data, metadata=meta)
     legacy = _with_rows(legacy, "accounts.json", [
         {k: v for k, v in row.items() if k not in AUDIT_COLUMNS}

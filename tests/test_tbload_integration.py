@@ -30,7 +30,7 @@ from tallybadger.backup.snapshot import export_complete_snapshot, snapshot_table
 
 from test_backup_snapshot_integration import (  # noqa: E402
     _expand_archive_to_directory,
-    _repack_snapshot_for_format,
+    _repack_snapshot_as_older_targz,
 )
 from tallybadger.db_migrations import apply_sql_migrations
 from tallybadger.ledger.models import AccountCreate, JournalEntryWrite, JournalLineIn, PartyCreate
@@ -188,7 +188,7 @@ def test_tbload_directory_input_imports_expanded_snapshot(
 ) -> None:
     _seed_minimal_ledger(ledger_service)
     with connect(integration_db_url, row_factory=dict_row) as conn:
-        legacy_zip = _repack_snapshot_for_format(export_complete_snapshot(conn), "1.8.0")
+        legacy_zip = _repack_snapshot_as_older_targz(export_complete_snapshot(conn), "2.0.0")
 
     expanded_dir = tmp_path / "seed"
     expanded_dir.mkdir()
