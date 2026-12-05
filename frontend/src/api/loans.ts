@@ -102,6 +102,10 @@ export interface Loan extends AuditFields {
   rate_change_policy: RateChangePolicy;
   grace_days: number;
   predecessor_loan_id: number | null;
+  predecessor_loan_name: string | null;
+  /** The Loan that renewed this one (#387), if any. */
+  renewal_loan_id: number | null;
+  renewal_loan_name: string | null;
   payout_date: string | null;
   current_rate: string | null;
   current_payment: string | null;
@@ -166,6 +170,26 @@ export async function previewLoan(terms: LoanTermsInput): Promise<LoanPreview> {
 
 export async function createLoan(input: LoanCreateInput): Promise<Loan> {
   return json(await send("", input));
+}
+
+/** `POST /loans/{id}/renew` (#387). Omitted fields are filled in from the maturing Loan. */
+export interface LoanRenewInput {
+  lender_balance: string;
+  annual_rate: string;
+  maturity_date: string;
+  first_payment_date: string;
+  payment?: string;
+  name?: string;
+  lender_party_id?: number;
+  /** Defaults to `reuse` for the same lender, `new` for another. */
+  account?: "reuse" | "new";
+  new_account_name?: string;
+  adjustment_account_id?: number;
+}
+
+/** Close the matured Loan at the lender's balance and create its Renewal; returns the Renewal. */
+export async function renewLoan(id: number, input: LoanRenewInput): Promise<Loan> {
+  return json(await send(`/${id}/renew`, input));
 }
 
 export type ActualRowKind =

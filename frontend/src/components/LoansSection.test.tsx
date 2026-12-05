@@ -29,7 +29,8 @@ function loan(over: Partial<Loan> = {}): Loan {
     original_principal: "100000.00", interest_adjustment_date: null, interest_adjustment_mode: null,
     maturity_date: "2031-01-15", amortization_months: 300, compounding: "semi_annual",
     payment_frequency: "monthly", first_payment_date: "2026-02-15", second_payment_day: null,
-    rate_change_policy: "held", grace_days: 5, predecessor_loan_id: null, payout_date: null,
+    rate_change_policy: "held", grace_days: 5, predecessor_loan_id: null, predecessor_loan_name: null,
+    renewal_loan_id: null, renewal_loan_name: null, payout_date: null,
     current_rate: "6.000000", current_payment: "639.81", current_balance: "98765.43",
     changes: [{ id: 1, effective_date: "2026-01-15", annual_rate: "6.000000", payment: "639.81", ...audit }],
     reconciliations: [{
@@ -85,6 +86,13 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
         loan_id: Number(schedule[1]), as_of: "2026-04-01", actual_rows: [], unposted_interest: "274.91",
         projected_rows: [], interest_by_year: [], balance_at_maturity: "89836.47",
       });
+    }
+    const renewed = url.pathname.match(/\/loans\/(\d+)\/renew$/);
+    if (renewed && method === "POST") {
+      return Response.json(
+        loan({ id: 9, name: body.name, predecessor_loan_id: Number(renewed[1]), predecessor_loan_name: "Oak Ave mortgage" }),
+        { status: 201 },
+      );
     }
     const posted = url.pathname.match(/\/loans\/(\d+)\/interest-charges$/);
     if (posted && method === "POST") {
@@ -153,6 +161,33 @@ describe("Loans register", () => {
     expect(within(principal).getByText("100,000.00")).toBeInTheDocument();
     expect(await within(dialog).findByRole("table", { name: "Loan schedule" })).toBeInTheDocument();
     expect(within(dialog).getByText(/Balance at maturity/)).toHaveTextContent("89,836.47");
+  });
+
+  it("links a Renewal and its predecessor both ways", async () => {
+    const renewal = loan({ id: 3, name: "Oak Ave mortgage 2024", predecessor_loan_id: 2, predecessor_loan_name: "Oak Ave mortgage" });
+    const oak = { ...matured, renewal_loan_id: 3, renewal_loan_name: "Oak Ave mortgage 2024" };
+    mockApi({ loans: [renewal, oak] });
+    show(VIEWER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Oak Ave mortgage 2024" }));
+    let dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage 2024" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Oak Ave mortgage" }));
+    dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage" });
+    expect(within(dialog).getByText("Renewed by")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Oak Ave mortgage 2024" }));
+    expect(await screen.findByRole("dialog", { name: "Oak Ave mortgage 2024" })).toBeInTheDocument();
+  });
+
+  it("renews a matured Loan from its detail view and shows the Renewal", async () => {
+    const calls = mockApi();
+    show(BOOKKEEPER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Oak Ave mortgage" }));
+    const dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Renew…" }));
+    await userEvent.clear(within(dialog).getByLabelText("Name"));
+    await userEvent.type(within(dialog).getByLabelText("Name"), "Oak Ave mortgage 2024");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Renew" }));
+    expect(await screen.findByRole("dialog", { name: "Oak Ave mortgage 2024" })).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/loans/2/renew"))).toBe(true);
   });
 
   it("records a Loan reconciliation from the detail view and refreshes the register", async () => {

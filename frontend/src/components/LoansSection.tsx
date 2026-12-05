@@ -31,6 +31,7 @@ import {
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
+import { LoanRenewSection } from "./LoanRenewSection";
 import { LoanScheduleView } from "./LoanScheduleView";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
@@ -223,12 +224,12 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
     );
   }, [openLoanId, onOpenLoanHandled]);
 
-  async function openView(l: Loan) {
+  async function openView(id: number, name: string | null) {
     setViewError(null);
     try {
-      setViewing(await getLoan(l.id));
+      setViewing(await getLoan(id));
     } catch (err) {
-      setViewError(errorText(err, `Could not open Loan "${l.name}"`));
+      setViewError(errorText(err, name ? `Could not open Loan "${name}"` : `Could not open Loan #${id}`));
     }
   }
 
@@ -322,7 +323,7 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
                     <TableRowIconButton
                       aria-label={`View loan ${l.name}`}
                       title="View loan"
-                      onClick={() => void openView(l)}
+                      onClick={() => void openView(l.id, l.name)}
                     >
                       <Eye size={18} strokeWidth={2} aria-hidden />
                     </TableRowIconButton>
@@ -348,8 +349,11 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
       )}
       {viewing && (
         <LoanDialog
+          key={viewing.id}
           loan={viewing}
           accounts={accounts}
+          parties={parties}
+          onOpenLoan={(id) => void openView(id, null)}
           onClose={() => setViewing(null)}
           onChanged={(l) => {
             setViewing(l);
@@ -385,12 +389,15 @@ function useModal(onClose: () => void) {
 interface LoanDialogProps {
   loan: Loan;
   accounts: Account[];
+  parties: Party[];
+  /** Open another Loan's detail view (the predecessor or the Renewal, #387). */
+  onOpenLoan: (id: number) => void;
   onClose: () => void;
   /** An action changed the Loan; here it is as the server now has it. */
   onChanged: (loan: Loan) => void;
 }
 
-function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
+function LoanDialog({ loan, accounts, parties, onOpenLoan, onClose, onChanged }: LoanDialogProps) {
   const ref = useModal(onClose);
   const opening = loan.changes[0];
   const terms: [string, string][] = [
@@ -431,13 +438,33 @@ function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
               <dd>{value}</dd>
             </div>
           ))}
+          {loan.predecessor_loan_id != null && (
+            <LoanLink label="Renewal of" id={loan.predecessor_loan_id} name={loan.predecessor_loan_name} onOpen={onOpenLoan} />
+          )}
+          {loan.renewal_loan_id != null && (
+            <LoanLink label="Renewed by" id={loan.renewal_loan_id} name={loan.renewal_loan_name} onOpen={onOpenLoan} />
+          )}
         </dl>
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
+        <LoanRenewSection loan={loan} accounts={accounts} parties={parties} onRenewed={onChanged} />
         {/* Posting interest or a reconciliation changes the Loan: remount to reload the schedule. */}
         <LoanScheduleView key={`${loan.current_balance}:${loan.reconciliations.length}`} loanId={loan.id} />
       </div>
     </dialog>
+  );
+}
+
+function LoanLink(props: { label: string; id: number; name: string | null; onOpen: (id: number) => void }) {
+  return (
+    <div className="loan-terms-item">
+      <dt>{props.label}</dt>
+      <dd>
+        <button type="button" className="link-button" onClick={() => props.onOpen(props.id)}>
+          {props.name ?? `Loan #${props.id}`}
+        </button>
+      </dd>
+    </div>
   );
 }
 
