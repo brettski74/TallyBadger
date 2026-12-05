@@ -2339,14 +2339,10 @@ tr.row-selected {
   line-height: 1.4;
 }
 
-.set-up-phone {
-  margin-top: 0.75rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border, #d0d4da);
-  border-radius: 6px;
+.set-up-phone-dialog {
+  max-width: min(34rem, calc(100vw - 2rem));
 }
 
-.set-up-phone h3,
 .set-up-phone h4 {
-  margin: 0.25rem 0;
+  margin: 0.75rem 0 0.25rem;
 }

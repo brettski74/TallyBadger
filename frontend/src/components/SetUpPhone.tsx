@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { PHONE_PRESET, createApiKey, type CreatedApiKey } from "../api/apiKeys";
 import { errorText } from "../api/errors";
@@ -8,8 +8,8 @@ import { CreatedApiKeyNotice, QrImage } from "./CreatedApiKeyNotice";
 const DEFAULT_KEY_NAME = "Phone (Companion app)";
 
 interface Props {
-  /** Start folded away (the owner has already onboarded a phone); the person can still open it. */
-  collapsed?: boolean;
+  open: boolean;
+  onClose: () => void;
 }
 
 type VersionState =
@@ -18,10 +18,33 @@ type VersionState =
   | { state: "error"; message: string }
   | { state: "ready"; version: CompanionAppVersion };
 
-/** Walks the owner through onboarding a phone: install the Companion app, then pair it with a phone-preset key. */
-export function SetUpPhone({ collapsed = false }: Props) {
-  const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? !collapsed;
+/**
+ * The Set up phone dialog, opened from the Captures toolbar: install the Companion app, then pair it with a
+ * phone-preset key. The steps unmount on close, so a pairing QR (it carries the key's secret) never lingers.
+ */
+export function SetUpPhoneDialog({ open, onClose }: Props) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (open && el && !el.open) el.showModal();
+    else if (!open && el?.open) el.close();
+  }, [open]);
+
+  return (
+    <dialog ref={dialogRef} className="cheque-dialog set-up-phone-dialog" aria-labelledby="set-up-phone-title" onClose={onClose}>
+      <div className="cheque-dialog-inner">
+        <div className="cheque-dialog-header">
+          <h2 id="set-up-phone-title">Set up phone</h2>
+          <button type="button" className="button-secondary" onClick={onClose}>Close</button>
+        </div>
+        {open && <SetUpPhoneSteps />}
+      </div>
+    </dialog>
+  );
+}
+
+function SetUpPhoneSteps() {
   const [version, setVersion] = useState<VersionState>({ state: "loading" });
   const [name, setName] = useState(DEFAULT_KEY_NAME);
   const [created, setCreated] = useState<CreatedApiKey | null>(null);
@@ -54,20 +77,7 @@ export function SetUpPhone({ collapsed = false }: Props) {
   }
 
   return (
-    <section className="set-up-phone" aria-labelledby="set-up-phone-heading">
-      <h3 id="set-up-phone-heading">
-        <button
-          type="button"
-          className="link-button"
-          aria-expanded={open}
-          aria-controls="set-up-phone-body"
-          onClick={() => setToggled(!open)}
-        >
-          Set up phone
-        </button>
-      </h3>
-      {open && (
-        <div id="set-up-phone-body">
+    <div className="set-up-phone">
           <h4>1. Install the app</h4>
           {version.state === "loading" && <p className="muted">Checking for the Companion app…</p>}
           {version.state === "error" && <p className="error-text" role="alert">{version.message}</p>}
@@ -100,8 +110,6 @@ export function SetUpPhone({ collapsed = false }: Props) {
               <button type="submit" disabled={busy || !name.trim()}>Pair phone</button>
             </form>
           )}
-        </div>
-      )}
-    </section>
+    </div>
   );
 }

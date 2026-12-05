@@ -327,7 +327,7 @@ The **Companion app** is an Android app that photographs a **Bill** away from ho
 
 You need a User whose Role grants `captures:create` (Administrator and Bookkeeper do), and an Instance running a TallyBadger image (a Release or a PR image): every image bundles the app built from its own source. Running from source (`make dev`) has no bundled app. The phone must be on the same LAN (or VPN) as the Instance.
 
-1. Open the **Captures** tab and expand **Set up phone**.
+1. Open the **Captures** tab and press the phone button (**Set up phone**) at the top right, next to refresh.
 2. **Install the app.** Scan the download QR with the phone's camera and open the link. The phone's browser warns about the Instance's self-signed certificate; that is expected, so continue past it. Android then asks you to allow installs from that browser (Chrome, say) for this one install; allow it, open the downloaded file and tap **Install**. Play Protect may ask to scan the app; see [docs/companion-app.md](docs/companion-app.md#installing-the-app).
 3. **Pair the phone.** Back in **Set up phone**, accept the suggested key name (or type your own, such as `Pixel`) and press **Pair phone**. This creates an API key with the phone's Permissions (`captures:create`, `accounts:read`, `parties:read`) for your own User and shows a pairing QR once. In the app, tap **Scan pairing code** and scan it. The QR carries the key's secret, so don't share a screenshot of it.
 

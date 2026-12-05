@@ -20,7 +20,8 @@ import { errorText } from "../api/errors";
 import { Party, createParty } from "../api/parties";
 import { useCan } from "../auth/permissions";
 import { useFormSaveRevertShortcuts } from "../hooks/useFormSaveRevertShortcuts";
-import { SetUpPhone } from "./SetUpPhone";
+import { SetUpPhoneDialog } from "./SetUpPhone";
+import { SmartphoneUserRound } from "./SmartphoneUserRoundIcon";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -103,6 +104,7 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
   const can = useCan();
   const canReview = can("captures:review");
   const canSetUpPhone = can("captures:create");
+  const [settingUpPhone, setSettingUpPhone] = useState(false);
   const canMerge = canReview;
   const canCreateParty = canReview && can("parties:create");
 
@@ -331,11 +333,19 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
             >
               <RefreshCcw size={18} strokeWidth={2} aria-hidden />
             </TableRowIconButton>
+            {canSetUpPhone && (
+              <TableRowIconButton
+                aria-label="Set up phone"
+                title="Set up phone: install the Companion app and pair it"
+                onClick={() => setSettingUpPhone(true)}
+              >
+                <SmartphoneUserRound size={18} strokeWidth={2} aria-hidden />
+              </TableRowIconButton>
+            )}
           </div>
         </div>
         <p className="muted">Bills photographed on the phone that need a look before they are posted.</p>
         {listError && <p role="alert" className="error">{listError}</p>}
-        {canSetUpPhone && <SetUpPhone collapsed={!loading && pending.length + recent.length > 0} />}
       </RegisterListChrome>
 
       <RegisterListTable
@@ -589,7 +599,10 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
           </tr>
         ) : recent.length === 0 ? (
           <tr>
-            <td colSpan={6}>No posted or discarded Captures yet.</td>
+            <td colSpan={6}>
+              No posted or discarded Captures yet.
+              {canSetUpPhone && " To photograph Bills on a phone, use Set up phone (the phone button at the top right)."}
+            </td>
           </tr>
         ) : (
           recent.map((c) => (
@@ -604,6 +617,7 @@ export function CapturesSection({ accounts, parties, onPartyCreated, onPendingCo
           ))
         )}
       </RegisterListTable>
+      {canSetUpPhone && <SetUpPhoneDialog open={settingUpPhone} onClose={() => setSettingUpPhone(false)} />}
     </RegisterListCard>
   );
 }

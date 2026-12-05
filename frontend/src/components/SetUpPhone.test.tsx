@@ -3,7 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { renderSignedInAs } from "../test/signedInAs";
-import { SetUpPhone } from "./SetUpPhone";
+import { SetUpPhoneDialog } from "./SetUpPhone";
 
 const qr = vi.hoisted(() => ({ encoded: [] as string[] }));
 vi.mock("qrcode", () => ({
@@ -51,8 +51,8 @@ afterEach(() => {
   qr.encoded.length = 0;
 });
 
-function show(collapsed = false) {
-  renderSignedInAs(["captures:create"], <SetUpPhone collapsed={collapsed} />);
+function show(onClose = () => {}) {
+  renderSignedInAs(["captures:create"], <SetUpPhoneDialog open onClose={onClose} />);
 }
 
 describe("SetUpPhone", () => {
@@ -119,14 +119,12 @@ describe("SetUpPhone", () => {
     expect(await screen.findByText("Role does not grant parties:read")).toBeInTheDocument();
   });
 
-  it("starts collapsed when told to, and opens on request", async () => {
+  it("closes from the Close button", async () => {
     mockApi();
-    show(true);
+    const onClose = vi.fn();
+    show(onClose);
     const user = userEvent.setup();
-    const toggle = screen.getByRole("button", { name: /Set up phone/ });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Pair phone" })).not.toBeInTheDocument();
-    await user.click(toggle);
-    expect(await screen.findByRole("button", { name: "Pair phone" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalled();
   });
 });

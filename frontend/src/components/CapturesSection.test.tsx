@@ -395,15 +395,23 @@ describe("CapturesSection Set up phone", () => {
     expect(screen.queryByRole("button", { name: "Set up phone" })).not.toBeInTheDocument();
   });
 
-  it("is open while there are no Captures and collapsed once any exist", async () => {
-    mockApi([]);
-    const first = show(["captures:read", "captures:create"]);
-    expect(await screen.findByRole("button", { name: "Pair phone" })).toBeInTheDocument();
-    first.unmount();
+  it("opens from the toolbar button as a dialog and closes again", async () => {
     mockApi([capture()]);
     show(["captures:read", "captures:create"]);
     await screen.findByText("Fence bolts");
-    expect(screen.getByRole("button", { name: "Set up phone" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Pair phone" })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Set up phone" }));
+    const dialog = screen.getByRole("dialog", { name: "Set up phone" });
+    expect(within(dialog).getByRole("button", { name: "Pair phone" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("button", { name: "Pair phone" })).not.toBeInTheDocument();
+  });
+
+  it("points to the button when no Captures have arrived yet", async () => {
+    mockApi([]);
+    show(["captures:read", "captures:create"]);
+    expect(await screen.findByText(/use Set up phone \(the phone button at the top right\)/)).toBeInTheDocument();
   });
 });
 

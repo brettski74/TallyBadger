@@ -26,7 +26,7 @@ The app says **The Instance's certificate changed. Pair again by scanning a new 
 Renewals that keep the key do not trigger this: Let's Encrypt with `--reuse-key`, or an internal CA re-issuing for the same key pair. Installing a certificate with a new key (`tbad install-cert <cert.pem> <key.pem>`) or replacing it with a new self-signed one (`tbad install-cert --self-signed`) does. To recover:
 
 1. Check that `tbad status` shows the certificate you expect, so you don't pair with the wrong host.
-2. Open **Captures → Set up phone** and press **Pair phone** with a new key name (key names are unique among your live keys), or create the key under **My API keys** with the **Phone (Companion app)** button.
+2. Open **Captures**, press the phone button (**Set up phone**) at the top right, and press **Pair phone** with a new key name (key names are unique among your live keys), or create the key under **My API keys** with the **Phone (Companion app)** button.
 3. In the app, tap **Scan pairing code (pair again)** and scan the new QR. Captures still waiting stay on the phone and upload once it is paired.
 4. Revoke the old key under **My API keys** once the phone works.
 
