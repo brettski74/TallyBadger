@@ -63,8 +63,9 @@ jobs:
             test-results/frontend-vitest.xml
             test-results/frontend-vitest.html
 
+  # The job id stays `android-core` (required checks may name it); it now covers the whole Capture app.
   android-core:
-    name: Capture app core tests
+    name: Capture app (core and shell)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -77,15 +78,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-cleanup: true
-      - name: Build the core module and run its JVM tests
+      # The runner image ships the Android SDK and accepts its licences.
+      - name: Test the core and the shell, and build the APK
         working-directory: android
-        run: ./gradlew --no-daemon :core:build
-      - name: Upload core test reports
+        run: ./gradlew --no-daemon :core:build :app:testDebugUnitTest :app:assembleDebug :app:writeVersionMetadata
+      - name: Upload Capture app test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: android-core-test-reports
-          path: android/core/build/reports/tests/test/
+          path: |
+            android/core/build/reports/tests/test/
+            android/app/build/reports/tests/testDebugUnitTest/
+      # Every run builds an APK (debug-signed here: no secrets on PRs). Releases sign their own; see release.yml.
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-app-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
 
   app-image:
     name: Deployed app image

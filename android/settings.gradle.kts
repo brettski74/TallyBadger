@@ -16,5 +16,6 @@ dependencyResolutionManagement {
     }
 }
 
-// The plain-Kotlin core (#370). The Android shell (#371) adds `include(":app")` here.
+// The plain-Kotlin core (#370) and the Android shell around it (#371).
 include(":core")
+include(":app")
