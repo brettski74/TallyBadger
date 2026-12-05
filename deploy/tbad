@@ -33,7 +33,7 @@ Commands:
   status                                       Show health, certificate, Users and newest Snapshot
   logs [-f] [app|db|backup]                    Show recent logs for all services or one
   create-admin [--username NAME]               Create a User (prompts for the password twice)
-  reset-password <username>                    Set a temporary password and end the User's Sessions
+  reset-password <username>                    Print a temporary password, end the User's Sessions
   backup                                       Take a complete Snapshot now
   upgrade <tag>                                Snapshot, then move to another image tag
   install                                      Re-apply .env and start the Instance

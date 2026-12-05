@@ -230,7 +230,7 @@ def test_a_password_due_users_keys_are_refused_until_the_password_changes(
 ) -> None:
     with client_with_api_key(["accounts:read"], ["accounts:read", "api-keys:create"]) as c:
         assert c.get("/accounts").status_code == 200
-        api_key_auth.reset_password(KEY_TESTER, "temporary horse battery staple")
+        api_key_auth.reset_password(KEY_TESTER)
         r = c.get("/accounts")
         assert r.status_code == 403
         assert r.json()["detail"] == "Password change required: choose a new password before continuing."

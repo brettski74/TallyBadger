@@ -1,8 +1,9 @@
 """`tallybadger-admin`: create the first admin and reset passwords from the command line (#327).
 
 Both `tbad` front ends call it: the deployed one inside the app container, the dev one
-in the dev virtualenv. Passwords are read twice with hidden input on a terminal, or as
-two lines on stdin otherwise; they are never accepted as arguments.
+in the dev virtualenv. create-admin reads the password twice with hidden input on a terminal,
+or as two lines on stdin otherwise; it is never accepted as an argument. reset-password prints
+a generated one-time temporary password instead.
 Exit status 2 means the password was rejected, so callers can ask again.
 """
 
@@ -63,9 +64,9 @@ def _create_admin(auth: AuthService, username: str | None) -> None:
 
 
 def _reset_password(auth: AuthService, username: str) -> None:
-    password = _read_new_password(f"Temporary password for {username}", _policy(auth, username))
-    auth.reset_password(username, password)
-    print(f"Reset the password for {username}; they must choose a new one when they sign in.")
+    password = auth.reset_password(username)
+    print(f"Temporary password for {username}: {password}")
+    print("It works for one sign-in, where they must choose a new password.")
 
 
 def _ensure_dev_user(auth: AuthService, username: str) -> None:
@@ -91,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     create = sub.add_parser("create-admin", help="Create an administrator User")
     create.add_argument("--username")
-    reset = sub.add_parser("reset-password", help="Set a temporary password and end the User's Sessions")
+    reset = sub.add_parser("reset-password", help="Print a temporary password, end the User's Sessions")
     reset.add_argument("username")
     exist = sub.add_parser("users-exist", help="Print yes or no: does any User (or the User named) exist")
     exist.add_argument("username", nargs="?")

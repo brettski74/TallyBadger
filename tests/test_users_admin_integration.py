@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -16,7 +17,6 @@ pytestmark = pytest.mark.integration
 
 ORIGIN = {"Origin": "https://testserver"}
 ADMIN_PASSWORD = "correct horse battery"
-TEMPORARY = "temporary password 1"
 
 
 @pytest.fixture
@@ -45,23 +45,60 @@ def viewer(admin: TestClient) -> int:
     return next(r["id"] for r in admin.get("/roles").json() if r["name"] == "Viewer")
 
 
-def test_created_user_signs_in_with_the_temporary_password_and_must_change_it(admin: TestClient, new_client) -> None:
-    r = admin.post("/users", headers=ORIGIN, json={"username": "Bea", "password": TEMPORARY,
-                                                   "role_id": viewer(admin)})
+def is_temporary_password(password: str) -> bool:
+    return (re.fullmatch(r"[A-Za-z0-9]{16,}", password) is not None
+            and re.search("[A-Z]", password) is not None
+            and re.search("[a-z]", password) is not None
+            and re.search("[0-9]", password) is not None)
+
+
+def create(admin: TestClient, username: str = "bea"):
+    return admin.post("/users", headers=ORIGIN, json={"username": username, "role_id": viewer(admin)})
+
+
+def test_created_user_gets_a_random_temporary_password_and_must_change_it(admin: TestClient, new_client) -> None:
+    r = admin.post("/users", headers=ORIGIN, json={"username": "Bea", "role_id": viewer(admin)})
     assert r.status_code == 201, r.text
     assert r.json()["username"] == "bea"
+    temporary = r.json()["temporary_password"]
+    assert is_temporary_password(temporary), temporary
+    assert "temporary_password" not in next(u for u in admin.get("/users").json() if u["username"] == "bea")
     with new_client() as bea:
-        assert login(bea, "bea", TEMPORARY).json()["must_change_password"] is True
+        assert login(bea, "bea", temporary).json()["must_change_password"] is True
         assert bea.get("/accounts").status_code == 403
-        r = bea.post("/auth/password", headers=ORIGIN, json={
-            "current_password": TEMPORARY, "new_password": "bea's own passphrase",
-        })
+        r = bea.post("/auth/password", headers=ORIGIN, json={"new_password": "bea's own passphrase"})
+        assert r.status_code == 200, r.text
         assert r.json()["must_change_password"] is False
         assert bea.get("/accounts").status_code == 200
 
 
+def test_a_temporary_password_works_for_one_sign_in(admin: TestClient, new_client) -> None:
+    temporary = create(admin).json()["temporary_password"]
+    with new_client() as first:
+        assert login(first, "bea", temporary).status_code == 200
+        with new_client() as second:
+            assert login(second, "bea", temporary).status_code == 401
+        assert first.get("/auth/me").json()["must_change_password"] is True
+
+
+def test_every_temporary_password_is_different(admin: TestClient) -> None:
+    first = create(admin, "bea").json()["temporary_password"]
+    second = create(admin, "cara").json()["temporary_password"]
+    third = admin.post("/users/bea/password", headers=ORIGIN).json()["temporary_password"]
+    assert len({first, second, third}) == 3
+
+
+def test_temporary_passwords_meet_the_minimum_length(admin: TestClient, auth: AuthService) -> None:
+    auth.update_security_settings(password_min_length=40)
+    try:
+        temporary = create(admin).json()["temporary_password"]
+    finally:
+        auth.update_security_settings(password_min_length=12)
+    assert len(temporary) == 40 and is_temporary_password(temporary)
+
+
 def test_users_are_listed_with_their_status_and_the_system_user_first(admin: TestClient) -> None:
-    admin.post("/users", headers=ORIGIN, json={"username": "bea", "password": TEMPORARY, "role_id": viewer(admin)})
+    create(admin)
     r = admin.get("/users")
     assert r.status_code == 200
     summary = [(u["username"], u["is_system"], u["is_active"], u["must_change_password"]) for u in r.json()]
@@ -101,18 +138,20 @@ def test_admin_reset_ends_sessions_and_forces_a_change_at_next_login(admin: Test
     auth.create_user("bea", "bea's own passphrase")
     with new_client() as bea:
         login(bea, "bea", "bea's own passphrase")
-        r = admin.post("/users/bea/password", headers=ORIGIN, json={"password": TEMPORARY})
+        r = admin.post("/users/bea/password", headers=ORIGIN)
         assert r.status_code == 200, r.text
         assert r.json()["must_change_password"] is True
+        temporary = r.json()["temporary_password"]
+        assert is_temporary_password(temporary), temporary
         assert bea.get("/auth/me").status_code == 401
         assert login(bea, "bea", "bea's own passphrase").status_code == 401
-        assert login(bea, "bea", TEMPORARY).json()["must_change_password"] is True
+        assert login(bea, "bea", temporary).json()["must_change_password"] is True
         assert bea.get("/accounts").status_code == 403
 
 
 @pytest.mark.parametrize("method,path,body", [
     ("PATCH", "/users/system", {"is_active": False}),
-    ("POST", "/users/system/password", {"password": TEMPORARY}),
+    ("POST", "/users/system/password", None),
 ])
 def test_the_system_user_cannot_be_edited_or_disabled(admin: TestClient, method, path, body) -> None:
     r = admin.request(method, path, headers=ORIGIN, json=body)
@@ -122,11 +161,9 @@ def test_the_system_user_cannot_be_edited_or_disabled(admin: TestClient, method,
 
 
 @pytest.mark.parametrize("body,status,message", [
-    ({"username": "admin", "password": TEMPORARY}, 409, "User 'admin' already exists."),
-    ({"username": "system", "password": TEMPORARY}, 409, "Username 'system' is reserved for the System user."),
-    ({"username": "x", "password": TEMPORARY}, 422,
-     "Invalid username 'x': use 3-32 characters from a-z, 0-9, '.', '_' and '-'."),
-    ({"username": "bea", "password": "too short"}, 422, "Password must be at least 12 characters (got 9)."),
+    ({"username": "admin"}, 409, "User 'admin' already exists."),
+    ({"username": "system"}, 409, "Username 'system' is reserved for the System user."),
+    ({"username": "x"}, 422, "Invalid username 'x': use 3-32 characters from a-z, 0-9, '.', '_' and '-'."),
 ])
 def test_user_creation_is_checked(admin: TestClient, body, status, message) -> None:
     r = admin.post("/users", headers=ORIGIN, json=body | {"role_id": viewer(admin)})
@@ -135,27 +172,21 @@ def test_user_creation_is_checked(admin: TestClient, body, status, message) -> N
 
 @pytest.mark.parametrize("method,path,body", [
     ("PATCH", "/users/nobody", {"is_active": False}),
-    ("POST", "/users/nobody/password", {"password": TEMPORARY}),
+    ("POST", "/users/nobody/password", None),
 ])
 def test_unknown_users_are_not_found(admin: TestClient, method, path, body) -> None:
     r = admin.request(method, path, headers=ORIGIN, json=body)
     assert (r.status_code, r.json()["detail"]) == (404, "No User named 'nobody'.")
 
 
-def test_reset_password_is_checked_against_the_policy(admin: TestClient, auth: AuthService) -> None:
-    auth.create_user("bea", ADMIN_PASSWORD)
-    r = admin.post("/users/bea/password", headers=ORIGIN, json={"password": "too short"})
-    assert (r.status_code, r.json()["detail"]) == (422, "Password must be at least 12 characters (got 9).")
-
-
 def test_creation_disable_and_reset_are_logged_with_who_did_them(
     admin: TestClient, caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level("INFO", logger="tallybadger.auth")
-    admin.post("/users", headers=ORIGIN, json={"username": "bea", "password": TEMPORARY, "role_id": viewer(admin)})
+    created = create(admin).json()["temporary_password"]
     admin.patch("/users/bea", headers=ORIGIN, json={"is_active": False})
     admin.patch("/users/bea", headers=ORIGIN, json={"is_active": True})
-    admin.post("/users/bea/password", headers=ORIGIN, json={"password": "another temporary 2"})
+    reset = admin.post("/users/bea/password", headers=ORIGIN).json()["temporary_password"]
     messages = [r.getMessage() for r in caplog.records if r.name == "tallybadger.auth"]
     assert messages == [
         "Created User bea with Role Viewer (by admin)",
@@ -163,4 +194,4 @@ def test_creation_disable_and_reset_are_logged_with_who_did_them(
         "Enabled User bea (by admin)",
         "Reset password for User bea (by admin)",
     ]
-    assert TEMPORARY not in caplog.text
+    assert created not in caplog.text and reset not in caplog.text

@@ -103,7 +103,7 @@ describe("AuthGate", () => {
     expect(window.location.hash).toBe("#login?return=reports");
   });
 
-  it("makes a User whose password was reset choose a new one first", async () => {
+  it("makes a User with a temporary password choose a new one first, without asking for the used-up one", async () => {
     const calls = serve({
       "GET /auth/me": { status: 200, body: { ...ALICE, must_change_password: true } },
       "POST /auth/password": { status: 200, body: ALICE },
@@ -112,14 +112,14 @@ describe("AuthGate", () => {
     expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
     expect(screen.queryByText(/Books at/)).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "temporary pass 1" } });
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "my own passphrase" } });
     fireEvent.change(screen.getByLabelText("Repeat new password"), { target: { value: "my own passphrase" } });
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
 
     expect(await screen.findByText(/Books at/)).toBeInTheDocument();
     expect(calls.find((c) => c.key === "POST /auth/password")?.body).toEqual({
-      current_password: "temporary pass 1", new_password: "my own passphrase",
+      current_password: "", new_password: "my own passphrase",
     });
   });
 
@@ -172,8 +172,7 @@ describe("AuthGate", () => {
   it("refuses mismatched new passwords without calling the API", async () => {
     const calls = serve({ "GET /auth/me": { status: 200, body: { ...ALICE, must_change_password: true } } });
     render(<AuthGate><Books /></AuthGate>);
-    await screen.findByLabelText("Current password");
-    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "temporary pass 1" } });
+    await screen.findByLabelText(/^New password/);
     fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "my own passphrase" } });
     fireEvent.change(screen.getByLabelText("Repeat new password"), { target: { value: "my own passphrasE" } });
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));

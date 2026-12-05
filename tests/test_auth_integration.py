@@ -182,9 +182,10 @@ def test_reset_password_forces_a_change_and_ends_sessions(auth: AuthService, new
     auth.create_user("alice", PASSWORD)
     with new_client() as c:
         login(c)
-        auth.reset_password("alice", "temporary violet tractor 1")
+        temporary = auth.reset_password("alice")
         assert c.get("/auth/me").status_code == 401
-        assert login(c, password="temporary violet tractor 1").json()["must_change_password"] is True
+        assert login(c, password=PASSWORD).status_code == 401
+        assert login(c, password=temporary).json()["must_change_password"] is True
 
 
 @pytest.mark.parametrize("headers", [
@@ -345,13 +346,18 @@ def test_new_passwords_must_differ_from_the_last_n(auth: AuthService, new_client
         assert change_password(c, PASSWORD, PASSWORD).status_code == 200
 
 
-def test_admin_reset_follows_the_policy(auth: AuthService) -> None:
+def test_temporary_passwords_pass_the_policy_and_stay_out_of_the_history(auth: AuthService) -> None:
     auth.create_user("alice", PASSWORD)
-    with pytest.raises(PasswordPolicyError, match="Password was used recently"):
-        auth.reset_password("alice", PASSWORD)
-    with pytest.raises(PasswordPolicyError, match="Password is too easy to guess"):
-        auth.reset_password("alice", "alicealice2026!")
-    with pytest.raises(PasswordPolicyError, match="at least 12 characters"):
+    auth.update_security_settings(password_history=1)
+    temporary = auth.reset_password("alice")
+    assert len(temporary) == 16
+    assert auth.check_password("alice", temporary).acceptable
+    assert auth.check_password("alice", PASSWORD).failure == (
+        "Password was used recently: choose one not among your last 1."
+    )
+    auth.update_security_settings(password_min_length=24)
+    assert len(auth.reset_password("alice")) == 24
+    with pytest.raises(PasswordPolicyError, match="at least 24 characters"):
         auth.create_user("bob", "short")
 
 

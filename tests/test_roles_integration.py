@@ -217,7 +217,7 @@ def test_users_are_listed_with_their_role(admin: TestClient, auth: AuthService, 
 
 def test_new_users_get_the_role_chosen_at_creation(admin: TestClient) -> None:
     r = admin.post("/users", headers=ORIGIN, json={
-        "username": "bea", "password": "temporary password 1", "role_id": role_id(admin, "Viewer"),
+        "username": "bea", "role_id": role_id(admin, "Viewer"),
     })
     assert (r.status_code, r.json()["role"]) == (201, "Viewer")
 
@@ -229,7 +229,7 @@ def test_the_system_role_cannot_be_assigned_to_a_person(admin: TestClient, auth:
     r = admin.patch("/users/bea", headers=ORIGIN, json={"role_id": system})
     assert (r.status_code, r.json()["detail"]) == (422, message)
     r = admin.post("/users", headers=ORIGIN, json={
-        "username": "cara", "password": "temporary password 1", "role_id": system,
+        "username": "cara", "role_id": system,
     })
     assert (r.status_code, r.json()["detail"]) == (
         422, "The System Role belongs to the System user and can't be assigned to cara.",

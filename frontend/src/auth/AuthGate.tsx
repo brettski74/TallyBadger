@@ -111,8 +111,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (state.user.must_change_password) {
     return (
       <AuthPage title="Choose a new password">
-        <p>Your password was reset. Choose a new one to continue.</p>
-        <ChangePasswordForm onChanged={(user) => setState({ kind: "signedIn", user })} />
+        <p>You signed in with a temporary password, which works only once. Choose your own to continue.</p>
+        <ChangePasswordForm forced onChanged={(user) => setState({ kind: "signedIn", user })} />
       </AuthPage>
     );
   }

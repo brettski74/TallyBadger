@@ -2,8 +2,15 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { FilePlus2, KeyRound, RefreshCcw, SquareCheckBig, SquareX } from "lucide-react";
 
 import { listRoles, SYSTEM_ROLE, type Role } from "../api/roles";
-import { PasswordFeedback } from "../auth/PasswordFeedback";
-import { createUser, listUsers, resetUserPassword, setUserActive, setUserRole, type User } from "../api/users";
+import {
+  createUser,
+  listUsers,
+  resetUserPassword,
+  setUserActive,
+  setUserRole,
+  type User,
+  type UserWithTemporaryPassword,
+} from "../api/users";
 import { useAuth } from "../auth/AuthContext";
 import {
   closeActionTooltip,
@@ -15,6 +22,7 @@ import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { TableRowIconButton } from "./TableRowIconButton";
 
 type DialogMode = { kind: "create" } | { kind: "reset"; username: string };
+type Issued = { username: string; password: string };
 
 function statusLabel(user: User): string {
   if (user.is_system) return "System user (read-only)";
@@ -27,7 +35,11 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Configuration → Users: invite people with a Role and a temporary password, change their Role, disable them, or reset their password. */
+function withoutPassword({ temporary_password: _, ...user }: UserWithTemporaryPassword): User {
+  return user;
+}
+
+/** Configuration → Users: invite people with a Role and a generated temporary password, change their Role, disable them, or reset their password. */
 export function UsersSection() {
   const auth = useAuth();
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
@@ -37,6 +49,7 @@ export function UsersSection() {
   const [listError, setListError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
+  const [issued, setIssued] = useState<Issued | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -58,6 +71,7 @@ export function UsersSection() {
 
   const openCreate = useCallback(() => {
     setMessage(null);
+    setIssued(null);
     setDialog({ kind: "create" });
   }, []);
 
@@ -99,18 +113,17 @@ export function UsersSection() {
     }
   }
 
-  async function submitDialog(mode: DialogMode, username: string, password: string, roleId: number) {
+  async function submitDialog(mode: DialogMode, username: string, roleId: number) {
     if (mode.kind === "create") {
-      const created = await createUser(username, password, roleId);
-      setUsers((current) => [...current, created]);
-      setMessage(
-        `Created ${created.username}. Give them the temporary password; they choose their own at first sign-in.`,
-      );
+      const created = await createUser(username, roleId);
+      setUsers((current) => [...current, withoutPassword(created)]);
+      setIssued({ username: created.username, password: created.temporary_password });
+      setMessage(`Created ${created.username}.`);
     } else {
-      replace(await resetUserPassword(mode.username, password));
-      setMessage(
-        `Reset the password for ${mode.username} and signed them out. They choose a new one at next sign-in.`,
-      );
+      const reset = await resetUserPassword(mode.username);
+      replace(withoutPassword(reset));
+      setIssued({ username: reset.username, password: reset.temporary_password });
+      setMessage(`Reset the password for ${mode.username} and signed them out.`);
     }
     setDialog(null);
   }
@@ -139,7 +152,8 @@ export function UsersSection() {
         </div>
       </div>
       <p className="muted">
-        New Users and password resets get a temporary password, which the User replaces at their next sign-in.
+        New Users and password resets get a random temporary password that works for one sign-in, where the User
+        chooses their own.
         Disabling or resetting a User signs them out everywhere. Users are never deleted.
       </p>
       {listError && (
@@ -151,6 +165,23 @@ export function UsersSection() {
         <p className="muted" role="status">
           {message}
         </p>
+      )}
+      {issued && (
+        <div className="api-key-secret" role="status" aria-label="Temporary password">
+          Give <strong>{issued.username}</strong> this temporary password. It works for one sign-in, where they choose
+          their own, and is shown only this once.
+          <code>{issued.password}</code>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => void navigator.clipboard?.writeText(issued.password)}
+          >
+            Copy
+          </button>
+          <button type="button" onClick={() => setIssued(null)}>
+            Done
+          </button>
+        </div>
       )}
       <div style={{ overflowX: "auto" }}>
         <table>
@@ -201,6 +232,7 @@ export function UsersSection() {
                           title="Reset password"
                           onClick={() => {
                             setMessage(null);
+                            setIssued(null);
                             setDialog({ kind: "reset", username: user.username });
                           }}
                         >
@@ -242,7 +274,7 @@ export function UsersSection() {
           mode={dialog}
           roles={roles}
           isMac={isMac}
-          onSubmit={(username, password, roleId) => submitDialog(dialog, username, password, roleId)}
+          onSubmit={(username, roleId) => submitDialog(dialog, username, roleId)}
           onClose={() => setDialog(null)}
         />
       )}
@@ -254,15 +286,13 @@ type DialogProps = {
   mode: DialogMode;
   roles: Role[];
   isMac: boolean;
-  onSubmit: (username: string, password: string, roleId: number) => Promise<void>;
+  onSubmit: (username: string, roleId: number) => Promise<void>;
   onClose: () => void;
 };
 
 function TemporaryPasswordDialog({ mode, roles, isMac, onSubmit, onClose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [repeat, setRepeat] = useState("");
   const [roleId, setRoleId] = useState<number | null>(
     (roles.find((r) => r.name === "Viewer") ?? roles[0])?.id ?? null,
   );
@@ -277,10 +307,6 @@ function TemporaryPasswordDialog({ mode, roles, isMac, onSubmit, onClose }: Dial
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (password !== repeat) {
-      setError("The temporary passwords do not match.");
-      return;
-    }
     if (mode.kind === "create" && roleId === null) {
       setError("Choose a Role.");
       return;
@@ -288,7 +314,7 @@ function TemporaryPasswordDialog({ mode, roles, isMac, onSubmit, onClose }: Dial
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(username, password, roleId ?? 0);
+      await onSubmit(username, roleId ?? 0);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -329,30 +355,12 @@ function TemporaryPasswordDialog({ mode, roles, isMac, onSubmit, onClose }: Dial
               </select>
             </label>
           )}
-          <label className="cheque-form-col">
-            Temporary password
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoFocus={mode.kind === "reset"}
-            />
-          </label>
-          <label className="cheque-form-col">
-            Repeat temporary password
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={repeat}
-              onChange={(e) => setRepeat(e.target.value)}
-              required
-            />
-          </label>
         </div>
-        <PasswordFeedback password={password} username={mode.kind === "create" ? username : mode.username} />
-        <p className="muted">The User chooses their own password at next sign-in.</p>
+        <p className="muted">
+          {mode.kind === "create"
+            ? "TallyBadger generates a temporary password for the new User."
+            : `${mode.username} gets a new generated temporary password and is signed out everywhere.`}
+        </p>
         {error && (
           <p className="error-text" role="alert">
             {error}
