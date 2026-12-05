@@ -325,7 +325,7 @@ The **Capture app** is an Android app that photographs a **Bill** away from home
 
 #### Set up a phone
 
-You need a User whose Role grants `captures:create` (Administrator and Bookkeeper do), and a Release image: the app is bundled into each Release, so a development build has nothing to install. The phone must be on the same LAN (or VPN) as the Instance.
+You need a User whose Role grants `captures:create` (Administrator and Bookkeeper do), and an Instance running a TallyBadger image (a Release or a PR image): every image bundles the app built from its own source. Running from source (`make dev`) has no bundled app. The phone must be on the same LAN (or VPN) as the Instance.
 
 1. Open the **Captures** tab and expand **Set up phone**.
 2. **Install the app.** Scan the download QR with the phone's camera and open the link. The phone's browser warns about the Instance's self-signed certificate; that is expected, so continue past it. Android then asks you to allow installs from that browser (Chrome, say) for this one install; allow it, open the downloaded file and tap **Install**. Play Protect may ask to scan the app; see [docs/capture-app.md](docs/capture-app.md#installing-the-app).
@@ -523,7 +523,9 @@ and the release reported by TallyBadger. The published GitHub Release includes
 
 ### Capture app releases (maintainers)
 
-The Release workflow builds the Capture app with JDK 17, signs it, attaches `tallybadger-capture.apk` and `tallybadger-capture-version.json` to the GitHub Release, and bundles both into the Release image (`TALLYBADGER_CAPTURE_APP_DIR`), where the Instance serves them at `/capture-app/apk` and `/capture-app/version`. The app's version code comes from the Release timestamp, so every Release upgrades the one before.
+Every image build compiles the Capture app from the same source (the Dockerfile's `capture-app` stage, JDK 17 and the Android SDK) and bundles `tallybadger-capture.apk` and `tallybadger-capture-version.json` into the image (`TALLYBADGER_CAPTURE_APP_DIR`), where the Instance serves them at `/capture-app/apk` and `/capture-app/version`. So a Release image, a PR image and a local `docker build` each serve the app as it is in that code. The app's version name is the image's release (`20261205-0130`, `pr-374`); its version code is the build time (a Release uses its own timestamp), so each later image's app upgrades the one before, whether it is a Release or a PR image. The Release workflow also attaches the image's two files to the GitHub Release.
+
+Image builds need BuildKit (Docker's default builder; on distributions that package it separately, install `docker-buildx`).
 
 **Release signing key.** Android only upgrades an app in place when the new APK is signed with the same key, so one owner-generated keystore signs every Release and **must never change**: if it is lost or replaced, every phone must uninstall the app (losing waiting Captures) and pair again. Keep it outside the repository (the owner keeps it under `~/.config/tallybadger/`), never commit it, and back it up somewhere safe along with its passwords. To create one:
 
@@ -542,7 +544,7 @@ Add four repository secrets (**Settings → Secrets and variables → Actions**)
 | `CAPTURE_APP_KEY_ALIAS` | The key alias (`capture` above) |
 | `CAPTURE_APP_KEY_PASSWORD` | The key password |
 
-The **Release workflow fails** before building when any of these secrets is missing, so a debug-signed app never ships. Local builds and CI (PRs and pushes) have no secrets and sign with the **debug key**; debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other.
+The Release and PR image workflows pass them to `docker build` as BuildKit secrets (`--secret id=CAPTURE_APP_KEYSTORE_BASE64,env=CAPTURE_APP_KEYSTORE_BASE64`, and so on, with `--build-arg CAPTURE_APP_SIGNING=required`); secrets never enter an image layer. Both **fail** when any secret is missing, so they never ship a debug-signed app, and a phone can move between PR images and Releases without reinstalling. An image built without the secrets (a local `docker build`, the CI image smoke test) and the CI debug APK sign with the **debug key**; debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other.
 
 **Building locally.** You need JDK 17 and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `android/local.properties`):
 
@@ -552,7 +554,7 @@ cd android
 ./gradlew :app:assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Local builds are version `dev` (version code 1), so they never outrank a Release, and a development Instance (no bundled app) offers nothing to install.
+Plain Gradle builds are version `dev` (version code 1), so they never outrank an image's app. An Instance run from source has no bundled app and offers nothing to install.
 
 ## Docker (local development)
 

@@ -72,7 +72,7 @@ export function SetUpPhone({ collapsed = false }: Props) {
           {version.state === "loading" && <p className="muted">Checking for the Capture app…</p>}
           {version.state === "error" && <p className="error-text" role="alert">{version.message}</p>}
           {version.state === "none" && (
-            <p className="muted">This Instance has no bundled app (a development build), so there is nothing to install from here.</p>
+            <p className="muted">This Instance has no bundled app (it runs from source, not from an image), so there is nothing to install from here.</p>
           )}
           {version.state === "ready" && (
             <>

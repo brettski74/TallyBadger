@@ -4,7 +4,7 @@ The **Capture app** is an Android app that photographs a **Bill** away from home
 
 ## How it fits together
 
-- **Install:** the Instance serves the app it was released with, without sign-in (the phone has no key before pairing and the APK holds no secrets): `GET /capture-app/apk` and `GET /capture-app/version` (`{"version_name", "version_code"}`; 404 when the image bundles no app, as in development).
+- **Install:** the Instance serves the app it was released with, without sign-in (the phone has no key before pairing and the APK holds no secrets): `GET /capture-app/apk` and `GET /capture-app/version` (`{"version_name", "version_code"}`; every image bundles the app built from its own source, so 404 only when running from source).
 - **Pairing:** the pairing QR holds `{v: 2, url, key, sha256}`: the Instance URL, an API key secret and the SHA-256 of the certificate's public key. The app keeps the secret in Android's secure key storage and accepts only a certificate with that public key, whether or not any CA signed it.
 - **Upload:** each Capture is sent with `POST /captures`, identified by an ID the phone made up, so a retry never makes a second Bill. The Instance either posts the Bill (the same result as scan-a-bill, attributed to the key's User and key name) or holds the Capture in **Capture review** with its reasons.
 - **Sync schedule:** about hourly, on app start and after saving a Capture, only on an unmetered network. **Sync now** tries immediately.
@@ -16,7 +16,7 @@ The **Capture app** is an Android app that photographs a **Bill** away from home
 - **"Install unknown apps" prompt.** The app isn't in an app store, so Android asks you to allow installs from the browser you downloaded with (and later from the Capture app itself, for **Update app**). Allow it for that app. You can switch it off again afterwards in Android's app settings.
 - **Google Play Protect.** It may offer to scan the app, or warn that it is from an unknown developer, because it is signed with the owner's own key and isn't in the Play Store. Choose to scan it or install anyway.
 - **Developer verification.** Google has announced that in some regions Android will require apps installed outside a store to come from a verified developer. If your phone refuses the install with a message about developer verification, check Google's current rules for your region. There may be a setting for installing from unverified developers, but TallyBadger can't work around it.
-- **Nothing to install.** **Set up phone** says the Instance has no bundled app when it runs a development build. Use a Release image.
+- **Nothing to install.** **Set up phone** says the Instance has no bundled app when it runs from source (`make dev`). Run a TallyBadger image (a Release or a PR image) instead.
 
 ## Certificate changed
 

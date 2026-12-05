@@ -9,7 +9,7 @@ export function captureAppApkUrl(): string {
   return `${getApiBase() || window.location.origin}/capture-app/apk`;
 }
 
-/** The Capture app version this Instance bundles, or null when it bundles none (dev builds). */
+/** The Capture app version this Instance bundles, or null when it bundles none (run from source). */
 export async function getCaptureAppVersion(): Promise<CaptureAppVersion | null> {
   const response = await apiFetch(`${getApiBase()}/capture-app/version`);
   if (response.status === 404) return null;

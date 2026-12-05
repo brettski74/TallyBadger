@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail a Release when the Capture app signing secrets are missing (never ship a debug-signed APK)."""
+"""Fail a Release or PR image build when the Capture app signing secrets are missing (never ship a debug-signed APK)."""
 
 import os
 import sys
@@ -17,9 +17,9 @@ def main() -> int:
     if not missing:
         return 0
     print(
-        "Release signing secrets are missing or empty: " + ", ".join(missing) + ". "
-        "A Release must be signed with the owner's keystore, because a debug-signed app cannot upgrade "
-        "an installed one. Set them under Settings > Secrets and variables > Actions (see README).",
+        "Capture app signing secrets are missing or empty: " + ", ".join(missing) + ". "
+        "Release and PR images must sign the app with the owner's keystore, because a debug-signed app cannot "
+        "upgrade an installed one. Set them under Settings > Secrets and variables > Actions (see README).",
         file=sys.stderr,
     )
     return 1

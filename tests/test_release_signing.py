@@ -36,11 +36,36 @@ def test_release_fails_when_a_secret_is_blank():
     assert run({**SECRETS, "CAPTURE_APP_KEYSTORE_BASE64": "  "}).returncode == 1
 
 
-def test_release_workflow_checks_secrets_before_building_and_removes_the_keystore():
-    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+SIGNED_WORKFLOWS = ["release.yml", "pr-image.yml"]
+
+
+@pytest.mark.parametrize("workflow", SIGNED_WORKFLOWS)
+def test_signed_image_workflows_check_secrets_then_build_requiring_signing(workflow):
+    text = (ROOT / ".github" / "workflows" / workflow).read_text()
     check = text.index("scripts/check_release_signing.py")
-    assert check < text.index("assembleRelease")
+    build = text.index("docker build")
+    assert check < build
     assert "secrets.CAPTURE_APP_KEYSTORE_BASE64" in text[:check]
-    assert "debug key" not in text
-    cleanup = text.index("if: always()")
-    assert "release.keystore" in text[cleanup:]
+    command = text[build:]
+    assert "CAPTURE_APP_SIGNING=required" in command
+    for name in SECRETS:
+        assert f"--secret id={name},env={name}" in command
+
+
+def test_every_image_builds_the_capture_app_from_its_own_source():
+    text = (ROOT / "Dockerfile").read_text()
+    stage = text.index("AS capture-app")
+    assert ":app:assembleRelease" in text[stage:]
+    for name in SECRETS:
+        assert f"--mount=type=secret,id={name},env={name}" in text[stage:]
+    assert "COPY --from=capture-app /out/ ./capture-app/" in text
+    assert "ENV TALLYBADGER_CAPTURE_APP_DIR=/app/capture-app" in text
+
+
+def test_release_assets_are_the_apk_the_image_serves():
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "build-context" not in text
+    assert "assembleRelease" not in text
+    copy = text.index("docker cp")
+    assert "/app/capture-app/." in text[copy:copy + 80]
+    assert copy < text.index("gh release create")

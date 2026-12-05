@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM node:24-bookworm-slim AS frontend
 
 WORKDIR /build/frontend
@@ -6,9 +7,49 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# The signed Capture app (#375). Release builds supply it with
-# `--build-context capture-app=dist/capture-app`; without that, this stage is empty and the image bundles no APK.
-FROM scratch AS capture-app
+# The Capture app (#375): every image builds the APK from its own source and serves it at /capture-app/apk.
+# The APK is platform-independent, so this stage runs on the build host's platform.
+# Signing: pass the owner's keystore as BuildKit secrets (see README, "Capture app releases"); without them the APK is
+# debug-signed, unless CAPTURE_APP_SIGNING=required (Release and PR images), which fails the build instead.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:17-jdk AS capture-app
+
+ARG ANDROID_CMDLINE_TOOLS=13114758
+ARG ANDROID_CMDLINE_TOOLS_SHA256=7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee
+ENV ANDROID_HOME=/opt/android-sdk
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip \
+  && rm -rf /var/lib/apt/lists/* \
+  && curl -fsSL -o /tmp/cmdline-tools.zip \
+    "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS}_latest.zip" \
+  && echo "${ANDROID_CMDLINE_TOOLS_SHA256}  /tmp/cmdline-tools.zip" | sha256sum -c - \
+  && mkdir -p "$ANDROID_HOME/cmdline-tools" \
+  && unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools" \
+  && mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest" \
+  && rm /tmp/cmdline-tools.zip \
+  && yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null \
+  && "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+
+WORKDIR /build/android
+COPY android/ ./
+
+# The version name is the image's release; the version code is the build time (or CAPTURE_APP_BUILT_AT, which a
+# Release sets to its own name), so every later image's app upgrades the earlier one.
+ARG TALLYBADGER_RELEASE=dev
+ARG CAPTURE_APP_BUILT_AT=
+ARG CAPTURE_APP_SIGNING=optional
+RUN --mount=type=cache,target=/root/.gradle \
+    --mount=type=secret,id=CAPTURE_APP_KEYSTORE_BASE64,env=CAPTURE_APP_KEYSTORE_BASE64 \
+    --mount=type=secret,id=CAPTURE_APP_KEYSTORE_PASSWORD,env=CAPTURE_APP_KEYSTORE_PASSWORD \
+    --mount=type=secret,id=CAPTURE_APP_KEY_ALIAS,env=CAPTURE_APP_KEY_ALIAS \
+    --mount=type=secret,id=CAPTURE_APP_KEY_PASSWORD,env=CAPTURE_APP_KEY_PASSWORD \
+    export CAPTURE_APP_VERSION_NAME="$TALLYBADGER_RELEASE" CAPTURE_APP_SIGNING \
+      CAPTURE_APP_BUILT_AT="${CAPTURE_APP_BUILT_AT:-$(date -u +%Y%m%d-%H%M)}" \
+  && ./gradlew --no-daemon :app:assembleRelease :app:writeVersionMetadata \
+  ; status=$? \
+  ; rm -rf app/build/signing \
+  ; [ "$status" -eq 0 ] \
+  && mkdir -p /out \
+  && cp app/build/outputs/apk/release/app-release.apk /out/tallybadger-capture.apk \
+  && cp app/build/outputs/capture-app-version.json /out/tallybadger-capture-version.json
 
 FROM python:3.12-slim
 
@@ -33,7 +74,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY --from=frontend /build/frontend/dist ./ui
 COPY sql ./sql
-COPY --from=capture-app / ./capture-app/
+COPY --from=capture-app /out/ ./capture-app/
 COPY deploy/compose.yml deploy/tbad deploy/tallybadger.sh /opt/tallybadger/deploy/
 
 EXPOSE 8080

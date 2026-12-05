@@ -11,21 +11,35 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-// ADR-0002: a Release is named by its UTC time, YYYYMMDD-HHMM. The app reports that string as its version name,
-// and its version code is the whole minutes since 2020-01-01 UTC, so each later Release upgrades the earlier one.
-// Local builds without CAPTURE_APP_RELEASE are "dev" with code 1 (debug builds never outrank a Release).
-val releaseName: String? = providers.environmentVariable("CAPTURE_APP_RELEASE").orNull?.takeIf { it.isNotBlank() }
-val appVersionName: String = releaseName ?: "dev"
-val appVersionCode: Int = releaseName?.let {
+// Every image build (Dockerfile) builds the app. Its version name is the image's release (a Release name such as
+// 20261205-0130, or a PR tag such as pr-374), and its version code is the whole minutes from 2020-01-01 UTC to the
+// build time CAPTURE_APP_BUILT_AT (YYYYMMDD-HHMM, UTC; a Release passes its own name, ADR-0002). So each later build
+// upgrades the earlier one, whether it is a Release or a PR image. Plain Gradle builds without these are "dev", code 1.
+fun buildEnv(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+val builtAt: String? = buildEnv("CAPTURE_APP_BUILT_AT")
+val appVersionName: String = buildEnv("CAPTURE_APP_VERSION_NAME") ?: "dev"
+val appVersionCode: Int = builtAt?.let {
     val at = LocalDateTime.parse(it, DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
     val minutes = ChronoUnit.MINUTES.between(LocalDateTime.of(2020, 1, 1, 0, 0), at)
-    require(minutes in 2..Int.MAX_VALUE.toLong()) { "Release $it is outside the version code range" }
+    require(minutes in 2..Int.MAX_VALUE.toLong()) { "Build time $it is outside the version code range" }
     minutes.toInt()
 } ?: 1
 
 // Release signing: the owner's keystore from the environment (CI secrets); otherwise the debug key.
-fun signingEnv(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+// CAPTURE_APP_SIGNING=required (Release and PR images) fails the build instead of falling back to the debug key.
+fun signingEnv(name: String): String? = buildEnv(name)
 val keystoreBase64: String? = signingEnv("CAPTURE_APP_KEYSTORE_BASE64")
+if (buildEnv("CAPTURE_APP_SIGNING") == "required") {
+    val missing = listOf(
+        "CAPTURE_APP_KEYSTORE_BASE64", "CAPTURE_APP_KEYSTORE_PASSWORD", "CAPTURE_APP_KEY_ALIAS", "CAPTURE_APP_KEY_PASSWORD",
+    ).filter { signingEnv(it) == null }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "Capture app signing is required but these are missing or empty: ${missing.joinToString()}. " +
+                "Pass them to the image build as BuildKit secrets (see README, \"Capture app releases\").",
+        )
+    }
+}
 val keystoreFile: File = layout.buildDirectory.file("signing/release.keystore").get().asFile
 
 android {

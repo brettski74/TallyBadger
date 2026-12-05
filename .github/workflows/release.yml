@@ -39,44 +39,41 @@ jobs:
         run: python3 scripts/check_release_signing.py
       - name: Name the Release in UTC
         run: echo "RELEASE=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-      # The Capture app is signed with the owner's keystore (repository secrets) and carries this Release's name
-      # as its version (ADR-0002). A Release fails without the secrets (checked above); only CI builds are debug-signed.
-      # Outputs: dist/capture-app/tallybadger-capture.apk and tallybadger-capture-version.json
-      # ({"version_name", "version_code"}), for the image build (`--build-context capture-app=`, #375) and the Release assets.
-      - name: Build and sign the Capture app
-        working-directory: android
+      # The image builds the Capture app from this commit (Dockerfile stage `capture-app`), signed with the owner's
+      # keystore passed as BuildKit secrets, with this Release's name as its version (ADR-0002). The build fails rather
+      # than debug-sign (CAPTURE_APP_SIGNING=required). The secrets never enter an image layer.
+      - name: Build Release image
         env:
-          CAPTURE_APP_RELEASE: ${{ env.RELEASE }}
           CAPTURE_APP_KEYSTORE_BASE64: ${{ secrets.CAPTURE_APP_KEYSTORE_BASE64 }}
           CAPTURE_APP_KEYSTORE_PASSWORD: ${{ secrets.CAPTURE_APP_KEYSTORE_PASSWORD }}
           CAPTURE_APP_KEY_ALIAS: ${{ secrets.CAPTURE_APP_KEY_ALIAS }}
           CAPTURE_APP_KEY_PASSWORD: ${{ secrets.CAPTURE_APP_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon :app:assembleRelease :app:writeVersionMetadata
-          mkdir -p ../dist/capture-app
-          cp app/build/outputs/apk/release/app-release.apk ../dist/capture-app/tallybadger-capture.apk
-          cp app/build/outputs/capture-app-version.json ../dist/capture-app/tallybadger-capture-version.json
-      - name: Remove the decoded keystore
-        if: always()
-        run: rm -f android/app/build/signing/release.keystore
+          docker build \
+            --secret id=CAPTURE_APP_KEYSTORE_BASE64,env=CAPTURE_APP_KEYSTORE_BASE64 \
+            --secret id=CAPTURE_APP_KEYSTORE_PASSWORD,env=CAPTURE_APP_KEYSTORE_PASSWORD \
+            --secret id=CAPTURE_APP_KEY_ALIAS,env=CAPTURE_APP_KEY_ALIAS \
+            --secret id=CAPTURE_APP_KEY_PASSWORD,env=CAPTURE_APP_KEY_PASSWORD \
+            --build-arg CAPTURE_APP_SIGNING=required \
+            --build-arg "CAPTURE_APP_BUILT_AT=$RELEASE" \
+            --build-arg "TALLYBADGER_RELEASE=$RELEASE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$RELEASE" .
+      # The Release assets are the very APK and version file the image serves.
+      - name: Copy the Capture app out of the image
+        run: |
+          mkdir -p dist/capture-app
+          container="$(docker create "$IMAGE:$RELEASE")"
+          docker cp "$container:/app/capture-app/." dist/capture-app/
+          docker rm "$container" > /dev/null
+          test -s dist/capture-app/tallybadger-capture.apk
+          test -s dist/capture-app/tallybadger-capture-version.json
       - name: Keep the Capture app for later steps
         uses: actions/upload-artifact@v4
         with:
           name: capture-app
           path: dist/capture-app/
-      - name: Build Release image
-        run: |
-          docker build \
-            --build-context capture-app=dist/capture-app \
-            --build-arg "TALLYBADGER_RELEASE=$RELEASE" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$IMAGE:$RELEASE" .
       - name: Tag and publish the Release
         env:
           GH_TOKEN: ${{ github.token }}

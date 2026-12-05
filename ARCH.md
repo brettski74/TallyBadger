@@ -46,7 +46,7 @@ service and `tbad backup` both export `complete` Snapshots through
 `POST /backup/export` with the System API key (`TALLYBADGER_SERVICE_API_KEY`, which
 `tbad` generates in `.env` and `tbad rotate-service-key` replaces) and prune expired
 ones on the host backup path.
-The Release image carries the signed Capture app in `TALLYBADGER_CAPTURE_APP_DIR` (`tallybadger-capture.apk` and `tallybadger-capture-version.json`), passed to `docker build` as the `capture-app` build context; an image built without it bundles no app.
+Every image builds the Capture app from its own source (Dockerfile stage `capture-app`) and carries it in `TALLYBADGER_CAPTURE_APP_DIR` (`tallybadger-capture.apk` and `tallybadger-capture-version.json`). Release and PR images sign it with the owner's keystore, passed as BuildKit secrets; other builds use the debug key. Only an Instance run from source bundles no app.
 `tbad upgrade <image-tag>` takes
 a `complete` Snapshot before refreshing `compose.yml` and `~/.local/bin/tbad`, updating
 `TALLYBADGER_IMAGE`, and recreating `app`

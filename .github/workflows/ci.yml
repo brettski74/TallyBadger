@@ -90,7 +90,7 @@ jobs:
           path: |
             android/core/build/reports/tests/test/
             android/app/build/reports/tests/testDebugUnitTest/
-      # Every run builds an APK (debug-signed here: no secrets on PRs). Releases sign their own; see release.yml.
+      # A debug-signed APK for quick side-loading. Images build and sign their own (Dockerfile stage `capture-app`).
       - name: Upload the debug APK
         uses: actions/upload-artifact@v4
         with:
