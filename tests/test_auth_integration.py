@@ -266,7 +266,9 @@ def test_password_check_gives_live_feedback(auth: AuthService, new_client) -> No
         strong = c.post("/auth/password-check", headers=ORIGIN, json={"password": "violet tractor 9 orbits"})
     assert weak.status_code == 200
     body = weak.json()
-    assert set(body) == {"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}
+    assert set(body) == {"acceptable", "guesses_log10", "required_log10", "strength", "warning", "suggestions"}
+    assert body["strength"].startswith("An identity thief might crack that password in ")
+    assert body["strength"].endswith(". We need 3 years.")
     assert body["acceptable"] is False
     assert body["required_log10"] == pytest.approx(11.976, abs=1e-3)
     assert body["guesses_log10"] < body["required_log10"]
@@ -326,7 +328,7 @@ def test_passwords_built_from_the_username_or_instance_name_are_rejected(auth: A
         login(c)
         r = change_password(c, PASSWORD, new)
     assert r.status_code == 422
-    assert r.json()["detail"].startswith("Password is too easy to guess")
+    assert " might crack that password in " in r.json()["detail"]
 
 
 def test_new_passwords_must_differ_from_the_last_n(auth: AuthService, new_client) -> None:
@@ -379,7 +381,7 @@ def test_security_settings_read_and_update(auth: AuthService, new_client) -> Non
         assert (r.json()["updated_by"], r.json()["updated_via"]) == ("alice", None)
         assert c.get("/security-settings").json()["password_min_length"] == 16
         r = change_password(c, PASSWORD, "violet tractor 9 orbits")
-        assert r.json()["detail"].startswith("Password is too easy to guess")
+        assert " might crack that password in " in r.json()["detail"]
 
 
 @pytest.mark.parametrize("changes,message", [

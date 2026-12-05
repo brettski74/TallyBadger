@@ -25,6 +25,7 @@ export type PasswordCheck = {
   acceptable: boolean;
   guesses_log10: number;
   required_log10: number;
+  strength: string;
   warning: string;
   suggestions: string[];
 };
