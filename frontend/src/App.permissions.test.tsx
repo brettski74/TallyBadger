@@ -6,7 +6,7 @@ import App from "./App";
 import { ADMINISTRATOR, BOOKKEEPER, VIEWER, renderSignedInAs } from "./test/signedInAs";
 
 const ALL_TABS = [
-  "Accounts", "Journal entries", "Cheques", "Parties", "Accrual plans",
+  "Accounts", "Journal entries", "Captures", "Cheques", "Parties", "Accrual plans",
   "Configuration", "Settlements", "Import rules", "CSV import", "Reports",
 ];
 
@@ -57,6 +57,25 @@ describe("Permission-aware tabs", () => {
   it("shows a tab only with its resource's read", async () => {
     renderSignedInAs(["reports:read", "cheques:read"], <App />);
     expect(await tabNames()).toEqual(["Cheques", "Reports"]);
+  });
+
+  it("shows the Captures tab with its pending badge only with captures:read", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = new URL(input.toString(), "http://test");
+      if (url.pathname.endsWith("/captures")) return Response.json({ captures: [], pending_count: 3 });
+      return Response.json([]);
+    });
+    renderSignedInAs(["captures:read"], <App />);
+    const tab = await screen.findByRole("button", { name: /Captures/ });
+    expect(await within(tab).findByText("3")).toBeInTheDocument();
+  });
+
+  it("hides the Captures tab and never asks for Captures without captures:read", async () => {
+    renderSignedInAs(["reports:read"], <App />);
+    await screen.findByRole("navigation", { name: "Main" });
+    expect(screen.queryByRole("button", { name: /Captures/ })).not.toBeInTheDocument();
+    const urls = vi.mocked(fetch).mock.calls.map(([input]) => input.toString());
+    expect(urls.some((u) => u.includes("/captures"))).toBe(false);
   });
 
   it("opens the first tab the User may see when the linked one is hidden", async () => {
