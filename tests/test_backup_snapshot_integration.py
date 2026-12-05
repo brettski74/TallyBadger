@@ -385,16 +385,17 @@ def _repack_snapshot_for_format(
 
 
 def _repack_snapshot_as_older_targz(archive_bytes: bytes, format_version: str) -> bytes:
-    """Rebuild a current export as a tar.gz of an older 2.x ``format_version`` (no Captures, no user data)."""
+    """Rebuild a current export as a tar.gz of an older 2.x ``format_version`` (no Loans, Captures or user data)."""
     members = _read_archive_members(archive_bytes)
     meta = json.loads(members.pop("metadata.json"))
     meta["format_version"] = format_version
     user_data = {"roles.json", "role_permissions.json", "users.json", "user_password_history.json",
                  "api_keys.json", "security_settings.json"}
+    loans = {"loans.json", "loan_changes.json", "loan_reconciliations.json"}
     bodies: dict[str, bytes] = {}
     for item in meta["member_manifest"]:
         path = item["path"]
-        if path in user_data or path == "captures.json" or path.startswith("captures/"):
+        if path in user_data or path in loans or path == "captures.json" or path.startswith("captures/"):
             continue
         body = members[path]
         if path.endswith(".json"):
@@ -871,7 +872,7 @@ def test_backup_import_api_deprecation_warning_for_older_supported_format(
         _seed_minimal_ledger(ledger_service)
         with connect(integration_db_url, row_factory=dict_row) as conn:
             zip_bytes = export_complete_snapshot(conn)
-        older_fmt = "2.0.0"
+        older_fmt = "2.1.0"
         legacy_zip = _repack_snapshot_as_older_targz(zip_bytes, older_fmt)
 
         _truncate_all_data(integration_db_url)
