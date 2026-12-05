@@ -2302,3 +2302,39 @@ fieldset legend {
   word-break: break-all;
   user-select: all;
 }
+
+.capture-review {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #ccc;
+}
+
+.capture-review label {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  width: auto;
+}
+
+tr.row-selected {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.app-nav-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: #c0392b;
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}

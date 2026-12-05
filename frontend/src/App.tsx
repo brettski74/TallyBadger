@@ -18,6 +18,8 @@ import { CelRuleSetsSection } from "./components/CelRuleSetsSection";
 import { CsvImportSection } from "./components/CsvImportSection";
 import { IncomeExpenseReportSection } from "./components/IncomeExpenseReportSection";
 import { BalanceSheetReportSection } from "./components/BalanceSheetReportSection";
+import { CapturesSection } from "./components/CapturesSection";
+import { listCaptures } from "./api/captures";
 import { ChequesSection } from "./components/ChequesSection";
 import { UserMenu } from "./auth/UserMenu";
 import { useCan } from "./auth/permissions";
@@ -25,6 +27,7 @@ import { useCan } from "./auth/permissions";
 type MainTab =
   | "accounts"
   | "journal"
+  | "captures"
   | "cheques"
   | "parties"
   | "accruals"
@@ -35,13 +38,14 @@ type MainTab =
   | "reports";
 
 const MAIN_TABS: readonly MainTab[] = [
-  "accounts", "journal", "cheques", "parties", "accruals",
+  "accounts", "journal", "captures", "cheques", "parties", "accruals",
   "configuration", "settlements", "import_rules", "csv_import", "reports",
 ];
 
 const TAB_LABELS: Record<MainTab, string> = {
   accounts: "Accounts",
   journal: "Journal entries",
+  captures: "Captures",
   cheques: "Cheques",
   parties: "Parties",
   accruals: "Accrual plans",
@@ -56,6 +60,7 @@ const TAB_LABELS: Record<MainTab, string> = {
 const TAB_PERMISSIONS: Record<MainTab, readonly string[]> = {
   accounts: ["accounts:read"],
   journal: ["journal-entries:read"],
+  captures: ["captures:read"],
   cheques: ["cheques:read"],
   parties: ["parties:read"],
   accruals: ["accrual-plans:read"],
@@ -95,6 +100,22 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [instance, setInstance] = useState<InstanceIdentity | "unavailable" | null>(null);
+
+  const [pendingCaptures, setPendingCaptures] = useState(0);
+  const canReadCaptures = can("captures:read");
+  useEffect(() => {
+    if (!canReadCaptures) return;
+    let active = true;
+    void listCaptures("pending_review", 1).then(
+      (data) => {
+        if (active) setPendingCaptures(data.pending_count);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [canReadCaptures]);
 
   const canReadAccounts = can("accounts:read");
   const canReadParties = can("parties:read");
@@ -190,6 +211,11 @@ function App() {
               onClick={() => setTab(t)}
             >
               {TAB_LABELS[t]}
+              {t === "captures" && pendingCaptures > 0 && (
+                <span className="app-nav-badge" aria-label={`${pendingCaptures} waiting for review`}>
+                  {pendingCaptures}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -214,6 +240,14 @@ function App() {
             accountsError={error}
             initialImportBasename={journalInitialImportBasename}
             onInitialImportBasenameApplied={clearJournalInitialImportBasename}
+          />
+        )}
+        {tab === "captures" && (
+          <CapturesSection
+            accounts={accounts}
+            parties={parties}
+            onPartyCreated={handlePartyCreated}
+            onPendingCountChange={setPendingCaptures}
           />
         )}
         {tab === "cheques" && <ChequesSection accounts={accounts} parties={parties} />}
