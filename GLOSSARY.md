@@ -61,6 +61,36 @@ _Avoid_: Payable, supplier invoice, expense claim
 A request for payment that the owner issues to someone else, such as a tenant, recorded as an amount owed to the owner.
 _Avoid_: Bill, receivable, sales invoice
 
+## Loans
+
+**Loan**:
+Money the owner owes a lender under one agreed set of terms, from its advance (or opening balance) until its maturity date. A mortgage is a **Loan** secured on a property.
+_Avoid_: Term, debt, mortgage (as a separate concept)
+
+**Renewal**:
+A new **Loan**, with the same lender or a different one, that takes over the balance of a **Loan** reaching maturity.
+_Avoid_: Rollover, new term, switch, transfer
+
+**Amortization period**:
+The total time a **Loan**'s payments are calculated to repay the debt over, which carries across **Renewals** and is usually longer than one **Loan**.
+_Avoid_: Term, loan life
+
+**Amortization schedule**:
+The projected future payments of a **Loan**, each split into interest and principal, worked out from its latest actual balance.
+_Avoid_: Payment schedule, repayment plan
+
+**Interest charge**:
+Interest added to a **Loan**'s balance as interest expense on a given date, recorded separately from the payments that pay the **Loan** down.
+_Avoid_: Interest accrual, interest split, interest portion
+
+**Loan reconciliation**:
+The lender's stated balance of a **Loan** on a date, accepted as the truth: TallyBadger's balance is adjusted to match it, and nothing on or before that date changes afterwards.
+_Avoid_: Statement match, true-up, balance correction
+
+**Interest adjustment date**:
+The date a **Loan**'s regular payment cycle starts from; interest from the advance to this date is charged separately as an interest adjustment.
+_Avoid_: IAD, first payment date
+
 ## Capture
 
 **Companion app** (TallyBadger Companion):
