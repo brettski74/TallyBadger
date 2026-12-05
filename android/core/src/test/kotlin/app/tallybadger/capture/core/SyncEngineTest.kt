@@ -235,6 +235,26 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `a background run refreshes statuses hourly while uploaded captures are in review`() {
+        store.add(draft("review", t0))
+        serve(uploadStatus = "pending_review")
+        engine.sync()
+        paths()
+        serve(statuses = { ids -> "[" + ids.joinToString(",") { """{"client_id":"$it","status":"posted","review_reasons":[]}""" } + "]" })
+
+        clock.advance(Duration.ofMinutes(30))
+        assertEquals(SyncOutcome.Idle, engine.sync().outcome)
+        assertEquals(CaptureStatus.PENDING_REVIEW, store.row("review").status)
+
+        clock.advance(Duration.ofMinutes(31))
+        assertEquals(SyncOutcome.Reached, engine.sync().outcome)
+        assertEquals(CaptureStatus.POSTED, store.row("review").status)
+        // Nothing left in review: the next background run has nothing to do.
+        clock.advance(Duration.ofHours(2))
+        assertEquals(SyncOutcome.Idle, engine.sync().outcome)
+    }
+
+    @Test
     fun `forgets uploaded captures after 90 days`() {
         store.add(draft("old", t0))
         serve()

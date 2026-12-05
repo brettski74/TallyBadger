@@ -39,7 +39,8 @@ class SyncEngine(
         val waiting = store.waiting().sortedWith(compareBy({ it.capturedAt }, { it.clientId }))
         val cacheDue = SyncSchedule.cacheDue(store.loadCache(), now)
         val statusIds = store.uploadedAwaitingFinalStatus()
-        if (!manual && waiting.isEmpty() && !cacheDue) return SyncReport(SyncOutcome.Idle)
+        val statusDue = SyncSchedule.statusRefreshDue(statusIds.size, store.loadSyncState().lastAttemptAt, now)
+        if (!manual && waiting.isEmpty() && !cacheDue && !statusDue) return SyncReport(SyncOutcome.Idle)
 
         var uploaded = 0
         var sentToReview = 0

@@ -26,8 +26,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val state = store.loadSyncState()
         val waiting = store.waitingCount()
         val cache = store.loadCache()
-        val mayTry = SyncSchedule.nextAttempt(now, state, waiting, cache) != null &&
-            SyncSchedule.attemptOnWifiConnect(waiting, cache, now)
+        val inReview = store.uploadedAwaitingFinalStatus().size
+        val mayTry = SyncSchedule.nextAttempt(now, state, waiting, cache, inReview) != null &&
+            SyncSchedule.attemptOnWifiConnect(waiting, cache, now, inReview, state.lastAttemptAt)
         if (mayTry) container.syncRunner.run(manual = false)
         Result.success()
     }
