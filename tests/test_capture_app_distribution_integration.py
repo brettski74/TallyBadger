@@ -56,6 +56,43 @@ def test_apk_without_metadata_is_not_served(new_client, apk_dir: Path) -> None:
     assert anonymous.get("/capture-app/version").status_code == 404
 
 
+def test_missing_metadata_names_the_file(new_client, apk_dir: Path) -> None:
+    (apk_dir / "tallybadger-capture.apk").write_bytes(APK_BYTES)
+    response = new_client().get("/capture-app/version")
+    assert response.status_code == 404
+    assert str(apk_dir / "tallybadger-capture-version.json") in response.json()["detail"]
+
+
+def test_missing_apk_names_the_file(new_client, apk_dir: Path) -> None:
+    (apk_dir / "tallybadger-capture-version.json").write_text(json.dumps({"version_name": "x", "version_code": 1}))
+    response = new_client().get("/capture-app/apk")
+    assert response.status_code == 404
+    assert str(apk_dir / "tallybadger-capture.apk") in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("{not json", "not valid JSON"),
+        (json.dumps({"version_code": 1}), "version_name"),
+        (json.dumps({"version_name": "x"}), "version_code"),
+        (json.dumps({"version_name": "x", "version_code": "abc"}), "version_code"),
+        (json.dumps([1, 2]), "JSON object"),
+    ],
+)
+def test_malformed_metadata_is_a_server_error_naming_the_file_and_field(
+    new_client, apk_dir: Path, caplog: pytest.LogCaptureFixture, content: str, expected: str,
+) -> None:
+    (apk_dir / "tallybadger-capture.apk").write_bytes(APK_BYTES)
+    metadata = apk_dir / "tallybadger-capture-version.json"
+    metadata.write_text(content)
+    response = new_client().get("/capture-app/version")
+    assert response.status_code == 500
+    assert str(metadata) in response.json()["detail"]
+    assert expected in response.json()["detail"]
+    assert str(metadata) in caplog.text
+
+
 def test_404_when_no_directory_is_configured(
     http_client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

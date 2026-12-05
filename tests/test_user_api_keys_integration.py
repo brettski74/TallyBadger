@@ -267,7 +267,7 @@ def test_created_key_reports_the_public_key_hash_for_pairing(
     assert all("public_key_sha256" not in k and "secret" not in k for k in listed)
 
 
-def test_created_key_has_no_fingerprint_when_the_app_holds_no_certificate(
+def test_created_key_has_no_public_key_hash_when_the_app_holds_no_certificate(
     signed_in, monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     from tallybadger.core.config import get_settings
