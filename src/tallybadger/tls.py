@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import ipaddress
@@ -257,7 +258,7 @@ def install_self_signed(tls_dir: Path, sans: list[str], *, now: datetime | None 
 
 
 def describe(tls_dir: Path, *, now: datetime | None = None) -> list[str]:
-    """Status lines for the Instance's certificate: expiry, fingerprint and any renewal warning."""
+    """Status lines for the Instance's certificate: expiry, certificate and public-key hashes and any renewal warning."""
     moment = now or _now()
     info = _info(x509.load_pem_x509_certificates((tls_dir / CERT_NAME).read_bytes())[0])
     days = (info.not_after.date() - moment.date()).days
@@ -265,12 +266,27 @@ def describe(tls_dir: Path, *, now: datetime | None = None) -> list[str]:
         f"Certificate expires: {_day(info.not_after)} (in {days} days)"
         if days >= 0 else f"Certificate expires: {_day(info.not_after)} (expired)",
         f"Certificate SHA-256: {info.fingerprint}",
+        f"Public key SHA-256 (the Companion app pairing code carries this): {leaf_public_key_sha256(tls_dir)}",
     ]
     if info.not_after <= moment:
         lines.append(f"Warning: the certificate expired on {_day(info.not_after)}; renew it with tbad install-cert.")
     elif days < EXPIRY_WARNING_DAYS:
         lines.append(f"Warning: the certificate expires in {days} days; renew it with tbad install-cert.")
     return lines
+
+
+def leaf_public_key_sha256(tls_dir: Path) -> str | None:
+    """Lowercase hex SHA-256 of the served leaf's public key (SubjectPublicKeyInfo DER), or None if unreadable.
+
+    This is the hash a paired phone pins (#369, #377). It survives a renewal that keeps the key. Reading the served file keeps it correct
+    after ``tbad install-cert`` without any state of its own.
+    """
+    try:
+        leaf = x509.load_pem_x509_certificates((tls_dir / CERT_NAME).read_bytes())[0]
+    except (OSError, ValueError, IndexError):
+        return None
+    spki = leaf.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(spki).hexdigest()
 
 
 def internal_url(host: str = "127.0.0.1", mode: str | None = None) -> str:

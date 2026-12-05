@@ -21,6 +21,7 @@ const CATALOGUE: Record<string, string[]> = {
   "ledger-settings": ["read", "update"],
   reports: ["read"],
   scanner: ["use"],
+  captures: ["create", "read", "review"],
   backup: ["export", "import"],
   users: ["manage"],
   roles: ["manage"],

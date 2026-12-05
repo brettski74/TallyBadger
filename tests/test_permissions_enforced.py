@@ -52,10 +52,11 @@ SAMPLES = [
     ("POST", "/cheque-register-filter-presets", "filter-presets:create"),
     ("PUT", "/journal-entry-filter-presets/1", "filter-presets:update"),
     ("DELETE", "/cheque-register-filter-presets/1", "filter-presets:delete"),
-    ("GET", "/ledger-settings", "ledger-settings:read"),
     ("PATCH", "/ledger-settings", "ledger-settings:update"),
     ("GET", "/reports/balance-sheet/export", "reports:read"),
     ("POST", "/scanner/flatbed", "scanner:use"),
+    ("POST", "/captures", "captures:create"),
+    ("GET", "/captures/status?client_ids=x", "captures:create"),
     ("POST", "/backup/export", "backup:export"),
     ("POST", "/backup/import", "backup:import"),
     ("GET", "/users", "users:manage"),
@@ -92,6 +93,14 @@ def test_scan_endpoints_also_need_their_resources_create(client_with_permissions
     assert (r.status_code, r.json()) == (403, {"detail": "Missing permission scanner:use."})
     r = client_with_permissions().post(path, headers=ORIGIN)
     assert r.json() == {"detail": f"Missing permission {create}, scanner:use."}
+
+
+def test_ledger_settings_read_needs_either_ledger_settings_or_accounts_read(client_with_permissions) -> None:
+    c = client_with_permissions(*(p for p in ALL_PERMISSIONS if p not in ("ledger-settings:read", "accounts:read")))
+    r = c.get("/ledger-settings")
+    assert (r.status_code, r.json()) == (
+        403, {"detail": "Missing permission ledger-settings:read or accounts:read."},
+    )
 
 
 def test_signed_in_only_routes_need_no_permission(client_with_permissions) -> None:

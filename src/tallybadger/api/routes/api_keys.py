@@ -11,6 +11,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
+from tallybadger import tls
 from tallybadger.auth.access import acting_auth_service, requires, requires_any
 from tallybadger.auth.permissions import UnknownPermissionError
 from tallybadger.auth.service import (
@@ -22,6 +23,7 @@ from tallybadger.auth.service import (
     SignedInUser,
     SystemApiKeyError,
 )
+from tallybadger.core.config import get_settings
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
@@ -38,9 +40,14 @@ def create_api_key(
     user: SignedInUser = Depends(requires("api-keys:create")),
     auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
-    """The response carries ``secret`` this once; only its SHA-256 is stored."""
+    """The response carries ``secret`` this once; only its SHA-256 is stored.
+
+    It also carries ``public_key_sha256``, the SHA-256 of the public key of the certificate this app serves
+    (null when it holds none, e.g. behind a proxy), so the desktop can build the phone pairing QR.
+    """
     try:
-        return _public(auth.create_api_key(user, body.name, body.permissions, body.expires_at))
+        created = _public(auth.create_api_key(user, body.name, body.permissions, body.expires_at))
+        return {**created, "public_key_sha256": tls.leaf_public_key_sha256(get_settings().tls_dir)}
     except (ApiKeyInvalidError, UnknownPermissionError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except ApiKeyExistsError as exc:

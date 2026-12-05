@@ -140,6 +140,15 @@ class SignedInUser:
     """What the request may do: the Role's Permissions, intersected with the key's for an API key."""
     api_key_name: str | None = None
     """The API key's name, for audit attribution; set with ``api_key_permissions``."""
+    key_user_role_permissions: frozenset[str] | None = None
+    """The User's Role's Permissions before the key's are intersected in; set with ``api_key_permissions``."""
+
+    @property
+    def role_grants(self) -> frozenset[str]:
+        """What the User's Role grants, whatever the request authenticated with (#365)."""
+        if self.key_user_role_permissions is not None:
+            return self.key_user_role_permissions
+        return self.permissions
 
     def identity(self) -> dict:
         """The /auth/me and /auth/login response."""
@@ -590,6 +599,7 @@ class AuthService(ActsAs):
         return SignedInUser(row["id"], row["username"], password_due,
                             api_key_permissions=key_permissions, role=row["role_name"],
                             api_key_name=row["key_name"],
+                            key_user_role_permissions=frozenset(row["role_permissions"]),
                             permissions=effective_permissions(key_permissions, row["role_permissions"]))
 
     def get_user_id(self, username: str) -> int:

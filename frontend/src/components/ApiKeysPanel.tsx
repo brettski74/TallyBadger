@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
-import { createApiKey, listApiKeys, revokeApiKey, type ApiKey, type CreatedApiKey } from "../api/apiKeys";
+import { PHONE_PRESET, createApiKey, listApiKeys, revokeApiKey, type ApiKey, type CreatedApiKey } from "../api/apiKeys";
+import { CreatedApiKeyNotice } from "./CreatedApiKeyNotice";
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -56,21 +57,7 @@ export function ApiKeysPanel({ all = false, grantable }: Props) {
   return (
     <div className="api-keys-panel">
       {error && <p className="error-text" role="alert">{error}</p>}
-      {created && (
-        <div className="api-key-secret" role="status" aria-label="New API key secret">
-          <p>
-            Copy the secret for <strong>{created.name}</strong> now. It is shown only this once and can't be
-            retrieved later.
-          </p>
-          <code>{created.secret}</code>
-          <div className="cheque-register-actions">
-            <button type="button" className="button-secondary" onClick={() => void navigator.clipboard?.writeText(created.secret)}>
-              Copy
-            </button>
-            <button type="button" onClick={() => setCreated(null)}>Done</button>
-          </div>
-        </div>
-      )}
+      {created && <CreatedApiKeyNotice created={created} onDone={() => setCreated(null)} />}
       {grantable && !created && (
         <CreateApiKeyForm grantable={grantable} onCreated={(key) => { setCreated(key); void reload(); }} />
       )}
@@ -151,6 +138,13 @@ function CreateApiKeyForm({ grantable, onCreated }: { grantable: string[]; onCre
         Expires (optional)
         <input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
       </label>
+      <button
+        type="button"
+        className="button-secondary"
+        onClick={() => setChosen(PHONE_PRESET.filter((p) => grantable.includes(p)))}
+      >
+        Phone (Companion app)
+      </button>
       <fieldset>
         <legend>Permissions (only those your Role grants)</legend>
         {grantable.map((permission) => (

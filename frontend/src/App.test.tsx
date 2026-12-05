@@ -21,6 +21,9 @@ function mockFetchImplementation(handlers: Array<(input: RequestInfo | URL, init
         password_required_log10: 11.976,
       });
     }
+    if (input.toString().includes("/captures")) {
+      return Response.json({ captures: [], pending_count: 0 });
+    }
     const handler = handlers[Math.min(call, handlers.length - 1)];
     call += 1;
     return handler(input, init);

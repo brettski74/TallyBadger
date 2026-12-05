@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     scanner_device_uri: str | None = None
     ui_dir: Path | None = None
     sql_dir: Path | None = None
+    companion_app_dir: Path | None = None
     release: str = "dev"
     instance_name: str = "TallyBadger"
     instance_kind: Literal["prod", "uat"] = "uat"

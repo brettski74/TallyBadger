@@ -55,8 +55,8 @@ def test_created_secret_is_shown_once_and_works_as_bearer(api_key_auth: AuthServ
 
     with new_client() as program:
         assert program.get("/accounts", headers=bearer(key["secret"])).status_code == 200
-        r = program.get("/ledger-settings", headers=bearer(key["secret"]))
-        assert r.status_code == 403 and r.json()["detail"] == "Missing permission ledger-settings:read."
+        r = program.get("/cheques", headers=bearer(key["secret"]))
+        assert r.status_code == 403 and r.json()["detail"] == "Missing permission cheques:read."
     with new_client() as program:
         listed = program.get("/api-keys", headers=bearer(key["secret"]))
     assert listed.status_code == 403  # the key lacks api-keys:create
@@ -236,3 +236,47 @@ def test_a_password_due_users_keys_are_refused_until_the_password_changes(
         assert r.json()["detail"] == "Password change required: choose a new password before continuing."
         api_key_auth.set_password(KEY_TESTER, "brand new horse battery staple")
         assert c.get("/accounts").status_code == 200
+
+
+def test_created_key_reports_the_public_key_hash_for_pairing(
+    signed_in, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from tallybadger import tls
+    from tallybadger.core.config import get_settings
+
+    cert_pem, _ = tls.generate_self_signed(["books.lan"])
+    (tmp_path / "cert.pem").write_bytes(cert_pem)
+    monkeypatch.setenv("TALLYBADGER_TLS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        with signed_in("alice") as c:
+            key = create(c, "phone", ["captures:create"])
+            listed = c.get("/api-keys").json()
+    finally:
+        get_settings.cache_clear()
+    import hashlib
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    spki = x509.load_pem_x509_certificate(cert_pem).public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    assert key["public_key_sha256"] == hashlib.sha256(spki).hexdigest()
+    assert "certificate_sha256" not in key
+    assert all("public_key_sha256" not in k and "secret" not in k for k in listed)
+
+
+def test_created_key_has_no_public_key_hash_when_the_app_holds_no_certificate(
+    signed_in, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from tallybadger.core.config import get_settings
+
+    monkeypatch.setenv("TALLYBADGER_TLS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        with signed_in("alice") as c:
+            key = create(c, "phone", ["captures:create"])
+    finally:
+        get_settings.cache_clear()
+    assert key["public_key_sha256"] is None
