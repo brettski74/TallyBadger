@@ -2402,6 +2402,16 @@ tr.row-selected {
   margin: 0.75rem 0;
 }
 
+/* Loans (#385): rate and payment changes, and the terms correction form, in the Loan view. */
+.loan-changes {
+  margin-top: 1rem;
+}
+
+.loan-change-form,
+.loan-terms-form {
+  margin: 0.75rem 0;
+}
+
 /* Loan reconciliations (#383) in the Loan view. */
 .loan-reconciliations {
   margin-top: 1.25rem;

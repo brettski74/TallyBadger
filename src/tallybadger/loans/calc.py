@@ -13,7 +13,7 @@ any other interval (a partial first period, the interest adjustment period) is c
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Literal, get_args
@@ -216,9 +216,44 @@ class ScheduleRow:
 
 
 @dataclass(frozen=True)
+class LoanChange:
+    """A dated rate change, payment change, or both (#385).
+
+    Days from ``effective_date`` on use ``annual_rate``; scheduled payments from it on use
+    ``payment``. A rate change without a payment follows the Loan's rate-change policy.
+    """
+
+    effective_date: date
+    annual_rate: Decimal | None = None
+    payment: Decimal | None = None
+
+
+RateChangePolicy = Literal["held", "recalculated"]
+
+
+@dataclass(frozen=True)
 class Projection:
     rows: list[ScheduleRow]
     balance_at_maturity: Decimal
+    changes: list[LoanChange] = field(default_factory=list)
+    """The changes applied after ``from_date``, a recalculated payment filled in where the policy derived one."""
+
+
+def remaining_amortization_months(terms: LoanTerms, on: date) -> int:
+    """Months of the amortization period left on ``on``: whole months since the start date are used up."""
+    start = terms.start_date
+    elapsed = (on.year - start.year) * 12 + (on.month - start.month)
+    if add_months(start, elapsed, anchor_day=start.day) > on:
+        elapsed -= 1
+    return max(terms.amortization_months - max(elapsed, 0), 1)
+
+
+def recalculated_payment(terms: LoanTerms, *, on: date, balance: Decimal, annual_rate: Decimal) -> Decimal:
+    """The payment that repays ``balance`` owed going into ``on`` over the amortization left then."""
+    return standard_payment(
+        balance, annual_rate, terms.compounding, terms.payment_frequency,
+        remaining_amortization_months(terms, on),
+    )
 
 
 def period_interest(
@@ -229,13 +264,7 @@ def period_interest(
     Exactly one scheduled period ending on a scheduled date is charged at the periodic rate;
     anything else at the daily rate over the actual days.
     """
-    if on <= since:
-        return Decimal("0.00")
-    if on >= terms.first_payment_date and period_start(terms, on) == since and _is_scheduled(terms, on):
-        with localcontext() as ctx:
-            ctx.prec = _PRECISION
-            return to_cents(balance * periodic_rate(annual_rate, terms.compounding, terms.payment_frequency))
-    return to_cents(interest_over_days(balance, annual_rate, terms.compounding, (on - since).days))
+    return interest_charge(terms, since=since, on=on, balance=balance, activity=(), rates=[(since, annual_rate)])
 
 
 def _is_scheduled(terms: LoanTerms, value: date) -> bool:
@@ -243,32 +272,65 @@ def _is_scheduled(terms: LoanTerms, value: date) -> bool:
 
 
 def project_schedule(
-    terms: LoanTerms, *, from_date: date, balance: Decimal, annual_rate: Decimal, payment: Decimal,
+    terms: LoanTerms,
+    *,
+    from_date: date,
+    balance: Decimal,
+    annual_rate: Decimal,
+    payment: Decimal,
+    changes: Iterable[LoanChange] = (),
+    policy: RateChangePolicy = "held",
 ) -> Projection:
     """The projected Amortization schedule from ``balance`` at the end of ``from_date`` to maturity.
 
-    Every scheduled payment is assumed on time and equal to ``payment`` (the last one only pays
-    off what is left). An interest adjustment date after ``from_date`` adds an interest-only row.
+    ``annual_rate`` and ``payment`` are in effect at ``from_date``; ``changes`` dated after it
+    apply from their dates (earlier ones are ignored: they are already in the rate and payment).
+    A rate change without a payment keeps the payment under ``held`` and, under
+    ``recalculated``, derives the payment that repays the balance owed going into its date over
+    the amortization left (``recalculated_payment``). Every scheduled payment is assumed on time
+    (the last one only pays off what is left). An interest adjustment date after ``from_date``
+    adds an interest-only row.
     """
+    pending = sorted((c for c in changes if c.effective_date > from_date), key=lambda c: c.effective_date)
+    rates = [(from_date, Decimal(annual_rate))]
+    rates += [(c.effective_date, Decimal(c.annual_rate)) for c in pending if c.annual_rate is not None]
+    applied: list[LoanChange] = []
     rows: list[ScheduleRow] = []
     balance = to_cents(Decimal(balance))
+    payment = Decimal(payment)
     since = from_date
+
+    def interest(on: date) -> Decimal:
+        return interest_charge(terms, since=since, on=on, balance=balance, activity=(), rates=rates)
+
     iad = terms.interest_adjustment_date
     if iad is not None and from_date < iad <= terms.maturity_date:
-        interest = period_interest(terms, balance, annual_rate, since=since, on=iad)
-        rows.append(ScheduleRow(iad, "interest_adjustment", interest, interest, Decimal("0.00"), balance))
+        charged = interest(iad)
+        rows.append(ScheduleRow(iad, "interest_adjustment", charged, charged, Decimal("0.00"), balance))
         since = iad
 
     for due in scheduled_payment_dates(terms, after=since, until=terms.maturity_date):
         if balance <= 0:
             break
-        interest = period_interest(terms, balance, annual_rate, since=since, on=due)
-        paid = min(Decimal(payment), balance + interest)
-        principal = paid - interest
+        charged = interest(due)
+        while pending and pending[0].effective_date <= due:
+            change = pending.pop(0)
+            if change.payment is not None:
+                payment = Decimal(change.payment)
+            elif policy == "recalculated":
+                # Owed going into the change's date: no payment since ``since`` has moved it.
+                payment = recalculated_payment(
+                    terms, on=change.effective_date, balance=balance, annual_rate=change.annual_rate,
+                )
+                change = replace(change, payment=payment)
+            applied.append(change)
+        paid = min(payment, balance + charged)
+        principal = paid - charged
         balance = balance - principal
-        rows.append(ScheduleRow(due, "payment", to_cents(paid), interest, to_cents(principal), to_cents(balance)))
+        rows.append(ScheduleRow(due, "payment", to_cents(paid), charged, to_cents(principal), to_cents(balance)))
         since = due
-    return Projection(rows=rows, balance_at_maturity=to_cents(balance))
+    applied += pending  # after maturity or payoff: nothing left to apply them to
+    return Projection(rows=rows, balance_at_maturity=to_cents(balance), changes=applied)
 
 
 # --- Interest charges from actual activity (#381) ------------------------------------------

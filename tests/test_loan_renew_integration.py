@@ -223,3 +223,15 @@ def test_a_viewer_cannot_renew(client_with_permissions, api, chart, ledger) -> N
     loan = matured_elm_st(api, chart, ledger)
     r = client_with_permissions("loans:read").post(f"/loans/{loan['id']}/renew", json={})
     assert (r.status_code, r.json()) == (403, {"detail": "Missing permission loans:manage."})
+
+
+def test_a_renewed_loans_maturity_cant_be_corrected(api, chart, ledger, today) -> None:
+    loan = matured_elm_st(api, chart, ledger)
+    today(date(2026, 5, 1))
+    renew(api, loan, account="new", name="Elm St mortgage 2026")
+    r = api.patch(f"/loans/{loan['id']}", json={"maturity_date": "2026-06-15"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == (
+        'Loan "Elm St mortgage" was renewed by Loan "Elm St mortgage 2026" at its maturity: '
+        "its maturity date can't change"
+    )

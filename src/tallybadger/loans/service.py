@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any, Self
 
 from psycopg import errors
+from pydantic import ValidationError
 from psycopg.rows import dict_row
 from pydantic import ValidationError
 
@@ -27,6 +28,7 @@ from tallybadger.ledger.service import (
     LedgerValidationError,
 )
 from tallybadger.loans.calc import (
+    LoanChange,
     LoanTerms,
     Projection,
     charge_dates,
@@ -37,7 +39,8 @@ from tallybadger.loans.calc import (
     unposted_interest,
 )
 from tallybadger.loans.models import (
-    ActualRowOut, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationCreate,
+    ActualRowOut, LoanChangeCreate, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPatch, LoanPreviewOut,
+    LoanReconciliationCreate,
     LoanReconciliationOut, LoanRenew, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
 )
 
@@ -272,12 +275,19 @@ class LoanService(ActsAs):
 
     @staticmethod
     def _projection(terms: LoanTerms, *, as_of: date, balance: Decimal, changes: list[dict]) -> Projection:
-        """The projected Amortization schedule from ``as_of``, at the rate and payment in effect then."""
+        """The projected Amortization schedule from ``as_of``, applying known future changes (#385).
+
+        Starts at the rate and payment in effect at ``as_of``. Stored changes are already resolved:
+        a ``recalculated`` rate change was stored with its derived payment, so a NULL payment means
+        the payment in effect carries on (``held``).
+        """
         def latest(field: str) -> Decimal:
             return Decimal([c[field] for c in changes if c[field] is not None and c["effective_date"] <= as_of][-1])
 
         return project_schedule(
             terms, from_date=as_of, balance=balance, annual_rate=latest("annual_rate"), payment=latest("payment"),
+            changes=[LoanChange(c["effective_date"], c["annual_rate"], c["payment"]) for c in changes],
+            policy="held",
         )
 
     # --- create ----------------------------------------------------------------------------
@@ -836,6 +846,190 @@ class LoanService(ActsAs):
         if loan["reconciled_on"] is None:
             loan["reconciled_on"] = loan["start_date"]
         return loan
+
+
+    # --- rate and payment changes, term corrections (#385) -----------------------------------
+
+    def add_change(self, loan_id: int, payload: LoanChangeCreate) -> LoanOut:
+        """Record a rate change, payment change or both, and recompute the charges it affects.
+
+        A rate without a payment follows the Loan's policy: ``held`` stores no payment (the one in
+        effect carries on), ``recalculated`` stores the payment that repays what is owed going into
+        the effective date over the amortization left then (owed per the account up to today,
+        projected beyond). Refused on or before the latest Loan reconciliation or after the end.
+        """
+        with self._transaction() as tx:
+            tx._add_change(loan_id, payload)
+        return self.get(loan_id)
+
+    def delete_change(self, loan_id: int, change_id: int) -> None:
+        """Delete a change dated after the latest Loan reconciliation, and recompute the charges it affected."""
+        with self._transaction() as tx:
+            tx._delete_change(loan_id, change_id)
+
+    def patch(self, loan_id: int, payload: LoanPatch) -> LoanOut:
+        """Correct a Loan's terms; Interest charges are recomputed from the earliest date they affect.
+
+        Refused when that date is on or before the latest Loan reconciliation. Terms that don't
+        change Interest charges (name, lender, grace days, policy, amortization, the opening
+        payment, ...) are always correctable; a changed policy only affects changes added later.
+        """
+        with self._transaction() as tx:
+            tx._patch(loan_id, payload)
+        return self.get(loan_id)
+
+    def _add_change(self, loan_id: int, payload: LoanChangeCreate) -> None:
+        self._lock(loan_id)
+        loan = self._charge_basis(loan_id)
+        effective = payload.effective_date
+        self._refuse_frozen_term(loan, effective, f"a change dated {effective}")
+        if effective > loan["end_date"]:
+            raise LedgerValidationError(
+                f'Loan "{loan["name"]}" ends on {loan["end_date"]}: a change dated {effective} is after it'
+            )
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT 1 FROM loan_changes WHERE loan_id = %s AND effective_date = %s", (loan_id, effective),
+                )
+                if cur.fetchone() is not None:
+                    raise LedgerConflictError(
+                        f'Loan "{loan["name"]}" already has a change dated {effective}; delete it first'
+                    )
+                payment = payload.payment
+                if payment is None and loan["rate_change_policy"] == "recalculated":
+                    payment = self._recalculated_payment(cur, loan, payload)
+                cur.execute(
+                    "INSERT INTO loan_changes (loan_id, effective_date, annual_rate, payment) VALUES (%s, %s, %s, %s)",
+                    (loan_id, effective, payload.annual_rate, payment),
+                )
+        if payload.annual_rate is not None:
+            self.recompute_charges(loan_id, after=effective)
+
+    def _recalculated_payment(self, cur, loan: dict, payload: LoanChangeCreate) -> Decimal | None:
+        """The payment ``recalculated`` derives for a rate change, from the books as they stand today."""
+        basis = max(min(payload.effective_date - timedelta(days=1), self._today()), loan["start_date"])
+        cur.execute(
+            "SELECT effective_date, annual_rate, payment FROM loan_changes WHERE loan_id = %s ORDER BY effective_date",
+            (loan["id"],),
+        )
+        stored = [LoanChange(r["effective_date"], r["annual_rate"], r["payment"]) for r in cur.fetchall()]
+        in_effect = [c for c in stored if c.effective_date <= basis]
+        projection = project_schedule(
+            _calc_terms(loan),
+            from_date=basis,
+            balance=self._balance_owed(cur, loan["liability_account_id"], basis),
+            annual_rate=next(c.annual_rate for c in reversed(in_effect) if c.annual_rate is not None),
+            payment=next(c.payment for c in reversed(in_effect) if c.payment is not None),
+            changes=[*stored, LoanChange(payload.effective_date, payload.annual_rate)],
+            policy="recalculated",
+        )
+        return next(c.payment for c in projection.changes if c.effective_date == payload.effective_date)
+
+    def _delete_change(self, loan_id: int, change_id: int) -> None:
+        self._lock(loan_id)
+        loan = self._charge_basis(loan_id)
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT effective_date, annual_rate FROM loan_changes WHERE id = %s AND loan_id = %s",
+                    (change_id, loan_id),
+                )
+                change = cur.fetchone()
+                if change is None:
+                    raise LedgerNotFoundError(f'Loan "{loan["name"]}" has no change {change_id}')
+                effective = change["effective_date"]
+                self._refuse_frozen_term(loan, effective, f"its change dated {effective}")
+                cur.execute("DELETE FROM loan_changes WHERE id = %s", (change_id,))
+        if change["annual_rate"] is not None:
+            self.recompute_charges(loan_id, after=effective)
+
+    def _patch(self, loan_id: int, payload: LoanPatch) -> None:
+        self._lock(loan_id)
+        current = self.get(loan_id)
+        fields = payload.model_dump(exclude_unset=True)
+        opening_change = current.changes[0]
+        merged = self._merged_terms(current, fields)
+        old_terms, new_terms = current.calc_terms(), merged.calc_terms()
+        loan = self._charge_basis(loan_id)
+
+        if current.renewal_loan_id is not None and merged.maturity_date != current.maturity_date:
+            raise LedgerConflictError(
+                f'Loan "{current.name}" was renewed by Loan "{current.renewal_loan_name}" at its maturity: '
+                "its maturity date can't change"
+            )
+
+        affected: list[date] = []
+        latest = max(old_terms.maturity_date, new_terms.maturity_date)
+        old_dates = set(charge_dates(old_terms, after=current.start_date, until=latest))
+        new_dates = set(charge_dates(new_terms, after=current.start_date, until=latest))
+        if old_dates != new_dates:
+            affected.append(min(old_dates ^ new_dates))
+        if merged.compounding != current.compounding or merged.annual_rate != opening_change.annual_rate:
+            affected.append(current.start_date + timedelta(days=1))
+        if merged.maturity_date != current.maturity_date:
+            affected.append(min(merged.maturity_date, current.maturity_date) + timedelta(days=1))
+        if merged.interest_account_id != current.interest_account_id:
+            affected.append(loan["reconciled_on"] + timedelta(days=1))
+        earliest = min(affected) if affected else None
+        if earliest is not None:
+            self._refuse_frozen_term(loan, earliest, f"the corrected terms change Interest charges from {earliest}")
+
+        loan_columns = {k: v for k, v in fields.items() if k not in ("annual_rate", "payment")}
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                if {"lender_party_id", "interest_account_id"} & fields.keys():
+                    self._check_parties_and_accounts(cur, merged)
+                if loan_columns:
+                    assignments = ", ".join(f"{column} = %({column})s" for column in loan_columns)
+                    try:
+                        cur.execute(f"UPDATE loans SET {assignments} WHERE id = %(id)s", {**loan_columns, "id": loan_id})
+                    except errors.ExclusionViolation as exc:
+                        raise LedgerConflictError(
+                            f'Loan "{current.name}": liability account "{current.liability_account_name}" belongs '
+                            f"to another Loan after {current.maturity_date}, so its maturity can't move to "
+                            f"{merged.maturity_date}"
+                        ) from exc
+                    except errors.CheckViolation as exc:
+                        raise LedgerValidationError(
+                            f'Loan "{current.name}": the corrected terms are inconsistent ({exc.diag.constraint_name})'
+                        ) from exc
+                if {"annual_rate", "payment"} & fields.keys():
+                    cur.execute(
+                        "UPDATE loan_changes SET annual_rate = %s, payment = %s WHERE id = %s",
+                        (merged.annual_rate, merged.payment, opening_change.id),
+                    )
+        if earliest is not None:
+            self.recompute_charges(loan_id, after=earliest - timedelta(days=1))
+
+    @staticmethod
+    def _merged_terms(current: LoanOut, fields: dict) -> LoanCreate:
+        """The Loan's terms with ``fields`` applied, validated as a whole as on create."""
+        opening_change = current.changes[0]
+        values = {
+            name: getattr(current, name)
+            for name in LoanCreate.model_fields
+            if name not in ("opening_balance", "annual_rate", "payment", "adjustment_account_id")
+        }
+        values.update(
+            opening_balance=current.reconciliations[0].lender_balance,
+            annual_rate=opening_change.annual_rate,
+            payment=opening_change.payment,
+        )
+        values.update(fields)
+        try:
+            return LoanCreate.model_validate(values)
+        except ValidationError as exc:
+            problems = "; ".join(str(error["msg"]).removeprefix("Value error, ") for error in exc.errors())
+            raise LedgerValidationError(f'Loan "{current.name}": {problems}') from exc
+
+    @staticmethod
+    def _refuse_frozen_term(loan: dict, day: date, what: str) -> None:
+        if day <= loan["reconciled_on"]:
+            raise LedgerValidationError(
+                f'Loan "{loan["name"]}" is reconciled to {loan["reconciled_on"]}: nothing dated on or before '
+                f"then can change ({what})"
+            )
 
 
 def _whole_months(start: date, end: date) -> int:
