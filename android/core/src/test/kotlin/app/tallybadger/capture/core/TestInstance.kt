@@ -18,7 +18,7 @@ class TestInstance(val certificate: HeldCertificate = selfSigned()) : AutoClosea
     val fingerprint: String get() = fingerprintOf(certificate)
 
     fun pairing(key: String = "tbk_test.secret", pinned: String = fingerprint) =
-        Pairing(version = 1, url = server.url("/").toString().trimEnd('/'), key = key, sha256 = pinned)
+        Pairing(version = 2, url = server.url("/").toString().trimEnd('/'), key = key, sha256 = pinned)
 
     override fun close() = server.shutdown()
 
@@ -29,7 +29,7 @@ class TestInstance(val certificate: HeldCertificate = selfSigned()) : AutoClosea
             .build()
 
         fun fingerprintOf(cert: HeldCertificate): String =
-            MessageDigest.getInstance("SHA-256").digest(cert.certificate.encoded)
+            MessageDigest.getInstance("SHA-256").digest(cert.keyPair.public.encoded)
                 .joinToString("") { "%02x".format(it) }
     }
 }

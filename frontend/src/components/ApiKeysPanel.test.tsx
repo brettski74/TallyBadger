@@ -46,7 +46,7 @@ function serveKeys(initial: ApiKey[], certificateSha256: string | null = FINGERP
       if (key === "POST /api-keys") {
         const created = apiKey(99, body.name, { permissions: body.permissions, expires_at: body.expires_at });
         keys = [created, ...keys];
-        return reply(201, { ...created, secret: SECRET, certificate_sha256: certificateSha256 });
+        return reply(201, { ...created, secret: SECRET, public_key_sha256: certificateSha256 });
       }
       const match = url.pathname.match(/^\/api-keys\/(\d+)$/);
       if (method === "DELETE" && match) {
@@ -131,7 +131,7 @@ describe("My API keys", () => {
     const shown = await screen.findByRole("status", { name: "New API key secret" });
     expect(await within(shown).findByRole("img", { name: "Pairing QR code" })).toBeTruthy();
     expect(qr.encoded.map((text) => JSON.parse(text))).toEqual([
-      { v: 1, url: window.location.origin, key: SECRET, sha256: FINGERPRINT },
+      { v: 2, url: window.location.origin, key: SECRET, sha256: FINGERPRINT },
     ]);
 
     fireEvent.click(within(shown).getByRole("button", { name: "Done" }));
