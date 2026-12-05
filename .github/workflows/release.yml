@@ -32,6 +32,36 @@ jobs:
         run: python3 scripts/check_release_ci.py "$GITHUB_SHA"
       - name: Name the Release in UTC
         run: echo "RELEASE=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      # The Capture app is signed with the owner's keystore (repository secrets) and carries this Release's name
+      # as its version (ADR-0002). Without the secrets the build falls back to the debug key.
+      # Outputs: dist/capture-app/tallybadger-capture.apk and tallybadger-capture-version.json
+      # ({"version_name", "version_code"}), for the image build (#375) and the Release assets.
+      - name: Build and sign the Capture app
+        working-directory: android
+        env:
+          CAPTURE_APP_RELEASE: ${{ env.RELEASE }}
+          CAPTURE_APP_KEYSTORE_BASE64: ${{ secrets.CAPTURE_APP_KEYSTORE_BASE64 }}
+          CAPTURE_APP_KEYSTORE_PASSWORD: ${{ secrets.CAPTURE_APP_KEYSTORE_PASSWORD }}
+          CAPTURE_APP_KEY_ALIAS: ${{ secrets.CAPTURE_APP_KEY_ALIAS }}
+          CAPTURE_APP_KEY_PASSWORD: ${{ secrets.CAPTURE_APP_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease :app:writeVersionMetadata
+          mkdir -p ../dist/capture-app
+          cp app/build/outputs/apk/release/app-release.apk ../dist/capture-app/tallybadger-capture.apk
+          cp app/build/outputs/capture-app-version.json ../dist/capture-app/tallybadger-capture-version.json
+          if [ -z "$CAPTURE_APP_KEYSTORE_BASE64" ]; then
+            echo "::warning::CAPTURE_APP_KEYSTORE_BASE64 is not set: the Capture app is signed with the debug key and cannot upgrade an app signed by the owner's key."
+          fi
+      - name: Keep the Capture app for later steps
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-app
+          path: dist/capture-app/
       - name: Build Release image
         run: |
           docker build \
@@ -49,4 +79,5 @@ jobs:
             -f "ref=refs/tags/$RELEASE" -f "sha=$GITHUB_SHA" --silent
           docker push "$IMAGE:$RELEASE"
           gh release create "$RELEASE" install.sh \
+            dist/capture-app/tallybadger-capture.apk dist/capture-app/tallybadger-capture-version.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE" --generate-notes --latest
