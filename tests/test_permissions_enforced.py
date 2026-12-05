@@ -59,6 +59,7 @@ SAMPLES = [
     ("GET", "/captures/status?client_ids=x", "captures:create"),
     ("GET", "/loans", "loans:read"),
     ("GET", "/loans/1", "loans:read"),
+    ("GET", "/loans/1/schedule", "loans:read"),
     ("POST", "/loans/preview", "loans:manage"),
     ("POST", "/loans", "loans:manage"),
     ("POST", "/backup/export", "backup:export"),

@@ -216,3 +216,43 @@ class LoanOut(Audited):
 
 class LoanListOut(BaseModel):
     loans: list[LoanOut]
+
+
+ActualRowKind = Literal[
+    "payment", "interest_charge", "reconciliation_adjustment", "balance_transfer", "prepayment_penalty", "other",
+]
+
+
+class ActualRowOut(BaseModel):
+    """One journal entry on the Loan's account, with the balance owed after it."""
+
+    date: date
+    kind: ActualRowKind
+    """A Loan-owned entry's kind; otherwise ``payment`` if it lowers the balance owed, else ``other``."""
+    entry_id: int
+    description: str
+    amount: Decimal
+    """Change to the balance owed (positive: more owed)."""
+    balance: Decimal
+
+
+class YearInterestOut(BaseModel):
+    year: int
+    posted_interest: Decimal
+    """Interest charges posted in the calendar year."""
+    projected_interest: Decimal
+    """Projected rows' interest in the year, plus (in the as-of year) the unposted interest."""
+
+
+class LoanScheduleOut(BaseModel):
+    """``GET /loans/{id}/schedule``: what happened up to ``as_of`` (today, within the Loan), then the forecast."""
+
+    loan_id: int
+    as_of: date
+    actual_rows: list[ActualRowOut]
+    unposted_interest: Decimal
+    """Interest built up from the last Interest charge to ``as_of``, not yet posted."""
+    projected_rows: list[ScheduleRowOut]
+    """From ``as_of`` to maturity, starting from the balance owed plus the unposted interest."""
+    interest_by_year: list[YearInterestOut]
+    balance_at_maturity: Decimal

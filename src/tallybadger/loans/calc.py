@@ -271,29 +271,6 @@ def project_schedule(
     return Projection(rows=rows, balance_at_maturity=to_cents(balance))
 
 
-def project_from_latest_actual(
-    terms: LoanTerms,
-    *,
-    reconciled_on: date,
-    lender_balance: Decimal,
-    activity: Iterable[tuple[date, Decimal]],
-    as_of: date,
-    annual_rate: Decimal,
-    payment: Decimal,
-) -> Projection:
-    """The Amortization schedule projected from the latest actual balance (#383).
-
-    The latest Loan reconciliation's lender balance is the truth on ``reconciled_on``; the
-    actual ``activity`` after it (date, change to the balance owed: charges, payments,
-    adjustments), up to ``as_of``, carries it forward. The projection starts at the last of
-    those dates, so its next period is charged from there.
-    """
-    since = [(day, Decimal(delta)) for day, delta in activity if reconciled_on < day <= as_of]
-    start = max([reconciled_on, *(day for day, _ in since)])
-    balance = Decimal(lender_balance) + sum((delta for _, delta in since), Decimal("0"))
-    return project_schedule(terms, from_date=start, balance=balance, annual_rate=annual_rate, payment=payment)
-
-
 # --- Interest charges from actual activity (#381) ------------------------------------------
 
 
@@ -397,3 +374,23 @@ def interest_charges(
             charges.append(InterestCharge(on, amount))
         previous = on
     return charges
+
+
+def unposted_interest(
+    terms: LoanTerms,
+    *,
+    since: date,
+    balance: Decimal,
+    on: date,
+    rates: Sequence[tuple[date, Decimal]],
+    activity: Sequence[tuple[date, Decimal]] = (),
+) -> Decimal:
+    """Interest built up from the last Interest charge (``since``) to the end of ``on``, not yet posted.
+
+    What the charges due after ``since`` plus an on-demand charge on ``on`` would come to:
+    scheduled charges in between compound into the rest, as they would when posted.
+    """
+    charges = interest_charges(
+        terms, since=since, balance=balance, until=on, rates=rates, activity=activity, extra_dates=[on],
+    )
+    return sum((c.amount for c in charges), Decimal("0.00"))

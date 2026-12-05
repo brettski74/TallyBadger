@@ -31,6 +31,7 @@ import {
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
+import { LoanScheduleView } from "./LoanScheduleView";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
@@ -433,6 +434,8 @@ function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
         </dl>
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
+        {/* Posting interest or a reconciliation changes the Loan: remount to reload the schedule. */}
+        <LoanScheduleView key={`${loan.current_balance}:${loan.reconciliations.length}`} loanId={loan.id} />
       </div>
     </dialog>
   );

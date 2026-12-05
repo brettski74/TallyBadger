@@ -79,6 +79,13 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
       const wanted = url.searchParams.get("status");
       return Response.json({ loans: loans.filter((l) => !wanted || l.status === wanted) });
     }
+    const schedule = url.pathname.match(/\/loans\/(\d+)\/schedule$/);
+    if (schedule) {
+      return Response.json({
+        loan_id: Number(schedule[1]), as_of: "2026-04-01", actual_rows: [], unposted_interest: "274.91",
+        projected_rows: [], interest_by_year: [], balance_at_maturity: "89836.47",
+      });
+    }
     const posted = url.pathname.match(/\/loans\/(\d+)\/interest-charges$/);
     if (posted && method === "POST") {
       const found = loans.find((l) => l.id === Number(posted[1]))!;
@@ -132,7 +139,7 @@ describe("Loans register", () => {
     expect(await within(table).findByText("No Loans for this filter.")).toBeInTheDocument();
   });
 
-  it("shows a Loan's terms in its detail view", async () => {
+  it("shows a Loan's terms and its schedule in its detail view", async () => {
     mockApi();
     show(VIEWER);
     await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
@@ -144,6 +151,8 @@ describe("Loans register", () => {
     expect(within(dialog).getByText("2026-02-15")).toBeInTheDocument();
     const principal = within(dialog).getByText("Original principal").closest("div")!;
     expect(within(principal).getByText("100,000.00")).toBeInTheDocument();
+    expect(await within(dialog).findByRole("table", { name: "Loan schedule" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Balance at maturity/)).toHaveTextContent("89,836.47");
   });
 
   it("records a Loan reconciliation from the detail view and refreshes the register", async () => {
@@ -298,6 +307,8 @@ describe("Post interest to date", () => {
     expect(within(dialog).getByText("98,975.90")).toBeInTheDocument();
     const post = calls.find((c) => c.path.endsWith("/loans/1/interest-charges"));
     expect(post).toMatchObject({ method: "POST", body: { as_of: "2026-02-28" } });
+    // The schedule reloads to show the new charges.
+    await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/loans/1/schedule"))).toHaveLength(2));
   });
 
   it("is hidden without loans:manage", async () => {
