@@ -1,13 +1,17 @@
-"""Loans API (#380): preview, create, list and read Loans."""
+"""Loans API (#380): preview, create, list and read Loans; the schedule view and its CSV (#384)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.responses import Response
 
-from tallybadger.api.routes.ledger import get_ledger_service
+from tallybadger.api.loan_schedule_export import loan_schedule_csv_bytes, loan_schedule_filename
+
+from tallybadger.api.routes.ledger import _attachment_content_disposition, get_ledger_service
 from tallybadger.auth.access import needs
 from tallybadger.ledger.service import (
     LedgerConflictError,
@@ -15,7 +19,9 @@ from tallybadger.ledger.service import (
     LedgerService,
     LedgerValidationError,
 )
-from tallybadger.loans.models import LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanStatus, LoanTermsIn
+from tallybadger.loans.models import (
+    LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanScheduleOut, LoanStatus, LoanTermsIn,
+)
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
 
 router = APIRouter(prefix="", tags=["loans"])
@@ -50,6 +56,26 @@ def create_loan(payload: LoanCreate, service: LoanService = Depends(get_loan_ser
 def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> LoanOut:
     with _http_errors():
         return service.get(loan_id)
+
+
+@router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)
+def get_loan_schedule(
+    loan_id: int,
+    format: Literal["json", "csv"] = "json",
+    service: LoanService = Depends(get_loan_service),
+):
+    """Actual rows to today, unposted interest, projected rows, interest by year, balance at maturity."""
+    with _http_errors():
+        view = service.schedule(loan_id)
+        if format == "json":
+            return view
+        loan = service.get(loan_id)
+    filename = loan_schedule_filename(loan.name, view.as_of)
+    return Response(
+        content=loan_schedule_csv_bytes(view, maturity_date=loan.maturity_date),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": _attachment_content_disposition(filename)},
+    )
 
 
 @contextmanager

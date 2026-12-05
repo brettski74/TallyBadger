@@ -110,6 +110,7 @@ PERMISSIONS = {
     ("POST", "/captures/{capture_id}/discard"): ("captures:review",),
     ("GET", "/loans"): ("loans:read",),
     ("GET", "/loans/{loan_id}"): ("loans:read",),
+    ("GET", "/loans/{loan_id}/schedule"): ("loans:read",),
     ("POST", "/loans/preview"): ("loans:manage",),
     ("POST", "/loans"): ("loans:manage",),
     ("POST", "/backup/export"): ("backup:export",),
