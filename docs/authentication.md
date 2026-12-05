@@ -37,11 +37,13 @@ Without a live Session every other route answers 401 `{"detail": "Sign in requir
 | Route | Effect |
 | --- | --- |
 | `GET /users` | Every User (`username`, `is_system`, `is_active`, `must_change_password`, `password_changed_at`, `created_at`, `updated_at`, `role_id`, `role`), the System user first |
-| `POST /users` | `{"username", "password", "role_id"}` creates a User with that Role, that temporary password and `must_change_password`; 201 |
+| `POST /users` | `{"username", "role_id"}` creates a User with that Role, a generated temporary password and `must_change_password`; 201 with the User and `temporary_password` |
 | `PATCH /users/{username}` | `{"is_active": false}` disables the User and ends all their Sessions; `true` enables them again. You can't disable yourself (409 `You can't disable your own User.`). `{"role_id"}` gives them another Role and ends all their Sessions (re-assigning the same Role changes nothing) |
-| `POST /users/{username}/password` | `{"password"}` sets a new temporary password, ends all the User's Sessions and requires a change at next sign-in |
+| `POST /users/{username}/password` | Gives the User a new generated temporary password, ends all their Sessions and requires a change at next sign-in; answers the User and `temporary_password` |
 
-Users are never deleted, so their name stays on what they did. A disabled User can't sign in. The System user can't be edited or disabled (409 `The System user can't be edited or disabled.`). An unknown username answers 404, a taken one 409, and a bad username or password 422 with the reason. An unknown `role_id` answers 422 `No Role with id 7.`, and the System Role 422 `The System Role belongs to the System user and can't be assigned to bea.`. The log records each creation, disable, enable, reset and Role change with who did it, never the password. Temporary passwords follow the [password policy](#password-policy), with live feedback in the dialog.
+Users are never deleted, so their name stays on what they did. A disabled User can't sign in. The System user can't be edited or disabled (409 `The System user can't be edited or disabled.`). An unknown username answers 404, a taken one 409, and a bad username 422 with the reason. An unknown `role_id` answers 422 `No Role with id 7.`, and the System Role 422 `The System Role belongs to the System user and can't be assigned to bea.`. The log records each creation, disable, enable, reset and Role change with who did it, never the password.
+
+A temporary password is 16 random uppercase letters, lowercase letters and digits from Python's `secrets` CSPRNG, with at least one of each, longer when `password_min_length` or the strength rule needs it. Only its Argon2 hash is stored, it isn't added to the password history, and only the response that creates it shows it. It works for one sign-in: that sign-in clears the hash, and the Session it opens can only choose a new password, without giving the current one.
 
 ## Route access
 
@@ -105,7 +107,7 @@ A Role name is 1–64 characters and unique (409 `Role 'Viewer' already exists.`
 
 ## Password policy
 
-`tallybadger.auth.policy` applies three rules in order and reports the first failure, on every password write: changing your own, creating or resetting a User under Configuration → Users, `create-admin`, `reset-password` and the installer prompt.
+`tallybadger.auth.policy` applies three rules in order and reports the first failure, on every password write: changing your own, `create-admin` and the installer prompt. Generated temporary passwords are checked against it too.
 
 1. **Length**: at least `password_min_length` characters (and never more than 1,024): `Password must be at least 12 characters (got 9).`
 2. **History**: not among the User's last `password_history` passwords, counting the current one (0 turns it off): `Password was used recently: choose one not among your last 3.` `user_password_history` keeps that many hashes per User.
@@ -186,7 +188,7 @@ Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests must send an `
 | Command | Effect |
 | --- | --- |
 | `tbad create-admin [--username NAME]` | Create a User; the password is asked twice (hidden on a terminal, two lines on stdin otherwise) |
-| `tbad reset-password <username>` | Set a temporary password, end the User's Sessions and require a new password at sign-in |
+| `tbad reset-password <username>` | Print a generated temporary password for the User, end their Sessions and require a new password at sign-in |
 | `tbad status` | Includes `Users: yes`/`no` |
 | `tbad rotate-service-key` | Replace the System API key and recreate `app` and `backup` |
 

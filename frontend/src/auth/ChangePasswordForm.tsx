@@ -6,9 +6,11 @@ import { PasswordFeedback } from "./PasswordFeedback";
 type Props = {
   onChanged: (user: Identity) => void;
   onCancel?: () => void;
+  /** Signed in with a temporary password, which that sign-in used up, so there is no current password to ask for. */
+  forced?: boolean;
 };
 
-export function ChangePasswordForm({ onChanged, onCancel }: Props) {
+export function ChangePasswordForm({ onChanged, onCancel, forced = false }: Props) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -24,7 +26,7 @@ export function ChangePasswordForm({ onChanged, onCancel }: Props) {
     setBusy(true);
     setError(null);
     try {
-      onChanged(await changePassword(current, next));
+      onChanged(await changePassword(forced ? "" : current, next));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -34,11 +36,13 @@ export function ChangePasswordForm({ onChanged, onCancel }: Props) {
 
   return (
     <form className="auth-form" onSubmit={submit}>
-      <label>
-        Current password
-        <input type="password" autoComplete="current-password" value={current}
-          onChange={(e) => setCurrent(e.target.value)} required />
-      </label>
+      {!forced && (
+        <label>
+          Current password
+          <input type="password" autoComplete="current-password" value={current}
+            onChange={(e) => setCurrent(e.target.value)} required />
+        </label>
+      )}
       <label>
         New password
         <input type="password" autoComplete="new-password" value={next}

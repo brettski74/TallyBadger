@@ -22,6 +22,8 @@ from tallybadger.auth.permissions import (
     check_permissions,
 )
 from tallybadger.auth.passwords import (
+    MAX_PASSWORD_LENGTH,
+    generate_temporary_password,
     PasswordPolicyError,
     hash_password,
     needs_rehash,
@@ -44,6 +46,7 @@ logger = logging.getLogger("tallybadger.auth")
 SYSTEM_KEY_NAME = "System API key"
 SYSTEM_KEY_PERMISSIONS = ("backup:export",)
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
+TEMPORARY_PASSWORD_LENGTH = 16
 
 
 def utc_now() -> datetime:
@@ -207,6 +210,18 @@ class AuthService(ActsAs):
         role_id: int | None = None, by: str | None = None,
     ) -> str:
         """Create a User with the Role ``role_id``, or Administrator when None (``create-admin``)."""
+        return self._create_user(username, password, must_change_password, role_id, by)[0]
+
+    def create_user_with_temporary_password(
+        self, username: str, *, role_id: int, by: str | None = None,
+    ) -> tuple[str, str]:
+        """Create a User with a generated temporary password; returns the username and that password."""
+        return self._create_user(username, None, True, role_id, by)
+
+    def _create_user(
+        self, username: str, password: str | None, must_change_password: bool,
+        role_id: int | None, by: str | None,
+    ) -> tuple[str, str]:
         name = normalize_username(username)
         if name == SYSTEM_USERNAME:
             raise UserExistsError(f"Username {SYSTEM_USERNAME!r} is reserved for the System user.")
@@ -214,7 +229,11 @@ class AuthService(ActsAs):
         with self._connect() as conn:
             role = self._assignable_role(conn, name, role_id)
             settings = load_security_settings(conn)
-            self._enforce(conn, settings, None, name, password)
+            temporary = password is None
+            if password is None:
+                password = self._temporary_password(conn, settings, name)
+            else:
+                self._enforce(conn, settings, None, name, password)
             password_hash = hash_password(password)
             row = conn.execute(
                 """
@@ -226,12 +245,12 @@ class AuthService(ActsAs):
                 """,
                 (name, password_hash, must_change_password, role["id"], now, now, now),
             ).fetchone()
-            if row is not None:
+            if row is not None and not temporary:
                 self._remember(conn, settings, _first(row), password_hash, now)
         if row is None:
             raise UserExistsError(f"User {name!r} already exists.")
         logger.info("Created User %s with Role %s%s", name, role["name"], _by(by))
-        return name
+        return name, password
 
     def set_role(self, username: str, role_id: int, *, by: str | None = None) -> None:
         """Give a User another Role; a change ends all their Sessions."""
@@ -354,15 +373,24 @@ class AuthService(ActsAs):
             user_id = self._user_id(conn, username)
             self._write_password(conn, user_id, username, password, now, must_change=False)
 
-    def reset_password(self, username: str, password: str, *, by: str | None = None) -> None:
-        """Set a temporary password the User must change; ends all their Sessions."""
+    def reset_password(self, username: str, *, by: str | None = None) -> str:
+        """Give the User a generated temporary password and end all their Sessions; returns the password."""
         _refuse_system_user(username)
         now = self._clock()
         with self._connect() as conn:
             user_id = self._user_id(conn, username)
-            self._write_password(conn, user_id, username, password, now, must_change=True)
+            password = self._temporary_password(conn, load_security_settings(conn), username)
+            conn.execute(
+                """
+                UPDATE users SET password_hash = %s, must_change_password = TRUE,
+                                 password_changed_at = %s, updated_at = %s
+                WHERE id = %s
+                """,
+                (hash_password(password), now, now, user_id),
+            )
             conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
         logger.info("Reset password for User %s%s", username.strip().lower(), _by(by))
+        return password
 
     def login(
         self, username: str, password: str, *, ip: str | None, user_agent: str | None
@@ -397,7 +425,10 @@ class AuthService(ActsAs):
                 logger.info("Failed sign-in for username %r from %s", name, ip)
                 self._throttle.failed(name, ip)
                 return None
-            if needs_rehash(row["password_hash"]):
+            if row["must_change_password"]:
+                # A temporary password is good for one sign-in; that Session chooses the next password.
+                conn.execute("UPDATE users SET password_hash = NULL WHERE id = %s", (row["id"],))
+            elif needs_rehash(row["password_hash"]):
                 conn.execute("UPDATE users SET password_hash = %s WHERE id = %s",
                              (hash_password(password), row["id"]))
             token = secrets.token_urlsafe(32)
@@ -448,11 +479,15 @@ class AuthService(ActsAs):
         logger.info("User %s signed out", user.username)
 
     def change_own_password(self, user: SignedInUser, current: str, new: str) -> SignedInUser:
-        """Change the User's password and end their other Sessions."""
+        """Change the User's password and end their other Sessions.
+
+        A User who must change their password signed in with a temporary password, which that sign-in
+        used up, so ``current`` is not checked for them.
+        """
         with self._connect() as conn:
             row = conn.execute("SELECT password_hash FROM users WHERE id = %s",
                                (user.user_id,)).fetchone()
-            if not verify_password(_first(row), current):
+            if not user.must_change_password and not verify_password(_first(row), current):
                 raise WrongPasswordError("Current password is incorrect.")
             self._write_password(conn, user.user_id, user.username, new, self._clock(),
                                  must_change=False)
@@ -495,6 +530,14 @@ class AuthService(ActsAs):
             user_inputs=[username.strip().lower(), instance, INSTANCE_USER_INPUT],
             history_hashes=history,
         )
+
+    def _temporary_password(self, conn: Connection, settings: SecuritySettings, username: str) -> str:
+        """A generated password at least the minimum length, longer when the strength rule needs it."""
+        for length in range(max(settings.password_min_length, TEMPORARY_PASSWORD_LENGTH), MAX_PASSWORD_LENGTH + 1, 4):
+            password = generate_temporary_password(length)
+            if self._check(conn, settings, None, username, password).acceptable:
+                return password
+        raise PasswordPolicyError("No temporary password meets the Security settings; lower the crack time.")
 
     def _enforce(self, conn: Connection, settings: SecuritySettings, user_id: int | None,
                  username: str, password: str) -> None:

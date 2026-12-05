@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from tallybadger.auth.passwords import hash_password
+from tallybadger.auth.passwords import generate_temporary_password, hash_password
 from tallybadger.auth.policy import (
     PasswordPolicy,
     check_password,
@@ -154,3 +154,14 @@ def test_security_settings_accept_the_range_edges() -> None:
     )
     assert edges.password_attacker == "government"
     assert SecuritySettings().updated(session_idle_timeout="30d", session_max_lifetime="30d")
+
+
+@pytest.mark.parametrize("length", [8, 16, 40])
+def test_temporary_passwords_mix_uppercase_lowercase_and_digits(length) -> None:
+    passwords = [generate_temporary_password(length) for _ in range(200)]
+    for password in passwords:
+        assert len(password) == length and password.isascii() and password.isalnum()
+        assert any(c.isupper() for c in password)
+        assert any(c.islower() for c in password)
+        assert any(c.isdigit() for c in password)
+    assert len(set(passwords)) == len(passwords)

@@ -185,8 +185,9 @@ After 5 failed sign-ins for a username or from an address, each further try
 waits longer, doubling up to 15 minutes; restarting the app (`tbad restart`)
 clears the waits.
 To invite a bookkeeper or accountant, open **Configuration → Users**, create
-their User with a Role and a temporary password, and give it to them; they
-choose their own password at first sign-in. The same page changes Roles
+their User with a Role, and give them the random temporary password
+TallyBadger shows once. It works for one sign-in, where they choose their own
+password. The same page changes Roles
 (which signs the User out), disables Users and resets passwords. Built-in
 Roles are **Administrator** (everything), **Bookkeeper** (everything except
 managing Users, Roles and Security settings, and importing Snapshots) and
@@ -196,8 +197,7 @@ allows. See [Roles and Permissions](docs/authentication.md#roles-and-permissions
 
 ### Password policy
 
-Every new password (installer, `tbad create-admin`, `tbad reset-password`, and
-changing your own) must pass three rules, in order, and the first failure is
+Every new password (installer, `tbad create-admin`, and changing your own) must pass three rules, in order, and the first failure is
 reported:
 
 1. **Length**: at least the minimum (default 12, settable 8–128; never more than 1,024).
@@ -271,7 +271,7 @@ they were deliberately stopped.
 | `tbad restart` | Restart its services |
 | `tbad status` | Show the Release, Instance name, health, certificate expiry and SHA-256 fingerprint (warning within 30 days of expiry), whether any User exists, service states and newest Snapshot |
 | `tbad create-admin [--username NAME]` | Create a User (prompts for the password twice) |
-| `tbad reset-password <username>` | Set a temporary password, end the User's Sessions and make them choose a new one at sign-in |
+| `tbad reset-password <username>` | Print a random one-sign-in temporary password for the User, end their Sessions and make them choose a new one at sign-in |
 | `tbad logs [-f] [app\|db\|backup]` | Show recent logs for all services or one |
 | `tbad install` | Re-apply `.env` and start the Instance |
 | `tbad backup` | Take a `complete` Snapshot now |

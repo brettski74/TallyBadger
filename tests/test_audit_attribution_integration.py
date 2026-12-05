@@ -163,8 +163,7 @@ def test_security_records_are_attributed(api_key_auth: AuthService, client_with_
     assert role.status_code == 201, role.text
     assert by(role.json()) == (KEY_TESTER, "test key", KEY_TESTER, "test key")
 
-    user = client.post("/users", json={"username": "audited", "password": "correct horse battery staple",
-                                       "role_id": role.json()["id"]})
+    user = client.post("/users", json={"username": "audited", "role_id": role.json()["id"]})
     assert user.status_code == 201, user.text
     assert by(user.json()) == (KEY_TESTER, "test key", KEY_TESTER, "test key")
 

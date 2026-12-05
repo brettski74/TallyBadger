@@ -14,6 +14,9 @@ export type User = {
   role: string;
 };
 
+/** A User as returned when they are given a temporary password, the only time it is shown. */
+export type UserWithTemporaryPassword = User & { temporary_password: string };
+
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 async function userOrThrow(response: Response): Promise<User> {
@@ -27,15 +30,15 @@ export async function listUsers(): Promise<User[]> {
   return (await response.json()) as User[];
 }
 
-/** Create a User with a Role, who must choose their own password at first sign-in. */
-export async function createUser(username: string, temporaryPassword: string, roleId: number): Promise<User> {
-  return userOrThrow(
+/** Create a User with a Role and a generated temporary password, which they replace at first sign-in. */
+export async function createUser(username: string, roleId: number): Promise<UserWithTemporaryPassword> {
+  return (await userOrThrow(
     await apiFetch(`${getApiBase()}/users`, {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ username, password: temporaryPassword, role_id: roleId }),
+      body: JSON.stringify({ username, role_id: roleId }),
     }),
-  );
+  )) as UserWithTemporaryPassword;
 }
 
 /** A Role change ends the User's Sessions. */
@@ -60,13 +63,9 @@ export async function setUserActive(username: string, isActive: boolean): Promis
   );
 }
 
-/** Set a new temporary password; ends the User's Sessions. */
-export async function resetUserPassword(username: string, temporaryPassword: string): Promise<User> {
-  return userOrThrow(
-    await apiFetch(`${getApiBase()}/users/${encodeURIComponent(username)}/password`, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ password: temporaryPassword }),
-    }),
-  );
+/** Give the User a generated temporary password; ends their Sessions. */
+export async function resetUserPassword(username: string): Promise<UserWithTemporaryPassword> {
+  return (await userOrThrow(
+    await apiFetch(`${getApiBase()}/users/${encodeURIComponent(username)}/password`, { method: "POST" }),
+  )) as UserWithTemporaryPassword;
 }

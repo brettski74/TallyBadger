@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import secrets
+import string
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -30,6 +32,18 @@ def normalize_username(raw: str) -> str:
             f"Invalid username {raw!r}: use 3-32 characters from a-z, 0-9, '.', '_' and '-'."
         )
     return username
+
+
+_TEMPORARY_ALPHABET = string.ascii_uppercase + string.ascii_lowercase + string.digits
+
+
+def generate_temporary_password(length: int) -> str:
+    """A CSPRNG password of ``length`` letters and digits, with at least one uppercase, lowercase and digit."""
+    while True:
+        password = "".join(secrets.choice(_TEMPORARY_ALPHABET) for _ in range(length))
+        if any(c.isupper() for c in password) and any(c.islower() for c in password) \
+                and any(c.isdigit() for c in password):
+            return password
 
 
 def hash_password(password: str) -> str:

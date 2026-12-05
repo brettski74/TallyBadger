@@ -283,7 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Show service status")
     create = sub.add_parser("create-admin", help="Create an administrator User")
     create.add_argument("--username")
-    reset = sub.add_parser("reset-password", help="Set a temporary password for a User")
+    reset = sub.add_parser("reset-password", help="Print a new temporary password for a User")
     reset.add_argument("username")
 
     logs = sub.add_parser("logs", help="Show logs for api/frontend/db")

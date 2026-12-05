@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
@@ -94,14 +95,6 @@ def test_create_admin_follows_the_security_settings(admin, integration_db_url: s
     assert (r.returncode, r.stderr.strip()) == (2, "Password must be at least 24 characters (got 20).")
 
 
-def test_reset_password_refuses_a_recent_password(admin) -> None:
-    admin("create-admin", stdin="admin violet tractor\nadmin violet tractor\n")
-    r = admin("reset-password", "admin", stdin="admin violet tractor\nadmin violet tractor\n")
-    assert (r.returncode, r.stderr.strip()) == (
-        2, "Password was used recently: choose one not among your last 3."
-    )
-
-
 @pytest.mark.parametrize("username,message", [
     ("system", "Username 'system' is reserved for the System user."),
     ("ab", "Invalid username 'ab': use 3-32 characters from a-z, 0-9, '.', '_' and '-'."),
@@ -114,12 +107,16 @@ def test_create_admin_rejects_bad_usernames(admin, username, message) -> None:
 def test_reset_password_forces_change_and_ends_sessions(admin, web) -> None:
     admin("create-admin", stdin="admin violet tractor\nadmin violet tractor\n")
     _login(web, "admin", "admin violet tractor")
-    r = admin("reset-password", "admin", stdin="temporary violet tractor 1\ntemporary violet tractor 1\n")
+    r = admin("reset-password", "admin")
     assert r.returncode == 0, r.stderr
+    first, second = r.stdout.splitlines()
+    temporary = first.removeprefix("Temporary password for admin: ")
+    assert re.fullmatch(r"[A-Za-z0-9]{16}", temporary), first
+    assert second == "It works for one sign-in, where they must choose a new password."
     assert web.get("/auth/me").status_code == 401
-    assert _login(web, "admin", "temporary violet tractor 1").json()["must_change_password"] is True
+    assert _login(web, "admin", temporary).json()["must_change_password"] is True
 
 
 def test_reset_password_for_unknown_user(admin) -> None:
-    r = admin("reset-password", "nobody", stdin="temporary violet tractor 1\ntemporary violet tractor 1\n")
+    r = admin("reset-password", "nobody")
     assert (r.returncode, r.stderr.strip()) == (1, "No User named 'nobody'.")

@@ -1,4 +1,4 @@
-"""Users admin (#329): create Users with a temporary password, list, disable and reset them.
+"""Users admin (#329): create Users with a generated temporary password, list, disable and reset them.
 
 Every route needs ``users:manage`` (#331).
 """
@@ -28,7 +28,6 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 class UserCreateRequest(BaseModel):
     username: str
-    password: str
     role_id: int
 
 
@@ -39,13 +38,13 @@ def create_user(
     auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     try:
-        username = auth.create_user(body.username, body.password, must_change_password=True,
-                                    role_id=body.role_id, by=user.username)
+        username, temporary = auth.create_user_with_temporary_password(
+            body.username, role_id=body.role_id, by=user.username)
     except (UsernameError, PasswordPolicyError, RoleNotFoundError, SystemRoleError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except UserExistsError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    return auth.get_user(username)
+    return auth.get_user(username) | {"temporary_password": temporary}
 
 
 @router.get("", dependencies=needs("users:manage"))
@@ -76,20 +75,15 @@ def update_user(
     return auth.get_user(username)
 
 
-class PasswordResetRequest(BaseModel):
-    password: str
-
-
 @router.post("/{username}/password")
 def reset_password(
     username: str,
-    body: PasswordResetRequest,
     user: SignedInUser = Depends(requires("users:manage")),
     auth: AuthService = Depends(acting_auth_service),
 ) -> dict:
     with _user_errors():
-        auth.reset_password(username, body.password, by=user.username)
-    return auth.get_user(username)
+        temporary = auth.reset_password(username, by=user.username)
+    return auth.get_user(username) | {"temporary_password": temporary}
 
 
 @contextmanager

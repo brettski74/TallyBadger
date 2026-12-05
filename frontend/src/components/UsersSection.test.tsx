@@ -53,7 +53,7 @@ function serveUsers(initial: User[], failures: Record<string, Reply> = {}) {
         const assigned = ROLES.find((r) => r.id === body.role_id)!;
         const created = user(body.username, { must_change_password: true, role_id: assigned.id, role: assigned.name });
         users = [...users, created];
-        return reply({ status: 201, body: created });
+        return reply({ status: 201, body: { ...created, temporary_password: "Gen3ratedTemp0rary" } });
       }
       const match = path.match(/^\/users\/([^/]+)(\/password)?$/);
       if (match) {
@@ -66,7 +66,8 @@ function serveUsers(initial: User[], failures: Record<string, Reply> = {}) {
                 ? { ...u, role_id: body.role_id, role: ROLES.find((r) => r.id === body.role_id)!.name }
                 : { ...u, is_active: body.is_active },
         );
-        return reply({ status: 200, body: users.find((u) => u.username === match[1]) });
+        const updated = users.find((u) => u.username === match[1]);
+        return reply({ status: 200, body: match[2] ? { ...updated, temporary_password: "Re5etTemp0rary" } : updated });
       }
       return reply({ status: 404 });
     }),
@@ -78,9 +79,8 @@ function row(username: string): HTMLElement {
   return screen.getByRole("row", { name: new RegExp(`^${username}\\b`) });
 }
 
-function fillPasswords(password: string) {
-  fireEvent.change(screen.getByLabelText("Temporary password"), { target: { value: password } });
-  fireEvent.change(screen.getByLabelText("Repeat temporary password"), { target: { value: password } });
+function disclosure(): HTMLElement {
+  return screen.getByRole("status", { name: "Temporary password" });
 }
 
 afterEach(() => {
@@ -104,23 +104,37 @@ describe("UsersSection", () => {
     expect(within(row("carl")).getByText("Disabled")).toBeInTheDocument();
   });
 
-  it("creates a User with a temporary password", async () => {
+  it("creates a User with a generated temporary password, shown once", async () => {
     const calls = serveUsers([user("system"), user("admin")]);
     render(<UsersSection />);
     await screen.findByText("admin");
     fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
     const dialog = screen.getByRole("dialog", { name: "New User" });
+    expect(within(dialog).queryByLabelText(/password/i)).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "bea" } });
-    fillPasswords("temporary password 1");
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("row", { name: "bea Must change password" })).toBeInTheDocument();
-    expect(calls.find((c) => c.key === "POST /users")?.body).toEqual({
-      username: "bea", password: "temporary password 1", role_id: 3,
-    });
+    expect(calls.find((c) => c.key === "POST /users")?.body).toEqual({ username: "bea", role_id: 3 });
+    expect(calls.some((c) => c.key === "POST /auth/password-check")).toBe(false);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Created bea. Give them the temporary password; they choose their own at first sign-in.",
-    );
+    expect(disclosure()).toHaveTextContent("Give bea this temporary password.");
+    expect(within(disclosure()).getByText("Gen3ratedTemp0rary")).toBeInTheDocument();
+    fireEvent.click(within(disclosure()).getByRole("button", { name: "Done" }));
+    expect(screen.queryByText("Gen3ratedTemp0rary")).not.toBeInTheDocument();
+  });
+
+  it("copies the temporary password", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    serveUsers([user("system"), user("admin")]);
+    render(<UsersSection />);
+    await screen.findByText("admin");
+    fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "bea" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(within(await screen.findByRole("status", { name: "Temporary password" }))
+      .getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith("Gen3ratedTemp0rary");
   });
 
   it("creates a User with the Role chosen in the dialog, never offering System", async () => {
@@ -136,7 +150,6 @@ describe("UsersSection", () => {
     expect(roleSelect).toHaveDisplayValue("Viewer");
     fireEvent.change(roleSelect, { target: { value: "2" } });
     fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "bea" } });
-    fillPasswords("temporary password 1");
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     expect(await within(await screen.findByRole("row", { name: /^bea\b/ })).findByLabelText("Role for bea"))
       .toHaveDisplayValue("Bookkeeper");
@@ -172,46 +185,12 @@ describe("UsersSection", () => {
     expect(select).toHaveDisplayValue("Viewer");
   });
 
-  it("gives live feedback on the temporary password, judged for the new User", async () => {
-    const calls = serveUsers([user("system"), user("admin")], {
-      "POST /auth/password-check": { status: 200, body: {
-        acceptable: false, guesses_log10: 8.3, required_log10: 11.98,
-        warning: "", suggestions: ["Avoid repeated words and characters."],
-      } },
-    });
-    render(<UsersSection />);
-    await screen.findByText("admin");
-    fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
-    const dialog = screen.getByRole("dialog", { name: "New User" });
-    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "beatrix" } });
-    fireEvent.change(within(dialog).getByLabelText("Temporary password"), { target: { value: "beatrix2026beatrix" } });
-    const feedback = await within(dialog).findByTestId("password-feedback");
-    expect(feedback).toHaveTextContent("Not acceptable yet");
-    expect(feedback).toHaveTextContent("Avoid repeated words and characters.");
-    expect(calls.find((c) => c.key === "POST /auth/password-check")?.body).toEqual({
-      password: "beatrix2026beatrix", username: "beatrix",
-    });
-  });
-
   it("opens New User with Ctrl+Shift+N", async () => {
     serveUsers([user("system")]);
     render(<UsersSection />);
     await screen.findByText("system");
     fireEvent.keyDown(document, { key: "N", ctrlKey: true, shiftKey: true });
     expect(screen.getByRole("dialog", { name: "New User" })).toBeInTheDocument();
-  });
-
-  it("refuses mismatched temporary passwords without calling the API", async () => {
-    const calls = serveUsers([user("system")]);
-    render(<UsersSection />);
-    await screen.findByText("system");
-    fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
-    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "bea" } });
-    fireEvent.change(screen.getByLabelText("Temporary password"), { target: { value: "temporary password 1" } });
-    fireEvent.change(screen.getByLabelText("Repeat temporary password"), { target: { value: "temporary password 2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The temporary passwords do not match.");
-    expect(calls.some((c) => c.key === "POST /users")).toBe(false);
   });
 
   it("shows the server's message when creation is refused", async () => {
@@ -222,7 +201,6 @@ describe("UsersSection", () => {
     await screen.findByText("admin");
     fireEvent.click(screen.getByRole("button", { name: /^New User/ }));
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "admin" } });
-    fillPasswords("temporary password 1");
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("User 'admin' already exists.");
     expect(screen.getByRole("dialog", { name: "New User" })).toBeInTheDocument();
@@ -252,19 +230,18 @@ describe("UsersSection", () => {
     expect(within(row("bea")).getByRole("button", { name: "Disable bea" })).toBeEnabled();
   });
 
-  it("resets a User's password to a new temporary one", async () => {
+  it("resets a User's password to a generated temporary one, shown once", async () => {
     const calls = serveUsers([user("system"), user("bea")]);
     render(<UsersSection />);
     await screen.findByText("bea");
     fireEvent.click(within(row("bea")).getByRole("button", { name: "Reset password for bea" }));
     const dialog = screen.getByRole("dialog", { name: "Reset password for bea" });
-    fillPasswords("temporary password 2");
+    expect(within(dialog).queryByLabelText(/password/i)).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Reset password" }));
     expect(await within(row("bea")).findByText("Must change password")).toBeInTheDocument();
-    expect(calls.find((c) => c.key === "POST /users/bea/password")?.body).toEqual({
-      password: "temporary password 2",
-    });
+    expect(calls.find((c) => c.key === "POST /users/bea/password")?.body).toBeUndefined();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(disclosure()).getByText("Re5etTemp0rary")).toBeInTheDocument();
   });
 
   it("shows a list error above the table", async () => {
