@@ -384,6 +384,29 @@ def _repack_snapshot_for_format(
     return _rezip_table_members_with_metadata(cleaned, meta_out)
 
 
+def _repack_snapshot_as_older_targz(archive_bytes: bytes, format_version: str) -> bytes:
+    """Rebuild a current export as a tar.gz of an older 2.x ``format_version`` (no Captures, no user data)."""
+    members = _read_archive_members(archive_bytes)
+    meta = json.loads(members.pop("metadata.json"))
+    meta["format_version"] = format_version
+    user_data = {"roles.json", "role_permissions.json", "users.json", "user_password_history.json",
+                 "api_keys.json", "security_settings.json"}
+    bodies: dict[str, bytes] = {}
+    for item in meta["member_manifest"]:
+        path = item["path"]
+        if path in user_data or path == "captures.json" or path.startswith("captures/"):
+            continue
+        body = members[path]
+        if path.endswith(".json"):
+            envelope = json.loads(body)
+            envelope["format_version"] = format_version
+            body = json.dumps(envelope).encode("utf-8")
+        bodies[path] = body
+    meta["member_manifest"] = [{"path": p, "sha256": _sha256(b)} for p, b in bodies.items()]
+    meta_bytes = json.dumps(meta).encode("utf-8")
+    return _pack_targz(tuple(bodies), bodies, meta_bytes)
+
+
 def _seed_minimal_ledger(ledger_service: LedgerService) -> None:
     cash = ledger_service.create_account(AccountCreate(name="Cash", type="asset"))
     rent = ledger_service.create_account(AccountCreate(name="Rent Revenue", type="revenue"))
@@ -848,8 +871,8 @@ def test_backup_import_api_deprecation_warning_for_older_supported_format(
         _seed_minimal_ledger(ledger_service)
         with connect(integration_db_url, row_factory=dict_row) as conn:
             zip_bytes = export_complete_snapshot(conn)
-        older_fmt = "1.8.0"
-        legacy_zip = _repack_snapshot_for_format(zip_bytes, older_fmt)
+        older_fmt = "2.0.0"
+        legacy_zip = _repack_snapshot_as_older_targz(zip_bytes, older_fmt)
 
         _truncate_all_data(integration_db_url)
 
@@ -857,7 +880,7 @@ def test_backup_import_api_deprecation_warning_for_older_supported_format(
             http_client,
             legacy_zip,
             restore_mode="erase-reload",
-            content_type="application/zip",
+            content_type="application/gzip",
         )
         assert imp.status_code == 200
         body = imp.json()
@@ -1777,13 +1800,13 @@ def test_backup_import_raw_body_targz_round_trip(
         core_config.get_settings.cache_clear()
 
 
-def test_backup_import_raw_body_zip_legacy(
+def test_backup_import_raw_body_zip_is_outside_the_supported_window(
     http_client: TestClient,
     integration_db_url: str,
     ledger_service: LedgerService,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Raw-body upload buffers legacy ZIP then uses the existing ZIP loader (#252)."""
+    """Legacy ZIP (format 1.x) left the four-version import window at 2.3.0: it is refused (#252, #367)."""
     monkeypatch.setenv("TALLYBADGER_DATABASE_URL", integration_db_url)
     core_config.get_settings.cache_clear()
     try:
@@ -1799,13 +1822,8 @@ def test_backup_import_raw_body_zip_legacy(
             content=legacy_zip,
             headers={"Content-Type": "application/octet-stream"},
         )
-        assert imp.status_code == 200
-        assert imp.json()["status"] == "imported"
-        assert "format_deprecation_warning" in imp.json()
-
-        with connect(integration_db_url, row_factory=dict_row) as conn:
-            counts = snapshot_table_counts(conn)
-        assert counts["accounts"] >= 2
+        assert imp.status_code == 400
+        assert "1.8.0" in imp.text
     finally:
         core_config.get_settings.cache_clear()
 
