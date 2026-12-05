@@ -2412,6 +2412,25 @@ tr.row-selected {
   margin: 0.75rem 0;
 }
 
+/* Loan reconciliations (#383) in the Loan view. */
+.loan-reconciliations {
+  margin-top: 1.25rem;
+}
+
+.loan-reconcile-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+}
+
+.loan-reconcile-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+}
+
 /* Loans (#384): the schedule view. Projected rows are a forecast, never the books: italic and muted on a tinted ground. */
 .loan-schedule {
   margin-top: 1.25rem;

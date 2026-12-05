@@ -149,9 +149,40 @@ describe("Loans register", () => {
     expect(within(dialog).getByText("Monthly")).toBeInTheDocument();
     expect(within(dialog).getByText("300 months")).toBeInTheDocument();
     expect(within(dialog).getByText("2026-02-15")).toBeInTheDocument();
-    expect(within(dialog).getByText("100,000.00")).toBeInTheDocument();
+    const principal = within(dialog).getByText("Original principal").closest("div")!;
+    expect(within(principal).getByText("100,000.00")).toBeInTheDocument();
     expect(await within(dialog).findByRole("table", { name: "Loan schedule" })).toBeInTheDocument();
     expect(within(dialog).getByText(/Balance at maturity/)).toHaveTextContent("89,836.47");
+  });
+
+  it("records a Loan reconciliation from the detail view and refreshes the register", async () => {
+    const calls = mockApi();
+    const listed = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    const reconciled = loan({
+      current_balance: "100372.19",
+      reconciliations: [
+        ...loan().reconciliations,
+        {
+          id: 2, reconciled_on: "2026-03-15", lender_balance: "100372.19", adjustment_amount: "25.00",
+          adjustment_account_id: 3, adjustment_account_name: "Mortgage interest", adjustment_entry_id: 40, ...audit,
+        },
+      ],
+    });
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) =>
+      String(input).endsWith("/loans/1/reconciliations")
+        ? Response.json(reconciled, { status: 201 })
+        : listed(input, init),
+    );
+    show(BOOKKEEPER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
+    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    await userEvent.type(within(dialog).getByLabelText("Statement date"), "2026-03-15");
+    await userEvent.type(within(dialog).getByLabelText("Lender balance"), "100372.19");
+    const listsBefore = calls.filter((c) => c.path.endsWith("/loans")).length;
+    await userEvent.click(within(dialog).getByRole("button", { name: "Reconcile" }));
+    const table = await within(dialog).findByRole("table", { name: "Loan reconciliations" });
+    expect(await within(table).findByText("2026-03-15")).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/loans")).length).toBe(listsBefore + 1));
   });
 
   it("hides New without loans:manage", async () => {

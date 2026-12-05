@@ -34,7 +34,7 @@ def _paid_through_april(api, chart, ledger, **overrides) -> dict:
 
 
 def _reconciled(integration_db_url: str, loan_id: int, on: str, balance: str) -> None:
-    """A later Loan reconciliation with no adjustment (recorded directly: reconciling is #384's route)."""
+    """A later Loan reconciliation, recorded directly so that nothing is posted and the charges stay put."""
     with connect(integration_db_url) as conn:
         conn.execute(
             "INSERT INTO loan_reconciliations (loan_id, reconciled_on, lender_balance) VALUES (%s, %s, %s)",

@@ -1,4 +1,5 @@
-"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384); correct terms and record changes (#385)."""
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382);
+Loan reconciliations (#383); the schedule view and its CSV (#384); correct terms and record changes (#385)."""
 
 from __future__ import annotations
 
@@ -6,8 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from starlette.responses import Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from tallybadger.api.loan_schedule_export import loan_schedule_csv_bytes, loan_schedule_filename
 from tallybadger.api.routes.ledger import _attachment_content_disposition, get_ledger_service
@@ -26,6 +26,7 @@ from tallybadger.loans.models import (
     LoanOut,
     LoanPatch,
     LoanPreviewOut,
+    LoanReconciliationCreate,
     LoanScheduleOut,
     LoanStatus,
     LoanTermsIn,
@@ -99,6 +100,29 @@ def add_loan_change(
 def delete_loan_change(loan_id: int, change_id: int, service: LoanService = Depends(get_loan_service)) -> Response:
     with _http_errors():
         service.delete_change(loan_id, change_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/loans/{loan_id}/reconciliations", dependencies=needs("loans:manage"), response_model=LoanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def reconcile_loan(
+    loan_id: int, payload: LoanReconciliationCreate, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    with _http_errors():
+        return service.reconcile(loan_id, payload)
+
+
+@router.delete(
+    "/loans/{loan_id}/reconciliations/{reconciliation_id}", dependencies=needs("loans:manage"),
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_loan_reconciliation(
+    loan_id: int, reconciliation_id: int, service: LoanService = Depends(get_loan_service),
+) -> Response:
+    with _http_errors():
+        service.remove_reconciliation(loan_id, reconciliation_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -130,6 +130,44 @@ def test_unposted_interest_counts_toward_the_years_projected_interest(api, chart
     assert Decimal(first["balance"]) == Decimal("99707.38") + Decimal("274.91") - Decimal(first["principal"])
 
 
+def test_after_a_loan_reconciliation_the_projection_starts_from_the_lenders_balance(api, chart, today) -> None:
+    # The lender says 99,732.38 on 2026-03-15; the books said 99,707.38. The adjustment brings the
+    # books to the lender's figure, so the projection runs from it (spec user story 42).
+    loan = elm_st(api, chart)
+    today(date(2026, 3, 15))
+    r = api.post(f"/loans/{loan['id']}/reconciliations", json={
+        "reconciled_on": "2026-03-15", "lender_balance": "99732.38",
+    })
+    assert r.status_code == 201, r.text
+    view = schedule(api, loan["id"])
+
+    assert view["actual_rows"][-1]["kind"] == "reconciliation_adjustment"
+    assert view["actual_rows"][-1]["balance"] == "99732.38"
+    assert view["unposted_interest"] == "0.00"
+    # 99,732.38 x 0.4938622% = 492.54.
+    assert [(r["date"], r["interest"], r["balance"]) for r in view["projected_rows"][:2]] == [
+        ("2026-04-15", "492.54", "99585.11"),
+        ("2026-05-15", "491.81", "99437.11"),
+    ]
+
+
+def test_after_a_loan_reconciliation_the_unposted_interest_runs_from_the_lenders_balance(
+    api, chart, today,
+) -> None:
+    loan = elm_st(api, chart)
+    today(date(2026, 3, 15))
+    r = api.post(f"/loans/{loan['id']}/reconciliations", json={
+        "reconciled_on": "2026-03-15", "lender_balance": "99732.38",
+    })
+    assert r.status_code == 201, r.text
+    today(date(2026, 4, 1))
+    view = schedule(api, loan["id"])
+    # 17 days on 99,732.38 (vs 274.91 on the books' 99,707.38 before reconciling).
+    assert view["unposted_interest"] == "274.98"
+    first = view["projected_rows"][0]
+    assert Decimal(first["balance"]) == Decimal("99732.38") + Decimal("274.98") - Decimal(first["principal"])
+
+
 def test_a_loan_past_its_end_has_no_projected_rows_and_its_balance_at_maturity_is_the_actual_one(
     api, chart, today,
 ) -> None:

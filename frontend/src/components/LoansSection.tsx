@@ -30,6 +30,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
 import { LoanScheduleView } from "./LoanScheduleView";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
@@ -322,6 +323,7 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
         <LoanDialog
           loan={viewing}
           canManage={canManage}
+          accounts={accounts}
           onChanged={(changed) => {
             setViewing(changed);
             void refresh();
@@ -357,12 +359,13 @@ function useModal(onClose: () => void) {
 interface LoanDialogProps {
   loan: Loan;
   canManage: boolean;
-  /** The Loan after a change or a term correction (#385). */
+  accounts: Account[];
+  /** An action changed the Loan (a change, a term correction, posted interest, a reconciliation). */
   onChanged: (loan: Loan) => void;
   onClose: () => void;
 }
 
-function LoanDialog({ loan, canManage, onChanged, onClose }: LoanDialogProps) {
+function LoanDialog({ loan, canManage, accounts, onChanged, onClose }: LoanDialogProps) {
   const ref = useModal(onClose);
   const [editing, setEditing] = useState(false);
   const opening = loan.changes[0];
@@ -423,8 +426,12 @@ function LoanDialog({ loan, canManage, onChanged, onClose }: LoanDialogProps) {
         )}
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
-        {/* Posting interest changes the balance: remount to reload the schedule. */}
-        <LoanScheduleView key={loan.current_balance} loanId={loan.id} />
+        <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
+        {/* Posting interest, a reconciliation or a rate change changes the Loan: remount to reload the schedule. */}
+        <LoanScheduleView
+          key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.updated_at}:${loan.changes.length}`}
+          loanId={loan.id}
+        />
       </div>
     </dialog>
   );
