@@ -125,6 +125,17 @@ export class OpeningDifferenceError extends Error {
   }
 }
 
+/** `POST /loans/{id}/payout` refused: closing to zero would leave this balance and no account was named (#388). */
+export class PayoutBalanceError extends Error {
+  readonly remainingBalance: string;
+
+  constructor(detail: { message: string; remaining_balance: string }) {
+    super(detail.message);
+    this.name = "PayoutBalanceError";
+    this.remainingBalance = detail.remaining_balance;
+  }
+}
+
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let data: unknown = null;
@@ -136,6 +147,9 @@ async function json<T>(response: Response): Promise<T> {
     const detail = (data as { detail?: unknown } | null)?.detail as Record<string, string> | undefined;
     if (response.status === 422 && detail && detail.code === "opening_difference") {
       throw new OpeningDifferenceError(detail as never);
+    }
+    if (response.status === 422 && detail && detail.code === "payout_remaining_balance") {
+      throw new PayoutBalanceError(detail as never);
     }
     throw new Error(messageFromErrorBody(data) ?? `Request failed (${response.status})`);
   }
@@ -227,6 +241,19 @@ export interface LoanReconciliationInput {
 /** Records a Loan reconciliation; returns the updated Loan. */
 export async function reconcileLoan(loanId: number, input: LoanReconciliationInput): Promise<Loan> {
   return json(await send(`/${loanId}/reconciliations`, input));
+}
+
+export interface LoanPayoutInput {
+  payout_date: string;
+  penalty_amount?: string;
+  penalty_account_id?: number;
+  /** Absorbs a remaining balance; without it a non-zero one throws `PayoutBalanceError`. */
+  adjustment_account_id?: number;
+}
+
+/** Pays the Loan out early (#388): charges to the date, the penalty, a closing reconciliation to zero. */
+export async function payOutLoan(loanId: number, input: LoanPayoutInput): Promise<Loan> {
+  return json(await send(`/${loanId}/payout`, input));
 }
 
 /** Removes the Loan's latest reconciliation (never the opening one). */

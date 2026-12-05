@@ -87,6 +87,12 @@ describe("Loan reconciliations section", () => {
     expect(screen.queryByRole("button", { name: "Remove reconciliation 2026-01-15" })).not.toBeInTheDocument();
   });
 
+  it("offers no removal of a paid-out Loan's closing reconciliation", () => {
+    const closing = reconciliation({ id: 3, reconciled_on: "2026-04-01", lender_balance: "0.00" });
+    show(BOOKKEEPER, { ...loan([opening, closing]), payout_date: "2026-04-01" });
+    expect(screen.queryByRole("button", { name: /Remove reconciliation/ })).not.toBeInTheDocument();
+  });
+
   it("offers no removal when only the opening reconciliation exists", () => {
     show(BOOKKEEPER, loan([opening]));
     expect(screen.queryByRole("button", { name: /Remove reconciliation/ })).not.toBeInTheDocument();

@@ -2451,3 +2451,14 @@ tr.loan-schedule-projected {
   margin-top: 0.75rem;
   max-width: 28rem;
 }
+
+/* Loans (#388): the Pay out action and its dialog. */
+.loan-payout {
+  margin-top: 0.75rem;
+}
+
+.loan-payout-form label {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0.5rem;
+}
