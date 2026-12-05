@@ -30,4 +30,5 @@ if (typeof HTMLDialogElement !== "undefined") {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
 });

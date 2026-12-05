@@ -9,6 +9,7 @@ from typing import Any
 from psycopg import errors
 from psycopg.rows import dict_row
 
+from tallybadger.audit import ActsAs, Audited, audit_columns_sql
 from tallybadger.db import get_connection
 from tallybadger.import_templates.models import ImportTemplateColumn
 
@@ -36,6 +37,7 @@ class ImportTemplateStored:
         "default_import_normal_balance",
         "created_at",
         "updated_at",
+        "audit",
     )
 
     def __init__(
@@ -50,6 +52,7 @@ class ImportTemplateStored:
         default_import_normal_balance: str | None,
         created_at: datetime,
         updated_at: datetime,
+        audit: Audited | None = None,
     ) -> None:
         self.id = id
         self.name = name
@@ -60,6 +63,7 @@ class ImportTemplateStored:
         self.default_import_normal_balance = default_import_normal_balance
         self.created_at = created_at
         self.updated_at = updated_at
+        self.audit = audit or Audited()
 
 
 class ImportTemplateListItem:
@@ -93,10 +97,11 @@ def _row_to_stored(row: dict[str, Any]) -> ImportTemplateStored:
         default_import_normal_balance=str(normal) if normal is not None else None,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        audit=Audited.model_validate(row),
     )
 
 
-class ImportTemplateService:
+class ImportTemplateService(ActsAs):
     def __init__(
         self,
         connection_factory: Callable[[], AbstractContextManager] = get_connection,
@@ -123,10 +128,10 @@ class ImportTemplateService:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """
+                    f"""
                     SELECT id, name, has_header_row, columns_definition, cel_rule_set_id,
                            default_import_account_id, default_import_normal_balance,
-                           created_at, updated_at
+                           {audit_columns_sql()}
                     FROM import_templates
                     WHERE id = %s
                     """,
@@ -156,14 +161,14 @@ class ImportTemplateService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             INSERT INTO import_templates
                               (name, has_header_row, columns_definition, cel_rule_set_id,
                                default_import_account_id, default_import_normal_balance)
                             VALUES (%s, %s, %s::jsonb, %s, %s, %s)
                             RETURNING id, name, has_header_row, columns_definition,
                                       cel_rule_set_id, default_import_account_id,
-                                      default_import_normal_balance, created_at, updated_at
+                                      default_import_normal_balance, {audit_columns_sql()}
                             """,
                             (
                                 clean,
@@ -232,7 +237,7 @@ class ImportTemplateService:
             WHERE id = %s
             RETURNING id, name, has_header_row, columns_definition, cel_rule_set_id,
                       default_import_account_id, default_import_normal_balance,
-                      created_at, updated_at
+                      {audit_columns_sql()}
         """
 
         with self._connection_factory() as conn:

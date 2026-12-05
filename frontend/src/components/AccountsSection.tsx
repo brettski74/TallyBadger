@@ -27,6 +27,8 @@ import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./Regis
 import { AccountStatementReportDialog } from "./AccountStatementReportDialog";
 import { AccountStatementSettingsDialog } from "./AccountStatementSettingsDialog";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { AuditLine } from "./AuditLine";
+import { useCan } from "../auth/permissions";
 
 const ACCOUNT_TYPES: AccountType[] = ["asset", "liability", "equity", "revenue", "expense", "suspense"];
 
@@ -97,6 +99,9 @@ export function AccountsSection({
   onAccountCreated,
   onAccountUpdated,
 }: AccountsSectionProps) {
+  const can = useCan();
+  const canCreate = can("accounts:create");
+  const canUpdate = can("accounts:update");
   const createFormRef = useRef<HTMLFormElement>(null);
   const createNameInputRef = useRef<HTMLInputElement>(null);
   const editFormRef = useRef<HTMLFormElement>(null);
@@ -235,7 +240,7 @@ export function AccountsSection({
     requestCreateClose: closeInlineCreate,
     escapeActive: isCreating || editingId !== null,
     requestNew: startCreate,
-    newShortcutActive: !isCreating,
+    newShortcutActive: canCreate && !isCreating,
   });
 
   async function patchAccountActive(account: Account, nextActive: boolean) {
@@ -411,15 +416,17 @@ export function AccountsSection({
             </select>
           </label>
         </div>
-        <TableRowIconButton
-          type="button"
-          onClick={startCreate}
-          title={newActionTooltip(isMac)}
-          aria-label={newEntityAriaLabel("Create account", isMac)}
-          aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
-        >
-          <FilePlus size={18} strokeWidth={2} aria-hidden />
-        </TableRowIconButton>
+        {canCreate && (
+          <TableRowIconButton
+            type="button"
+            onClick={startCreate}
+            title={newActionTooltip(isMac)}
+            aria-label={newEntityAriaLabel("Create account", isMac)}
+            aria-keyshortcuts={newAriaKeyShortcuts(isMac)}
+          >
+            <FilePlus size={18} strokeWidth={2} aria-hidden />
+          </TableRowIconButton>
+        )}
       </div>
 
       {loading && <p>Loading accounts...</p>}
@@ -614,16 +621,10 @@ export function AccountsSection({
                         </div>
                       </td>
                     </tr>
-                    <tr
-                      className={
-                        editError
-                          ? "accounts-inline-feedback-row"
-                          : "accounts-inline-feedback-row accounts-inline-feedback-row--empty"
-                      }
-                      aria-hidden={!editError}
-                    >
+                    <tr className="accounts-inline-feedback-row">
                       <td colSpan={4}>
                         <div className="accounts-inline-feedback-cell">
+                          <AuditLine record={account} />
                           {editError ? (
                             <p className="error" role="alert">
                               {editError}
@@ -661,6 +662,8 @@ export function AccountsSection({
                       >
                         <ScrollText size={18} strokeWidth={2} aria-hidden />
                       </TableRowIconButton>
+                      {canUpdate && (
+                      <>
                       <TableRowIconButton
                         aria-label={`Edit account ${account.name}`}
                         title={`Edit account ${account.name}`}
@@ -697,6 +700,8 @@ export function AccountsSection({
                         >
                           <SquareCheckBig size={18} strokeWidth={2} aria-hidden />
                         </TableRowIconButton>
+                      )}
+                      </>
                       )}
                     </div>
                   </td>

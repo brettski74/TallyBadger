@@ -102,8 +102,23 @@ def test_stop_service_cleans_stale_pid_file(tmp_path: Path, monkeypatch) -> None
     assert not pid_path.exists()
 
 
-def test_command_up_starts_db_then_services(tmp_path: Path, monkeypatch) -> None:
-    config = tbad.TbadConfig(
+def _fake_admin(tmp_path: Path, answer: str = "no") -> Path:
+    """A stand-in for tallybadger-admin that records its arguments and stdin."""
+    script = tmp_path / "admin"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{tmp_path}/admin-args"\n'
+        f'cat >> "{tmp_path}/admin-stdin"\n'
+        'if [ "$1" = users-exist ] && [ -n "$2" ]; then\n'
+        f'  grep -q ensure-dev-user "{tmp_path}/admin-args" && echo yes || echo no\n'
+        f"else echo {answer}; fi\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _config(tmp_path: Path) -> tbad.TbadConfig:
+    return tbad.TbadConfig(
         run_dir=tmp_path / "run",
         log_dir=tmp_path / "logs",
         api_cmd="api-cmd",
@@ -112,7 +127,81 @@ def test_command_up_starts_db_then_services(tmp_path: Path, monkeypatch) -> None
         db_down_cmd="db-down",
         db_status_cmd="db-status",
         db_logs_cmd="db-logs",
+        admin_cmd=str(_fake_admin(tmp_path)),
+        migrate_cmd="migrate",
+        credentials_file=tmp_path / "local" / "dev-credentials",
     )
+
+
+def test_command_up_creates_the_dev_user_once(tmp_path: Path, monkeypatch) -> None:
+    config = _config(tmp_path)
+    commands: list[str] = []
+    monkeypatch.setattr(
+        tbad, "run_command",
+        lambda cmd: commands.append(cmd) or SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(tbad, "ensure_running", lambda *_args: None)
+
+    assert tbad.command_up(config) == 0
+    assert tbad.command_up(config) == 0
+
+    assert commands == ["db-up", "migrate", "db-up", "migrate"]
+    assert (tmp_path / "admin-args").read_text() == "ensure-dev-user dev\nusers-exist dev\n"
+    password = (tmp_path / "admin-stdin").read_text().strip()
+    assert len(password) >= 12
+    assert config.credentials_file.read_text() == f"username: dev\npassword: {password}\n"
+    assert config.credentials_file.stat().st_mode & 0o077 == 0
+
+
+def test_command_up_recreates_a_missing_dev_user_despite_old_credentials(tmp_path: Path, monkeypatch) -> None:
+    config = _config(tmp_path)
+    config.credentials_file.parent.mkdir(parents=True)
+    config.credentials_file.write_text("username: dev\npassword: stale\n", encoding="utf-8")
+    monkeypatch.setattr(
+        tbad, "run_command", lambda _cmd: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(tbad, "ensure_running", lambda *_args: None)
+
+    assert tbad.command_up(config) == 0
+
+    assert (tmp_path / "admin-args").read_text() == "users-exist dev\nensure-dev-user dev\n"
+    password = (tmp_path / "admin-stdin").read_text().strip()
+    assert config.credentials_file.read_text() == f"username: dev\npassword: {password}\n"
+
+
+def test_command_up_waits_for_the_database_before_creating_the_dev_user(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = _config(tmp_path)
+    results = iter([0, 1, 1, 0])
+    monkeypatch.setattr(
+        tbad, "run_command",
+        lambda _cmd: SimpleNamespace(returncode=next(results), stdout="", stderr=""),
+    )
+    monkeypatch.setattr(tbad.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(tbad, "ensure_running", lambda *_args: None)
+
+    assert tbad.command_up(config) == 0
+    assert config.credentials_file.exists()
+
+
+def test_create_admin_and_reset_password_run_the_admin_cli(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    assert tbad.run_admin(config, "create-admin", "--username", "owner") == 0
+    assert tbad.run_admin(config, "reset-password", "owner") == 0
+    assert (tmp_path / "admin-args").read_text() == (
+        "create-admin --username owner\nreset-password owner\n"
+    )
+
+
+def test_status_reports_whether_any_user_exists(tmp_path: Path, capsys) -> None:
+    config = _config(tmp_path)
+    tbad.print_users(config)
+    assert capsys.readouterr().out == "Users: none (run tbad create-admin)\n"
+
+
+def test_command_up_starts_db_then_services(tmp_path: Path, monkeypatch) -> None:
+    config = _config(tmp_path)
     starts: list[tuple[str, str]] = []
 
     monkeypatch.setattr(

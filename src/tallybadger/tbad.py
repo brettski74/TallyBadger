@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import secrets
 import shlex
 import signal
 import subprocess
@@ -23,6 +24,13 @@ class TbadConfig:
     db_down_cmd: str
     db_status_cmd: str
     db_logs_cmd: str
+    admin_cmd: str = f"{sys.executable} -m tallybadger.auth.admin_cli"
+    migrate_cmd: str = f"{sys.executable} -m tallybadger.db_migrations --pending-only"
+    credentials_file: Path = Path("local/dev-credentials")
+
+
+DEV_USERNAME = "dev"
+DB_READY_ATTEMPTS = 30
 
 
 def load_config() -> TbadConfig:
@@ -188,9 +196,70 @@ def command_up(config: TbadConfig) -> int:
         sys.stderr.write(db_up.stderr or db_up.stdout)
         return db_up.returncode
 
+    code = ensure_dev_user(config)
+    if code != 0:
+        return code
     ensure_running("api", config.api_cmd, config)
     ensure_running("frontend", config.frontend_cmd, config)
     return 0
+
+
+def ensure_dev_user(config: TbadConfig) -> int:
+    """Make sure the dev User exists, giving it a random password written to the credentials file.
+
+    An existing credentials file is kept while the dev User is still in the database; after a
+    database reset the User is re-created and the file refreshed.
+    """
+    for attempt in range(DB_READY_ATTEMPTS):
+        migrate = run_command(config.migrate_cmd)
+        if migrate.returncode == 0:
+            break
+        if attempt + 1 == DB_READY_ATTEMPTS:
+            sys.stderr.write(migrate.stderr or migrate.stdout)
+            return migrate.returncode
+        time.sleep(1)
+    if config.credentials_file.exists() and _dev_user_exists(config):
+        print(f"Sign in as {DEV_USERNAME}: password in {config.credentials_file}")
+        return 0
+    password = secrets.token_urlsafe(18)
+    result = subprocess.run(  # noqa: S603
+        [*shlex.split(config.admin_cmd), "ensure-dev-user", DEV_USERNAME],
+        input=password + "\n", capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr or result.stdout)
+        return result.returncode
+    config.credentials_file.parent.mkdir(parents=True, exist_ok=True)
+    config.credentials_file.touch(mode=0o600)
+    config.credentials_file.write_text(
+        f"username: {DEV_USERNAME}\npassword: {password}\n", encoding="utf-8"
+    )
+    print(f"Sign in as {DEV_USERNAME}: password written to {config.credentials_file}")
+    return 0
+
+
+def _dev_user_exists(config: TbadConfig) -> bool:
+    result = subprocess.run(  # noqa: S603
+        [*shlex.split(config.admin_cmd), "users-exist", DEV_USERNAME],
+        capture_output=True, text=True, check=False,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "yes"
+
+
+def run_admin(config: TbadConfig, *args: str) -> int:
+    """Run tallybadger-admin with this terminal, so it can prompt for passwords."""
+    return subprocess.run([*shlex.split(config.admin_cmd), *args], check=False).returncode  # noqa: S603
+
+
+def print_users(config: TbadConfig) -> None:
+    result = subprocess.run(  # noqa: S603
+        [*shlex.split(config.admin_cmd), "users-exist"],
+        capture_output=True, text=True, check=False,
+    )
+    answer = result.stdout.strip() if result.returncode == 0 else "unknown"
+    if answer == "no":
+        answer = "none (run tbad create-admin)"
+    print(f"Users: {answer}")
 
 
 def command_down(config: TbadConfig) -> int:
@@ -212,6 +281,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("down", help="Stop app stack in current environment")
     sub.add_parser("restart", help="Restart app stack in current environment")
     sub.add_parser("status", help="Show service status")
+    create = sub.add_parser("create-admin", help="Create an administrator User")
+    create.add_argument("--username")
+    reset = sub.add_parser("reset-password", help="Print a new temporary password for a User")
+    reset.add_argument("username")
 
     logs = sub.add_parser("logs", help="Show logs for api/frontend/db")
     logs.add_argument("service", nargs="?", choices=["api", "frontend", "db"])
@@ -220,6 +293,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    # Dev serves plain HTTP behind Vite; deployed Instances serve HTTPS (#326).
+    os.environ.setdefault("TALLYBADGER_TLS", "off")
     parser = build_parser()
     args = parser.parse_args()
     try:
@@ -238,7 +313,13 @@ def main() -> None:
         raise SystemExit(command_up(config))
     if args.command == "status":
         print_status(config)
+        print_users(config)
         raise SystemExit(0)
+    if args.command == "create-admin":
+        extra = ["--username", args.username] if args.username else []
+        raise SystemExit(run_admin(config, "create-admin", *extra))
+    if args.command == "reset-password":
+        raise SystemExit(run_admin(config, "reset-password", args.username))
     if args.command == "logs":
         raise SystemExit(print_logs(args.service, config, args.follow))
 

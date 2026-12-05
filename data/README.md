@@ -14,7 +14,7 @@ Full UAT snapshots live under **`examples/`** (gitignored `tallybadger-complete-
 
 - **`jq`** on `PATH` (pretty-print only; we do **not** use `jq -S` or other sorting).
 - **`scripts/mkmeta`** (repo) — refreshes `member_manifest` SHA-256 digests after prettify.
-- For **`upgrade`**: API running, database migrated (`make up` / `make db-migrate`).
+- For **`upgrade`**: API running, database migrated (`make up` / `make db-migrate`), and `TALLYBADGER_API_KEY` set (with `backup:import` and `backup:export`) when Users exist.
 
 ## `make regen` (default)
 

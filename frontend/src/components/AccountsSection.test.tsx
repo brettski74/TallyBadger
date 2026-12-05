@@ -18,6 +18,23 @@ const baseAccount = {
 };
 
 describe("AccountsSection", () => {
+  it("shows who created and last updated the account while editing it", async () => {
+    render(
+      <AccountsSection
+        accounts={[{ ...baseAccount, created_by: "system", updated_by: "bob", updated_via: "phone" }]}
+        loading={false}
+        error={null}
+        onAccountCreated={vi.fn()}
+        onAccountUpdated={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Edit account Petty Cash/ }));
+    expect(screen.getByTestId("audit-line")).toHaveTextContent(
+      /^Created by system on .+ · Updated by bob via phone on .+$/,
+    );
+  });
+
   it("does not PATCH when rename confirm is declined", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     const fetchSpy = vi.spyOn(globalThis, "fetch");

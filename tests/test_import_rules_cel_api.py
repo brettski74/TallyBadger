@@ -10,13 +10,13 @@ from tallybadger.ledger.models import AccountOut
 
 
 @pytest.fixture
-def cel_evaluate_client() -> TestClient:
+def cel_evaluate_client(http_client: TestClient) -> TestClient:
     ledger = MagicMock()
     ledger.list_parties.return_value = []
     ledger.list_accounts.return_value = []
     ledger.list_cheques.return_value = []
     app.dependency_overrides[get_ledger_service] = lambda: ledger
-    yield TestClient(app)
+    yield http_client
     app.dependency_overrides.pop(get_ledger_service, None)
 
 
@@ -75,7 +75,7 @@ def test_cel_evaluate_endpoint_includes_debug_without_row_number(cel_evaluate_cl
     assert "row_number" not in data["debug"][0]
 
 
-def test_cel_evaluate_endpoint_account_type_reads_list_accounts() -> None:
+def test_cel_evaluate_endpoint_account_type_reads_list_accounts(http_client: TestClient) -> None:
     ledger = MagicMock()
     ledger.list_parties.return_value = []
     ledger.list_cheques.return_value = []
@@ -91,12 +91,11 @@ def test_cel_evaluate_endpoint_account_type_reads_list_accounts() -> None:
     ]
     app.dependency_overrides[get_ledger_service] = lambda: ledger
     try:
-        client = TestClient(app)
         body = {
             "attributes": {},
             "rule_set": {"rules": [{"expression": '{"set":{"t": account_type("Checking")}}'}]},
         }
-        r = client.post("/import-rules/cel/evaluate", json=body)
+        r = http_client.post("/import-rules/cel/evaluate", json=body)
         assert r.status_code == 200
         assert r.json()["attributes"]["t"] == "asset"
     finally:

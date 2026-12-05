@@ -1469,7 +1469,7 @@ def test_journal_entry_attachment_round_trip(
             assert int(cur.fetchone()["c"]) == 0
 
 
-def test_attachment_oversize_rejected_at_http(ledger_service: LedgerService) -> None:
+def test_attachment_oversize_rejected_at_http(http_client: TestClient, ledger_service: LedgerService) -> None:
     try:
         ledger_service.update_ledger_settings(LedgerSettingsUpdate(max_attachment_upload_bytes=10))
         cash = ledger_service.create_account(AccountCreate(name="Cash", type="asset"))
@@ -1484,8 +1484,7 @@ def test_attachment_oversize_rejected_at_http(ledger_service: LedgerService) -> 
                 ],
             ),
         )
-        client = TestClient(app)
-        response = client.post(
+        response = http_client.post(
             f"/journal-entries/{entry.id}/attachments",
             files={"file": ("big.bin", b"x" * 20, "application/octet-stream")},
             data={"summary": "too big"},
@@ -1604,7 +1603,7 @@ def test_list_attachments_unknown_entry(ledger_service: LedgerService) -> None:
         ledger_service.list_journal_entry_attachments(999)
 
 
-def test_api_attachment_download_content_disposition(integration_db_url: str) -> None:
+def test_api_attachment_download_content_disposition(http_client: TestClient, integration_db_url: str) -> None:
     @contextmanager
     def connection_factory():
         with connect(integration_db_url, row_factory=dict_row) as conn:
@@ -1626,16 +1625,15 @@ def test_api_attachment_download_content_disposition(integration_db_url: str) ->
     app.dependency_overrides[get_ledger_service] = lambda: LedgerService(
         connection_factory=connection_factory,
     )
-    client = TestClient(app)
     try:
-        r = client.post(
+        r = http_client.post(
             f"/journal-entries/{entry.id}/attachments",
             files={"file": ("My File.pdf", _MINIMAL_PDF, "application/pdf")},
             data={"summary": "bill", "external_reference": "1"},
         )
         assert r.status_code == 201
         aid = r.json()["id"]
-        dl = client.get(f"/journal-entries/{entry.id}/attachments/{aid}")
+        dl = http_client.get(f"/journal-entries/{entry.id}/attachments/{aid}")
         assert dl.status_code == 200
         cd = dl.headers["content-disposition"].lower()
         assert "my file.pdf" in cd or "my%20file.pdf" in cd

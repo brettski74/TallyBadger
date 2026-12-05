@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     base_port: int = Field(default=9080, ge=1, le=65526)
     database_url: str = ""
+    service_api_key: str = ""
     frontend_host: str = "127.0.0.1"
     cors_allowed_origins: list[str] = []
     scan_backend: ScanBackendKind = "stub"
@@ -27,6 +28,9 @@ class Settings(BaseSettings):
     release: str = "dev"
     instance_name: str = "TallyBadger"
     instance_kind: Literal["prod", "uat"] = "uat"
+    tls: Literal["native", "proxy", "off"] = "native"
+    tls_sans: str = ""
+    tls_dir: Path = Path("/app/tls")
 
     @classmethod
     def settings_customise_sources(
@@ -66,6 +70,8 @@ class Settings(BaseSettings):
     def resolved_cors_allowed_origins(self) -> list[str]:
         if self.cors_allowed_origins:
             return self.cors_allowed_origins
+        if self.tls != "off":
+            return []
         return [
             f"http://{self.frontend_host}:{self.frontend_port}",
             f"http://localhost:{self.frontend_port}",

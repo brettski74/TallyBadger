@@ -5,6 +5,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
+from tallybadger.audit import Actor
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.ledger.cheque_register_filter_preset_service import (
     ChequeRegisterFilterPresetConflictError,
     ChequeRegisterFilterPresetNotFoundError,
@@ -20,12 +22,16 @@ router = APIRouter(prefix="", tags=["cheque-register-filter-presets"])
 
 
 @lru_cache
-def get_cheque_register_filter_preset_service() -> ChequeRegisterFilterPresetService:
+def _cheque_register_filter_preset_service() -> ChequeRegisterFilterPresetService:
     return ChequeRegisterFilterPresetService()
 
 
+def get_cheque_register_filter_preset_service(actor: Actor = Depends(request_actor)) -> ChequeRegisterFilterPresetService:
+    return _cheque_register_filter_preset_service().acting_as(actor)
+
+
 @router.get(
-    "/cheque-register-filter-presets",
+    "/cheque-register-filter-presets", dependencies=needs("filter-presets:read"),
     response_model=list[ChequeRegisterFilterPresetOut],
 )
 def list_cheque_register_filter_presets(
@@ -38,7 +44,7 @@ def list_cheque_register_filter_presets(
 
 
 @router.post(
-    "/cheque-register-filter-presets",
+    "/cheque-register-filter-presets", dependencies=needs("filter-presets:create"),
     response_model=ChequeRegisterFilterPresetOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -64,7 +70,7 @@ def create_cheque_register_filter_preset(
 
 
 @router.get(
-    "/cheque-register-filter-presets/{preset_id}",
+    "/cheque-register-filter-presets/{preset_id}", dependencies=needs("filter-presets:read"),
     response_model=ChequeRegisterFilterPresetOut,
 )
 def get_cheque_register_filter_preset(
@@ -84,7 +90,7 @@ def get_cheque_register_filter_preset(
 
 
 @router.put(
-    "/cheque-register-filter-presets/{preset_id}",
+    "/cheque-register-filter-presets/{preset_id}", dependencies=needs("filter-presets:update"),
     response_model=ChequeRegisterFilterPresetOut,
 )
 def replace_cheque_register_filter_preset(
@@ -119,7 +125,7 @@ def replace_cheque_register_filter_preset(
 
 
 @router.patch(
-    "/cheque-register-filter-presets/{preset_id}",
+    "/cheque-register-filter-presets/{preset_id}", dependencies=needs("filter-presets:update"),
     response_model=ChequeRegisterFilterPresetOut,
 )
 def patch_cheque_register_filter_preset(
@@ -154,7 +160,7 @@ def patch_cheque_register_filter_preset(
 
 
 @router.delete(
-    "/cheque-register-filter-presets/{preset_id}",
+    "/cheque-register-filter-presets/{preset_id}", dependencies=needs("filter-presets:delete"),
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_cheque_register_filter_preset(

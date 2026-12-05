@@ -10,6 +10,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from starlette.responses import StreamingResponse
 
+from tallybadger.audit import Actor
+from tallybadger.auth.access import needs, request_actor
 from tallybadger.api.upload_limits import (
     UploadTooLargeError,
     read_upload_part_limited,
@@ -67,8 +69,12 @@ def _attachment_content_disposition(filename: str) -> str:
 
 
 @lru_cache
-def get_ledger_service() -> LedgerService:
+def _ledger_service() -> LedgerService:
     return LedgerService()
+
+
+def get_ledger_service(actor: Actor = Depends(request_actor)) -> LedgerService:
+    return _ledger_service().acting_as(actor)
 
 
 def get_scan_backend_dep(
@@ -77,7 +83,7 @@ def get_scan_backend_dep(
     return get_scan_backend_for_settings(service._scan_settings())
 
 
-@router.get("/accounts", response_model=list[AccountOut])
+@router.get("/accounts", dependencies=needs("accounts:read"), response_model=list[AccountOut])
 def list_accounts(service: LedgerService = Depends(get_ledger_service)) -> list[AccountOut]:
     return service.list_accounts()
 
@@ -85,7 +91,7 @@ def list_accounts(service: LedgerService = Depends(get_ledger_service)) -> list[
 PartyRoleParam = Literal["customer", "vendor", "both", "other"]
 
 
-@router.get("/parties", response_model=list[PartyOut])
+@router.get("/parties", dependencies=needs("parties:read"), response_model=list[PartyOut])
 def list_parties(
     name: str | None = Query(
         default=None,
@@ -129,12 +135,12 @@ def list_parties(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/parties/subtype-suggestions", response_model=list[str])
+@router.get("/parties/subtype-suggestions", dependencies=needs("parties:read"), response_model=list[str])
 def list_party_subtype_suggestions(service: LedgerService = Depends(get_ledger_service)) -> list[str]:
     return service.list_party_subtype_suggestions()
 
 
-@router.post("/accounts", response_model=AccountOut, status_code=status.HTTP_201_CREATED)
+@router.post("/accounts", dependencies=needs("accounts:create"), response_model=AccountOut, status_code=status.HTTP_201_CREATED)
 def create_account(
     payload: AccountCreate,
     service: LedgerService = Depends(get_ledger_service),
@@ -145,7 +151,7 @@ def create_account(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/parties", response_model=PartyOut, status_code=status.HTTP_201_CREATED)
+@router.post("/parties", dependencies=needs("parties:create"), response_model=PartyOut, status_code=status.HTTP_201_CREATED)
 def create_party(
     payload: PartyCreate,
     service: LedgerService = Depends(get_ledger_service),
@@ -156,7 +162,7 @@ def create_party(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.patch("/accounts/{account_id}", response_model=AccountOut)
+@router.patch("/accounts/{account_id}", dependencies=needs("accounts:update"), response_model=AccountOut)
 def update_account(
     account_id: int,
     payload: AccountUpdate,
@@ -172,7 +178,7 @@ def update_account(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.patch("/parties/{party_id}", response_model=PartyOut)
+@router.patch("/parties/{party_id}", dependencies=needs("parties:update"), response_model=PartyOut)
 def update_party(
     party_id: int,
     payload: PartyUpdate,
@@ -188,7 +194,7 @@ def update_party(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/accrual-plans", response_model=AccrualPlanListResponse)
+@router.get("/accrual-plans", dependencies=needs("accrual-plans:read"), response_model=AccrualPlanListResponse)
 def list_accrual_plans(
     party_ids: Annotated[list[int] | None, Query()] = None,
     target_account_ids: Annotated[list[int] | None, Query()] = None,
@@ -230,7 +236,7 @@ def list_accrual_plans(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/accrual-plans/{plan_id}", response_model=AccrualPlanDetailResponse)
+@router.get("/accrual-plans/{plan_id}", dependencies=needs("accrual-plans:read"), response_model=AccrualPlanDetailResponse)
 def get_accrual_plan_detail(
     plan_id: int,
     service: LedgerService = Depends(get_ledger_service),
@@ -241,7 +247,7 @@ def get_accrual_plan_detail(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/accrual-plans/preview", response_model=list[AccrualPreviewItem])
+@router.post("/accrual-plans/preview", dependencies=needs("accrual-plans:create"), response_model=list[AccrualPreviewItem])
 def preview_accrual_plan(
     payload: AccrualPlanCreate,
     service: LedgerService = Depends(get_ledger_service),
@@ -253,7 +259,7 @@ def preview_accrual_plan(
 
 
 @router.post(
-    "/accrual-plans",
+    "/accrual-plans", dependencies=needs("accrual-plans:create"),
     response_model=AccrualPlanOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -270,7 +276,7 @@ def create_accrual_plan(
 
 
 @router.post(
-    "/accrual-plans/scan",
+    "/accrual-plans/scan", dependencies=needs("accrual-plans:create", "scanner:use"),
     response_model=AccrualPlanScanResult,
     status_code=status.HTTP_201_CREATED,
 )
@@ -294,7 +300,7 @@ def scan_accrual_plan(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.patch("/accrual-plans/{plan_id}", response_model=AccrualPlanOut)
+@router.patch("/accrual-plans/{plan_id}", dependencies=needs("accrual-plans:update"), response_model=AccrualPlanOut)
 def update_accrual_plan(
     plan_id: int,
     payload: AccrualPlanCreate,
@@ -310,7 +316,7 @@ def update_accrual_plan(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.delete("/accrual-plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/accrual-plans/{plan_id}", dependencies=needs("accrual-plans:delete"), status_code=status.HTTP_204_NO_CONTENT)
 def cancel_accrual_plan(
     plan_id: int,
     service: LedgerService = Depends(get_ledger_service),
@@ -323,12 +329,12 @@ def cancel_accrual_plan(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.get("/ledger-settings", response_model=LedgerSettingsOut)
+@router.get("/ledger-settings", dependencies=needs("ledger-settings:read"), response_model=LedgerSettingsOut)
 def get_ledger_settings(service: LedgerService = Depends(get_ledger_service)) -> LedgerSettingsOut:
     return service.get_ledger_settings()
 
 
-@router.patch("/ledger-settings", response_model=LedgerSettingsOut)
+@router.patch("/ledger-settings", dependencies=needs("ledger-settings:update"), response_model=LedgerSettingsOut)
 def update_ledger_settings(
     payload: LedgerSettingsUpdate,
     service: LedgerService = Depends(get_ledger_service),
@@ -347,7 +353,7 @@ def update_ledger_settings(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/obligations/{party_id}", response_model=list[AccrualObligationOut])
+@router.get("/obligations/{party_id}", dependencies=needs("obligations:read"), response_model=list[AccrualObligationOut])
 def list_open_obligations(
     party_id: int,
     service: LedgerService = Depends(get_ledger_service),
@@ -355,7 +361,7 @@ def list_open_obligations(
     return service.list_open_obligations(party_id)
 
 
-@router.patch("/obligations/{obligation_id}/status", response_model=AccrualObligationOut)
+@router.patch("/obligations/{obligation_id}/status", dependencies=needs("obligations:update"), response_model=AccrualObligationOut)
 def update_obligation_status(
     obligation_id: int,
     payload: ObligationStatusUpdate,
@@ -369,7 +375,7 @@ def update_obligation_status(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/settlements", response_model=SettlementOut, status_code=status.HTTP_201_CREATED)
+@router.post("/settlements", dependencies=needs("settlements:create"), response_model=SettlementOut, status_code=status.HTTP_201_CREATED)
 def create_settlement(
     payload: SettlementWrite,
     service: LedgerService = Depends(get_ledger_service),
@@ -380,7 +386,7 @@ def create_settlement(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/journal-entries", response_model=list[JournalEntryListItem])
+@router.get("/journal-entries", dependencies=needs("journal-entries:read"), response_model=list[JournalEntryListItem])
 def list_journal_entries(
     from_date: str | None = Query(
         default=None,
@@ -453,7 +459,7 @@ def list_journal_entries(
 
 
 @router.post(
-    "/journal-entries/settlement-preview",
+    "/journal-entries/settlement-preview", dependencies=needs("journal-entries:read"),
     response_model=JournalEntrySettlementPreviewOut | None,
 )
 def preview_journal_entry_settlement(
@@ -467,7 +473,7 @@ def preview_journal_entry_settlement(
 
 
 @router.post(
-    "/journal-entries",
+    "/journal-entries", dependencies=needs("journal-entries:create"),
     response_model=JournalEntryOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -481,7 +487,7 @@ def create_journal_entry(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/accounts/{account_id}/lines", response_model=list[AccountLedgerLineOut])
+@router.get("/accounts/{account_id}/lines", dependencies=needs("accounts:read"), response_model=list[AccountLedgerLineOut])
 def list_account_lines(
     account_id: int,
     from_date: date | None = None,
@@ -502,7 +508,7 @@ def list_account_lines(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.get("/journal-entries/{entry_id}", response_model=JournalEntryOut)
+@router.get("/journal-entries/{entry_id}", dependencies=needs("journal-entries:read"), response_model=JournalEntryOut)
 def get_journal_entry(
     entry_id: int,
     service: LedgerService = Depends(get_ledger_service),
@@ -514,7 +520,7 @@ def get_journal_entry(
 
 
 @router.delete(
-    "/journal-entries/{entry_id}/review-messages/{message_id}",
+    "/journal-entries/{entry_id}/review-messages/{message_id}", dependencies=needs("journal-entries:update"),
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_journal_entry_review_message(
@@ -528,7 +534,7 @@ def delete_journal_entry_review_message(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.put("/journal-entries/{entry_id}", response_model=JournalEntryOut)
+@router.put("/journal-entries/{entry_id}", dependencies=needs("journal-entries:update"), response_model=JournalEntryOut)
 def update_journal_entry(
     entry_id: int,
     payload: JournalEntryWrite,
@@ -542,7 +548,7 @@ def update_journal_entry(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.delete("/journal-entries/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/journal-entries/{entry_id}", dependencies=needs("journal-entries:delete"), status_code=status.HTTP_204_NO_CONTENT)
 def delete_journal_entry(
     entry_id: int,
     service: LedgerService = Depends(get_ledger_service),
@@ -554,7 +560,7 @@ def delete_journal_entry(
 
 
 @router.get(
-    "/journal-entries/{entry_id}/attachments",
+    "/journal-entries/{entry_id}/attachments", dependencies=needs("attachments:read"),
     response_model=list[JournalEntryAttachmentOut],
 )
 def list_journal_entry_attachments(
@@ -568,7 +574,7 @@ def list_journal_entry_attachments(
 
 
 @router.post(
-    "/journal-entries/{entry_id}/attachments",
+    "/journal-entries/{entry_id}/attachments", dependencies=needs("attachments:create"),
     response_model=JournalEntryAttachmentOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -620,7 +626,7 @@ async def upload_journal_entry_attachment(
 
 
 @router.post(
-    "/journal-entries/{entry_id}/attachments/scan",
+    "/journal-entries/{entry_id}/attachments/scan", dependencies=needs("attachments:create", "scanner:use"),
     response_model=JournalEntryAttachmentOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -650,7 +656,7 @@ def scan_journal_entry_attachment(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.get("/journal-entries/{entry_id}/attachments/{attachment_id}")
+@router.get("/journal-entries/{entry_id}/attachments/{attachment_id}", dependencies=needs("attachments:read"))
 def download_journal_entry_attachment(
     entry_id: int,
     attachment_id: int,
@@ -668,7 +674,7 @@ def download_journal_entry_attachment(
 
 
 @router.delete(
-    "/journal-entries/{entry_id}/attachments/{attachment_id}",
+    "/journal-entries/{entry_id}/attachments/{attachment_id}", dependencies=needs("attachments:delete"),
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def unlink_journal_entry_attachment(

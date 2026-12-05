@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -10,7 +11,7 @@ export interface DateRangeResolveResult {
 export async function resolveDateExpression(expr: string): Promise<string> {
   const base = getApiBase();
   const search = new URLSearchParams({ expr });
-  const response = await fetch(`${base}/date-range/resolve?${search.toString()}`);
+  const response = await apiFetch(`${base}/date-range/resolve?${search.toString()}`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -27,7 +28,7 @@ export async function resolveDateRange(fromExpr: string, toExpr: string): Promis
 }> {
   const base = getApiBase();
   const search = new URLSearchParams({ from: fromExpr, to: toExpr });
-  const response = await fetch(`${base}/date-range/resolve?${search.toString()}`);
+  const response = await apiFetch(`${base}/date-range/resolve?${search.toString()}`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }

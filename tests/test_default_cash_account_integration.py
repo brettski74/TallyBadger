@@ -64,7 +64,7 @@ def clean_ledger_tables(integration_db_url: str) -> Iterator[None]:
 
 
 @pytest.fixture
-def api_client(integration_db_url: str) -> Iterator[TestClient]:
+def api_client(http_client: TestClient, integration_db_url: str) -> Iterator[TestClient]:
     from tallybadger.api.routes.ledger import get_ledger_service
 
     @contextmanager
@@ -75,7 +75,7 @@ def api_client(integration_db_url: str) -> Iterator[TestClient]:
     app.dependency_overrides[get_ledger_service] = lambda: LedgerService(
         connection_factory=connection_factory,
     )
-    yield TestClient(app)
+    yield http_client
     app.dependency_overrides.pop(get_ledger_service, None)
 
 

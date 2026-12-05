@@ -1,40 +1,24 @@
 #!/bin/sh
+# Transitional script for Instances installed before tbad (#322). Their old tallybadger.sh
+# upgrade copied this file in; any command finishes the move to tbad, then removes it.
 set -eu
-
-require_release_image() {
-    case "$1" in
-        *@*|*[[:space:]]*) ;;
-        *) if printf '%s\n' "${1##*:}" | grep -Eq '^[0-9]{8}-[0-9]{4}$'; then
-               return 0
-           fi ;;
-    esac
-    echo "Prod requires a Release image tag (YYYYMMDD-HHMM)." >&2
-    return 1
-}
 
 bundle_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 env_file="$bundle_dir/.env"
+tbad_path="$HOME/.local/bin/tbad"
+
+fail() {
+    printf 'tallybadger.sh: %s\n' "$*" >&2
+    exit 1
+}
 
 compose() (
     unset COMPOSE_PROJECT_NAME TALLYBADGER_IMAGE TALLYBADGER_BASE_PORT TALLYBADGER_DB_VOLUME
     unset TALLYBADGER_PORT TALLYBADGER_FRONTEND_PORT TALLYBADGER_DB_PORT
     unset TALLYBADGER_DB_PASSWORD TALLYBADGER_INSTANCE_NAME TALLYBADGER_INSTANCE_KIND TZ
     unset TALLYBADGER_BACKUP_DIR TALLYBADGER_BACKUP_RETENTION_DAYS TALLYBADGER_BACKUP_TIME
-    if [ "$(read_setting TALLYBADGER_PUBLISH_DB)" = true ]; then
-        db_port=$((base + 1))
-        override=$(mktemp)
-        trap 'rm -f "$override"' EXIT
-        cat > "$override" <<EOF
-services:
-  db:
-    ports:
-      - "127.0.0.1:$db_port:5432"
-EOF
-        docker compose --project-directory "$bundle_dir" --env-file "$env_file" \
-            -f "$bundle_dir/compose.yml" -f "$override" "$@"
-    else
-        docker compose --project-directory "$bundle_dir" --env-file "$env_file" -f "$bundle_dir/compose.yml" "$@"
-    fi
+    unset TALLYBADGER_TLS TALLYBADGER_TLS_SANS TALLYBADGER_SERVICE_API_KEY TALLYBADGER_PUBLISH_APP
+    docker compose --project-directory "$bundle_dir" --env-file "$env_file" -f "$bundle_dir/compose.yml" "$@"
 )
 
 has_setting() {
@@ -63,322 +47,134 @@ read_setting() {
     ' "$env_file"
 }
 
-detect_host_timezone() {
-    if [ -r /etc/timezone ]; then
-        tz=$(tr -d '[:space:]' < /etc/timezone)
-        if [ -n "$tz" ]; then
-            printf '%s\n' "$tz"
-            return 0
+add_setting() {
+    has_setting "$1" && return 0
+    case "$2" in
+        *[!a-zA-Z0-9_./:@+-]*) printf "\n%s='%s'\n" "$1" "$2" >> "$env_file" ;;
+        *) printf '\n%s=%s\n' "$1" "$2" >> "$env_file" ;;
+    esac
+}
+
+# Same names install.sh puts in TALLYBADGER_TLS_SANS for a new Instance.
+detect_tls_sans() {
+    host=$(hostname 2>/dev/null || uname -n)
+    fqdn=$(hostname -f 2>/dev/null || true)
+    {
+        printf '%s\n' "$host"
+        [ "$fqdn" = "$host" ] || printf '%s\n' "$fqdn"
+        if command -v ip >/dev/null 2>&1; then
+            for family in -4 -6; do
+                ip -o "$family" addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }'
+            done
+        else
+            hostname -I 2>/dev/null | tr ' ' '\n'
         fi
+        printf '%s\n' localhost 127.0.0.1 app
+    } | awk 'NF && !seen[$0]++' | paste -sd, -
+}
+
+new_service_key() {
+    key_id=$(od -An -v -N8 -tx1 /dev/urandom | tr -d '[:space:]')
+    random=$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr '+/' '-_' | tr -d '=[:space:]')
+    if [ "${#key_id}" -ne 16 ] || [ "${#random}" -ne 43 ]; then
+        fail 'Could not generate a service API key.'
     fi
-    if [ -L /etc/localtime ]; then
-        target=$(readlink /etc/localtime 2>/dev/null || true)
-        case "$target" in
-            *zoneinfo/*)
-                printf '%s\n' "${target#*zoneinfo/}"
-                return 0
-                ;;
+    printf 'tb_%s_%s\n' "$key_id" "$random"
+}
+
+# Prints the Instance directory built into an installed tbad; fails if $1 is not one.
+tbad_instance_dir() {
+    line=$(grep -m 1 "^instance_dir='" "$1" 2>/dev/null) || return 1
+    value=${line#instance_dir=\'}
+    value=${value%\'}
+    [ -n "$value" ] || return 1
+    printf '%s\n' "$value" | sed "s/'\\\\''/'/g"
+}
+
+one_instance_per_account() {
+    [ -e "$tbad_path" ] || [ -L "$tbad_path" ] || return 0
+    existing=$(tbad_instance_dir "$tbad_path") ||
+        fail "$tbad_path already exists and is not a TallyBadger Instance's tbad; move it aside first."
+    if [ "$existing" != "$bundle_dir" ] && [ -d "$existing" ]; then
+        fail "This account already has an Instance at $existing. Each user account runs one Instance:" \
+            "move this one to a separate user account, then run its tallybadger.sh there."
+    fi
+}
+
+copy_tbad() (
+    image=$1
+    destination=$2
+    docker image inspect -- "$image" >/dev/null 2>&1 || docker pull -- "$image" || exit 1
+    container=$(docker create --pull=never -- "$image") || exit 1
+    trap 'docker rm -v "$container" >/dev/null' EXIT
+    docker cp "$container:/opt/tallybadger/deploy/tbad" "$destination" || exit 1
+)
+
+# Writes $1 (a shipped tbad) to $tbad_path with this Instance directory built in, atomically.
+install_tbad() (
+    mkdir -p -- "$(dirname -- "$tbad_path")" || exit 1
+    staged="$tbad_path.tmp.$$"
+    trap 'rm -f -- "$staged"' EXIT
+    quoted=$(printf '%s\n' "$bundle_dir" | sed "s/'/'\\\\''/g")
+    TBAD_INSTANCE_LINE="instance_dir='$quoted'" awk '
+        !done && /^instance_dir=$/ { print ENVIRON["TBAD_INSTANCE_LINE"]; done = 1; next }
+        { print }
+        END { if (!done) exit 1 }
+    ' "$1" > "$staged" || exit 1
+    chmod 755 "$staged" || exit 1
+    mv -f -- "$staged" "$tbad_path"
+)
+
+offer_create_admin() {
+    [ "$(compose exec -T app tallybadger-admin users-exist 2>/dev/null || true)" = no ] || return 0
+    if [ -t 0 ]; then
+        printf 'No User exists yet. Create the first admin now? [Y/n] '
+        IFS= read -r answer || answer=n
+        case "$answer" in
+            ''|y|Y|yes) "$tbad_path" create-admin && return 0 ;;
         esac
     fi
-    return 1
+    echo 'No User exists yet: run tbad create-admin.'
 }
 
-resolve_backup_dir() {
-    backup_dir=$(read_setting TALLYBADGER_BACKUP_DIR)
-    if [ -z "$backup_dir" ]; then
-        backup_dir="backups"
-    fi
-    case "$backup_dir" in
-        /*) ;;
-        ./*) backup_dir="$bundle_dir/${backup_dir#./}" ;;
-        *) backup_dir="$bundle_dir/$backup_dir" ;;
-    esac
-    printf '%s\n' "$backup_dir"
-}
+finish_upgrade() {
+    [ -f "$env_file" ] || fail "$env_file is missing; this directory is not an Instance."
+    image=$(read_setting TALLYBADGER_IMAGE)
+    [ -n "$image" ] || fail "TALLYBADGER_IMAGE is not set in $env_file."
+    one_instance_per_account
 
-ensure_backup_dir() {
-    mkdir -p "$(resolve_backup_dir)"
-}
-
-set_setting() {
-    key=$1
-    value=$2
-    tmp_env="$bundle_dir/.env.tmp.$$"
-    if ! awk -v key="$key" -v val="$value" '
-        BEGIN { updated = 0 }
-        /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/ {
-            line = $0
-            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
-            name = line
-            sub(/[[:space:]]*=.*$/, "", name)
-            if (name == key) {
-                if (!updated) {
-                    print key "=" val
-                    updated = 1
-                }
-                next
-            }
-        }
-        { print }
-        END {
-            if (!updated) {
-                print key "=" val
-            }
-        }
-    ' "$env_file" > "$tmp_env"; then
-        rm -f "$tmp_env"
-        return 1
-    fi
-    chmod 600 "$tmp_env" || return 1
-    mv "$tmp_env" "$env_file"
-}
-
-resolve_image() {
-    target=$1
-    case "$target" in
-        ""|-*|*[[:space:]]*|*\\*)
-            echo "Invalid image tag '$target': must be non-empty without whitespace." >&2
-            return 2
-            ;;
-        */*|*:*|*@*)
-            printf '%s\n' "$target"
-            return 0
-            ;;
-    esac
-
-    current=$(read_setting TALLYBADGER_IMAGE)
-    if [ -z "$current" ]; then
-        echo "TALLYBADGER_IMAGE is not set in $env_file." >&2
-        return 1
-    fi
-
-    base=${current%%@*}
-    case "$base" in
-        */*)
-            prefix="${base%/*}/"
-            last_segment="${base##*/}"
-            ;;
-        *)
-            prefix=""
-            last_segment="$base"
-            ;;
-    esac
-    case "$last_segment" in
-        *:*) repo="${prefix}${last_segment%:*}" ;;
-        *) repo="$base" ;;
-    esac
-    printf '%s:%s\n' "$repo" "$target"
-}
-
-copy_deploy_files() (
-    reference=$1
-    destination=$2
-    case "$reference" in
-        *.*/*|*:*/*|localhost/*) docker pull -- "$reference" || exit 1 ;;
-        *) docker image inspect -- "$reference" >/dev/null 2>&1 || docker pull -- "$reference" || exit 1 ;;
-    esac
-    container=$(docker create --pull=never -- "$reference") || exit 1
-    trap 'docker rm -v "$container" >/dev/null' EXIT
-    docker cp "$container:/opt/tallybadger/deploy/compose.yml" "$destination/compose.yml" || exit 1
-    docker cp "$container:/opt/tallybadger/deploy/tallybadger.sh" "$destination/tallybadger.sh" || exit 1
-    chmod +x "$destination/tallybadger.sh"
-)
-
-refresh_deploy_files() (
     stage=$(mktemp -d "$bundle_dir/.deploy.XXXXXX") || exit 1
     trap 'rm -rf -- "$stage"' EXIT
-    copy_deploy_files "$1" "$stage" || exit 1
-    mv -- "$stage/compose.yml" "$stage/tallybadger.sh" "$bundle_dir"
-)
+    copy_tbad "$image" "$stage/tbad" || fail "Could not get tbad from $image."
 
-install() {
+    sans=$(read_setting TALLYBADGER_TLS_SANS) || exit 1
+    # The old upgrade let Docker create tls/ (owned by root) and the app named only the container
+    # in its certificate; hand tls/ to the owner and regenerate it for this host's names.
+    if [ -z "$sans" ] || [ ! -O "$bundle_dir/tls" ]; then
+        mkdir -p "$bundle_dir/tls"
+        sans=${sans:-$(detect_tls_sans)}
+        compose run --rm --no-deps -T -e "TALLYBADGER_TLS_SANS=$sans" --entrypoint sh app -ec \
+            'chown "$1" /app/tls && python -m tallybadger.tls self-signed' sh "$(id -u):$(id -g)" ||
+            fail 'Could not create a certificate for this host.'
+    fi
+    add_setting TALLYBADGER_TLS native
+    add_setting TALLYBADGER_TLS_SANS "$sans"
+    has_setting TALLYBADGER_SERVICE_API_KEY || add_setting TALLYBADGER_SERVICE_API_KEY "$(new_service_key)"
     chmod 600 "$env_file"
-    if ! has_setting TALLYBADGER_DB_PASSWORD; then
-        password=$(od -An -v -N32 -tx1 /dev/urandom | tr -d '[:space:]')
-        if [ "${#password}" -ne 64 ]; then
-            echo "Could not generate a database password." >&2
-            exit 1
-        fi
-        printf '\nTALLYBADGER_DB_PASSWORD=%s\n' "$password" >> "$env_file"
-    fi
-    if ! has_setting TALLYBADGER_INSTANCE_NAME; then
-        printf '\nTALLYBADGER_INSTANCE_NAME=TallyBadger\n' >> "$env_file"
-    fi
-    if ! has_setting TALLYBADGER_INSTANCE_KIND; then
-        printf '\nTALLYBADGER_INSTANCE_KIND=uat\n' >> "$env_file"
-    fi
-    if ! has_setting TZ; then
-        if host_tz=$(detect_host_timezone); then
-            printf '\nTZ=%s\n' "$host_tz" >> "$env_file"
-        fi
-    fi
-    ensure_backup_dir
-    compose up -d --wait --wait-timeout 120
-}
 
-backup() {
-    compose exec -T backup tallybadger-backup once
-}
+    install_tbad "$stage/tbad" || fail "Could not write $tbad_path."
+    "$tbad_path" restart
+    offer_create_admin
+    rm -f -- "$bundle_dir/tallybadger.sh"
 
-latest_prod_snapshot() (
-    LC_ALL=C
-    export LC_ALL
-    source_dir=$(read_setting TALLYBADGER_PROD_BACKUP_DIR)
-    if [ -z "$source_dir" ]; then
-        echo "Set TALLYBADGER_PROD_BACKUP_DIR in .env or pass a Snapshot file to reset-uat." >&2
-        exit 1
-    fi
-    case "$source_dir" in
-        /*) ;;
-        *) source_dir="$bundle_dir/$source_dir" ;;
+    printf '\nFinished upgrading to tbad; tallybadger.sh has been removed.\n'
+    printf 'From now on, manage this Instance with tbad (for example, tbad status).\n'
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
+        *) printf '%s\n' "Warning: ~/.local/bin is not on your PATH, so the tbad command won't be found." \
+            "Add it in your login scripts (for example, export PATH=\"\$HOME/.local/bin:\$PATH\" in ~/.profile)," \
+            "then log in again. Until then, run $tbad_path." >&2 ;;
     esac
-    newest=
-    for candidate in "$source_dir"/tallybadger-complete-*.tar.gz; do
-        [ ! -L "$candidate" ] && [ -f "$candidate" ] || continue
-        if [ -z "$newest" ] || [ ! "$newest" -nt "$candidate" ]; then
-            newest=$candidate
-        fi
-    done
-    if [ -z "$newest" ]; then
-        printf 'No complete Snapshots found in %s.\n' "$source_dir" >&2
-        exit 1
-    fi
-    printf '%s\n' "$newest"
-)
-
-reset_uat() {
-    kind=$(read_setting TALLYBADGER_INSTANCE_KIND)
-    case "$kind" in
-        prod) echo "reset-uat refuses to reset a Prod instance." >&2; return 1 ;;
-        uat) ;;
-        *) printf 'reset-uat requires TALLYBADGER_INSTANCE_KIND=uat in .env (found: %s).\n' "${kind:-unset}" >&2; return 1 ;;
-    esac
-
-    if [ "$#" -eq 1 ]; then
-        snapshot=$1
-    else
-        snapshot=$(latest_prod_snapshot) || return 1
-    fi
-    if [ ! -f "$snapshot" ] || [ ! -r "$snapshot" ]; then
-        printf 'Snapshot is not a readable file: %s\n' "$snapshot" >&2
-        return 1
-    fi
-
-    compose exec -T app python -c '
-import json
-import sys
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
-
-base_url = "http://127.0.0.1:8080"
-try:
-    with urlopen(base_url + "/health", timeout=3) as response:
-        kind = json.load(response).get("instance_kind")
-except (URLError, TimeoutError, ValueError) as exc:
-    sys.exit(f"Could not verify that the running instance is UAT: {exc}")
-
-if kind == "prod":
-    sys.exit("reset-uat refuses to reset a Prod instance.")
-if kind != "uat":
-    sys.exit(f"reset-uat requires a running UAT instance (reported kind: {kind!r}).")
-
-request = Request(
-    base_url + "/backup/import?restore_mode=erase-reload",
-    data=sys.stdin.buffer,
-    headers={"Content-Type": "application/octet-stream"},
-    method="POST",
-)
-try:
-    with urlopen(request, timeout=300) as response:
-        warning = json.load(response).get("format_deprecation_warning")
-except HTTPError as exc:
-    detail = exc.read().decode("utf-8", errors="replace").strip()
-    sys.exit(f"Snapshot import failed (HTTP {exc.code}): {detail}")
-except (URLError, TimeoutError) as exc:
-    sys.exit(f"Snapshot import failed: {exc}")
-if warning:
-    print(warning, file=sys.stderr)
-' < "$snapshot" || return 1
-    printf 'Reset UAT from %s\n' "$snapshot"
 }
 
-upgrade() {
-    target=$1
-    previous_image=$(read_setting TALLYBADGER_IMAGE)
-    new_image=$(resolve_image "$target")
-    if [ "$(read_setting TALLYBADGER_INSTANCE_KIND)" = prod ]; then
-        require_release_image "$new_image" || return 1
-    fi
-
-    ensure_backup_dir
-    backup_dir=$(resolve_backup_dir)
-
-    if ! snapshot_output=$(backup); then
-        echo "Pre-upgrade snapshot failed; aborting upgrade to $new_image." >&2
-        exit 1
-    fi
-    printf '%s\n' "$snapshot_output"
-    snapshot_name=$(printf '%s\n' "$snapshot_output" | sed -n 's/^Saved snapshot: //p' | head -n 1)
-
-    if ! refresh_deploy_files "$new_image" ||
-        ! set_setting TALLYBADGER_IMAGE "$new_image" ||
-        ! compose up -d --wait --wait-timeout 120; then
-        echo "Upgrade to $new_image failed (previous image: ${previous_image:-unknown})." >&2
-        if [ -n "$snapshot_name" ]; then
-            echo "Pre-upgrade snapshot is preserved at: $backup_dir/$snapshot_name" >&2
-        else
-            echo "Pre-upgrade snapshot is preserved in: $backup_dir" >&2
-        fi
-        exit 1
-    fi
-}
-
-status() {
-    latest=$(compose exec -T backup tallybadger-backup latest 2>/dev/null || echo none)
-    if ! compose exec -T app python -c '
-import json
-import urllib.request
-
-with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=3) as response:
-    health = json.load(response)
-print("Release:", health["release"])
-print("Instance:", health["instance_name"])
-print("Health:", health["status"])
-'; then
-        printf 'Release: unknown\nInstance: unknown\nHealth: unavailable\nNewest snapshot: %s\n' "$latest"
-        return 1
-    fi
-    printf 'Newest snapshot: %s\n' "$latest"
-}
-
-case "$#:${1-}" in
-    1:install|2:upgrade|1:backup|1:reset-uat|2:reset-uat|1:status) ;;
-    *) echo "Usage: $0 {install|upgrade <tag>|backup|reset-uat [snapshot]|status}" >&2; exit 2 ;;
-esac
-
-if [ ! -f "$env_file" ]; then
-    echo "Copy .env.example to .env in $bundle_dir and configure the Instance first." >&2
-    exit 1
-fi
-for legacy in TALLYBADGER_PORT TALLYBADGER_FRONTEND_PORT TALLYBADGER_DB_PORT; do
-    if has_setting "$legacy"; then
-        echo "Remove $legacy from $env_file and set TALLYBADGER_BASE_PORT instead." >&2
-        exit 1
-    fi
-done
-
-base=$(read_setting TALLYBADGER_BASE_PORT)
-case "$base" in
-    ''|0*|*[!0-9]*|??????*) echo "TALLYBADGER_BASE_PORT must be an integer from 1 to 65526." >&2; exit 1 ;;
-esac
-if [ "$base" -gt 65526 ]; then
-    echo "TALLYBADGER_BASE_PORT must be an integer from 1 to 65526." >&2
-    exit 1
-fi
-
-cmd=$1
-shift
-case "$cmd" in
-    reset-uat) reset_uat "$@" ;;
-    *) "$cmd" "$@" ;;
-esac
+finish_upgrade

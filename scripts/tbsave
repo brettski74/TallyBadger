@@ -8,6 +8,7 @@ Does not import the TallyBadger application package.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import shutil
@@ -19,9 +20,10 @@ from pathlib import Path
 from typing import NoReturn
 from urllib.parse import quote, urljoin
 
-EXPORT_SCOPES: tuple[str, ...] = ("complete", "configuration", "financial", "full")
+EXPORT_SCOPES: tuple[str, ...] = ("complete", "data", "configuration", "financial", "full")
 FILENAME_STEMS: dict[str, str] = {
     "complete": "tallybadger-complete",
+    "data": "tallybadger-data",
     "configuration": "tallybadger-config",
     "financial": "tallybadger-financial",
     "full": "tallybadger-full",
@@ -30,6 +32,32 @@ FILENAME_STEMS: dict[str, str] = {
 
 class TbsaveError(Exception):
     """User-facing tbsave failure."""
+
+
+API_KEY_ENV = "TALLYBADGER_API_KEY"
+_auth_curl_args: list[str] = []
+
+
+def resolve_api_key(flag: str | None) -> str | None:
+    """``--api-key``, else ``TALLYBADGER_API_KEY``, else None (no Authorization header)."""
+    key = (flag if flag is not None else os.environ.get(API_KEY_ENV, "")).strip()
+    return key or None
+
+
+def use_api_key(api_key: str | None) -> None:
+    """Send ``Authorization: Bearer <api_key>`` on every curl call.
+
+    The header goes through a private temp file (``-H @file``) so the secret
+    never appears in the process list.
+    """
+    _auth_curl_args.clear()
+    if api_key is None:
+        return
+    fd, path = tempfile.mkstemp(prefix="tallybadger-auth-")
+    with os.fdopen(fd, "w") as header:
+        header.write(f"Authorization: Bearer {api_key}\n")
+    atexit.register(os.unlink, path)
+    _auth_curl_args.extend(["-H", f"@{path}"])
 
 
 def _die(message: str, *, code: int = 1) -> NoReturn:
@@ -58,7 +86,7 @@ def build_base_url(*, base_url: str | None, host: str, port: int) -> str:
 
 def run_curl(args: list[str]) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(  # noqa: S603
-        ["curl", *args],
+        ["curl", *_auth_curl_args, *args],
         capture_output=True,
         check=False,
     )
@@ -81,6 +109,8 @@ def resolve_export_scope(user_input: str) -> str:
         matches.add("complete")
     if "full".startswith(lowered):
         matches.add("full")
+    if "data".startswith(lowered):
+        matches.add("data")
     if "configuration".startswith(lowered):
         matches.add("configuration")
     if "financial".startswith(lowered):
@@ -275,10 +305,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-s",
         "--scope",
+        "--export-type",
+        dest="scope",
         default="complete",
         help=(
-            "Export scope: complete, configuration, financial, or full "
-            "(prefixes allowed; default: complete)"
+            "Export scope: complete (data plus users, Roles and API keys), data "
+            "(configuration and financial), configuration, financial, or full "
+            "(alias for complete; prefixes allowed; default: complete)"
         ),
     )
     parser.add_argument(
@@ -317,12 +350,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Suppress progress messages and warnings (for scripting)",
     )
+    parser.add_argument(
+        "--api-key",
+        metavar="SECRET",
+        help=f"API key to send as a Bearer token (default: ${API_KEY_ENV})",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> None:
     check_curl()
     args = parse_args(argv)
+    use_api_key(resolve_api_key(args.api_key))
     try:
         scope = resolve_export_scope(args.scope)
     except TbsaveError as exc:

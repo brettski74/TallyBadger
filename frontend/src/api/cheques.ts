@@ -1,3 +1,5 @@
+import type { AuditFields } from "./audit";
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
@@ -7,7 +9,7 @@ export type ChequeListStatus = ChequeStatus | "all";
 
 export type ChequeIncrementUnit = "days" | "weeks" | "months";
 
-export interface Cheque {
+export interface Cheque extends AuditFields {
   id: number;
   credit_account_id: number;
   debit_account_id: number;
@@ -154,7 +156,7 @@ export async function listCheques(params: ChequeListParams = {}): Promise<Cheque
     }
   }
   const query = search.toString();
-  const response = await fetch(`${getApiBase()}/cheques${query ? `?${query}` : ""}`);
+  const response = await apiFetch(`${getApiBase()}/cheques${query ? `?${query}` : ""}`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -163,7 +165,7 @@ export async function listCheques(params: ChequeListParams = {}): Promise<Cheque
 }
 
 export async function listChequeFilterOptions(): Promise<ChequeFilterOptions> {
-  const response = await fetch(`${getApiBase()}/cheques/filter-options`);
+  const response = await apiFetch(`${getApiBase()}/cheques/filter-options`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -171,7 +173,7 @@ export async function listChequeFilterOptions(): Promise<ChequeFilterOptions> {
 }
 
 export async function getCheque(chequeId: number): Promise<Cheque> {
-  const response = await fetch(`${getApiBase()}/cheques/${chequeId}`);
+  const response = await apiFetch(`${getApiBase()}/cheques/${chequeId}`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -179,7 +181,7 @@ export async function getCheque(chequeId: number): Promise<Cheque> {
 }
 
 export async function createCheque(payload: ChequeCreateInput): Promise<Cheque> {
-  const response = await fetch(`${getApiBase()}/cheques`, {
+  const response = await apiFetch(`${getApiBase()}/cheques`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -194,7 +196,7 @@ export async function createCheque(payload: ChequeCreateInput): Promise<Cheque> 
 }
 
 export async function previewChequeSeries(payload: ChequeSeriesCreateInput): Promise<ChequeSeriesPreview> {
-  const response = await fetch(`${getApiBase()}/cheques/series/preview`, {
+  const response = await apiFetch(`${getApiBase()}/cheques/series/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -206,7 +208,7 @@ export async function previewChequeSeries(payload: ChequeSeriesCreateInput): Pro
 }
 
 export async function createChequeSeries(payload: ChequeSeriesCreateInput): Promise<Cheque[]> {
-  const response = await fetch(`${getApiBase()}/cheques/series`, {
+  const response = await apiFetch(`${getApiBase()}/cheques/series`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -218,7 +220,7 @@ export async function createChequeSeries(payload: ChequeSeriesCreateInput): Prom
 }
 
 export async function patchCheque(chequeId: number, patch: ChequeUpdateInput): Promise<Cheque> {
-  const response = await fetch(`${getApiBase()}/cheques/${chequeId}`, {
+  const response = await apiFetch(`${getApiBase()}/cheques/${chequeId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),

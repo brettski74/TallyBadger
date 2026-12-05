@@ -1,9 +1,11 @@
+import type { AuditFields } from "./audit";
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
 export type AccountType = "asset" | "liability" | "equity" | "revenue" | "expense" | "suspense";
 
-export interface Account {
+export interface Account extends AuditFields {
   id: number;
   name: string;
   type: AccountType;
@@ -25,7 +27,7 @@ export interface UpdateAccountInput {
 }
 
 export async function listAccounts(): Promise<Account[]> {
-  const response = await fetch(`${getApiBase()}/accounts`);
+  const response = await apiFetch(`${getApiBase()}/accounts`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -33,7 +35,7 @@ export async function listAccounts(): Promise<Account[]> {
 }
 
 export async function createAccount(payload: CreateAccountInput): Promise<Account> {
-  const response = await fetch(`${getApiBase()}/accounts`, {
+  const response = await apiFetch(`${getApiBase()}/accounts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -47,7 +49,7 @@ export async function createAccount(payload: CreateAccountInput): Promise<Accoun
 }
 
 export async function updateAccount(id: number, payload: UpdateAccountInput): Promise<Account> {
-  const response = await fetch(`${getApiBase()}/accounts/${id}`, {
+  const response = await apiFetch(`${getApiBase()}/accounts/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

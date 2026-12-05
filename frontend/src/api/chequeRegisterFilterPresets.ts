@@ -1,3 +1,4 @@
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 import type { ChequeListStatus } from "./cheques";
@@ -38,7 +39,7 @@ export interface ChequeRegisterFilterPresetWriteInput {
 }
 
 export async function listChequeRegisterFilterPresets(): Promise<ChequeRegisterFilterPreset[]> {
-  const response = await fetch(`${getApiBase()}/cheque-register-filter-presets`);
+  const response = await apiFetch(`${getApiBase()}/cheque-register-filter-presets`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -48,7 +49,7 @@ export async function listChequeRegisterFilterPresets(): Promise<ChequeRegisterF
 export async function createChequeRegisterFilterPreset(
   payload: ChequeRegisterFilterPresetWriteInput,
 ): Promise<ChequeRegisterFilterPreset> {
-  const response = await fetch(`${getApiBase()}/cheque-register-filter-presets`, {
+  const response = await apiFetch(`${getApiBase()}/cheque-register-filter-presets`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -67,7 +68,7 @@ export async function updateChequeRegisterFilterPreset(
   presetId: number,
   payload: ChequeRegisterFilterPresetWriteInput,
 ): Promise<ChequeRegisterFilterPreset> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/cheque-register-filter-presets/${presetId}`,
     {
       method: "PUT",
@@ -82,7 +83,7 @@ export async function updateChequeRegisterFilterPreset(
 }
 
 export async function deleteChequeRegisterFilterPreset(presetId: number): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `${getApiBase()}/cheque-register-filter-presets/${presetId}`,
     { method: "DELETE" },
   );

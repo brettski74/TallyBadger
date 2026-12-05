@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from tallybadger.audit import Audited
 from tallybadger.core.byte_size import parse_byte_size
 from tallybadger.ledger.date_range_math import (
     DateRangeMathError,
@@ -39,7 +40,7 @@ class AccountUpdate(BaseModel):
     type: AccountType | None = None
 
 
-class AccountOut(BaseModel):
+class AccountOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -70,7 +71,7 @@ class PartyUpdate(BaseModel):
     default_expense_account_id: int | None = Field(default=None, gt=0)
 
 
-class PartyOut(BaseModel):
+class PartyOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -139,7 +140,7 @@ class JournalEntrySettlementAllocationOut(BaseModel):
     amount: Decimal
 
 
-class JournalEntryOut(BaseModel):
+class JournalEntryOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -160,7 +161,7 @@ class JournalEntryOut(BaseModel):
     source_line_id: int | None = None
 
 
-class JournalEntryListItem(BaseModel):
+class JournalEntryListItem(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -296,7 +297,7 @@ class JournalEntryFilterPresetPatch(BaseModel):
         return self
 
 
-class JournalEntryFilterPresetOut(BaseModel):
+class JournalEntryFilterPresetOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -410,7 +411,7 @@ class ChequeRegisterFilterPresetPatch(BaseModel):
         return self
 
 
-class ChequeRegisterFilterPresetOut(BaseModel):
+class ChequeRegisterFilterPresetOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -420,7 +421,7 @@ class ChequeRegisterFilterPresetOut(BaseModel):
     updated_at: datetime
 
 
-class ImportBatchListItem(BaseModel):
+class ImportBatchListItem(Audited):
     """One CSV import batch row for operator discovery (#136)."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -433,6 +434,8 @@ class ImportBatchListItem(BaseModel):
         default=False,
         description="True when this row is the most recent active import by loaded_at (#49 / #137).",
     )
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class ChequeCreate(BaseModel):
@@ -468,7 +471,7 @@ class ChequeUpdate(BaseModel):
     status: ChequeStatus | None = None
 
 
-class ChequeOut(BaseModel):
+class ChequeOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -597,7 +600,7 @@ AccrualPlanSettlementStatus = Literal[
 ]
 
 
-class AccrualPlanOut(BaseModel):
+class AccrualPlanOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -680,7 +683,7 @@ class LedgerSettingsUpdate(BaseModel):
     pdf_page_size: PdfPageSizeKind | None = None
 
 
-class LedgerSettingsOut(BaseModel):
+class LedgerSettingsOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     accounts_receivable_account_id: int | None
@@ -699,6 +702,7 @@ class LedgerSettingsOut(BaseModel):
     scan_dpi: int
     scan_color_mode: str
     pdf_page_size: PdfPageSizeKind
+    created_at: datetime | None = None
     updated_at: datetime
 
 
@@ -707,7 +711,7 @@ class JournalEntryScanAttach(BaseModel):
     external_reference: str | None = Field(default=None, max_length=500)
 
 
-class JournalEntryAttachmentOut(BaseModel):
+class JournalEntryAttachmentOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -719,7 +723,7 @@ class JournalEntryAttachmentOut(BaseModel):
     updated_at: datetime
 
 
-class AccrualObligationOut(BaseModel):
+class AccrualObligationOut(Audited):
     model_config = ConfigDict(from_attributes=True)
 
     id: int

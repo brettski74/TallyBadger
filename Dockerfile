@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY --from=frontend /build/frontend/dist ./ui
 COPY sql ./sql
-COPY deploy/compose.yml deploy/tallybadger.sh /opt/tallybadger/deploy/
+COPY deploy/compose.yml deploy/tbad deploy/tallybadger.sh /opt/tallybadger/deploy/
 
 EXPOSE 8080
 
@@ -39,4 +39,4 @@ ENV TALLYBADGER_UI_DIR=/app/ui
 ENV TALLYBADGER_SQL_DIR=/app/sql
 ENV TALLYBADGER_DATABASE_URL=postgresql://tallybadger:tallybadger@db:5432/tallybadger
 
-CMD ["sh", "-ec", "tallybadger-migrate --pending-only; exec uvicorn tallybadger.main:app --host 0.0.0.0 --port 8080"]
+CMD ["sh", "-ec", "tallybadger-migrate --pending-only; exec tallybadger-api --port 8080"]

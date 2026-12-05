@@ -76,7 +76,7 @@ def _blank_ledger_settings(**overrides: object) -> LedgerSettingsOut:
 
 
 @pytest.fixture
-def import_execute_client() -> TestClient:
+def import_execute_client(http_client: TestClient) -> TestClient:
     ledger = MagicMock()
     ledger.list_accounts.return_value = []
     ledger.list_parties.return_value = []
@@ -86,11 +86,11 @@ def import_execute_client() -> TestClient:
     from tallybadger.api.routes.import_csv import get_ledger_service
 
     app.dependency_overrides[get_ledger_service] = lambda: ledger
-    yield TestClient(app)
+    yield http_client
     app.dependency_overrides.pop(get_ledger_service, None)
 
 
-def _client_with_cel_rule(expression: str) -> TestClient:
+def _override_cel_rule(expression: str) -> None:
     ledger = MagicMock()
     ledger.list_accounts.return_value = []
     ledger.list_parties.return_value = []
@@ -104,7 +104,6 @@ def _client_with_cel_rule(expression: str) -> TestClient:
 
     app.dependency_overrides[get_ledger_service] = lambda: ledger
     app.dependency_overrides[get_cel_rule_set_service] = lambda: cel_svc
-    return TestClient(app)
 
 
 def _teardown_cel_client() -> None:
@@ -115,16 +114,16 @@ def _teardown_cel_client() -> None:
 
 
 @pytest.fixture
-def import_execute_client_cel_invalid() -> TestClient:
+def import_execute_client_cel_invalid(http_client: TestClient) -> TestClient:
     """Rule set with invalid CEL — must surface 422 row_errors, not HTTP 500."""
-    client = _client_with_cel_rule("!!!not_cel!!!")
-    yield client
+    _override_cel_rule("!!!not_cel!!!")
+    yield http_client
     _teardown_cel_client()
 
 
-def test_execute_csv_non_iso_date_after_cel_returns_422_not_500() -> None:
+def test_execute_csv_non_iso_date_after_cel_returns_422_not_500(http_client: TestClient) -> None:
     """CEL overwrote ``date`` with a non-ISO string (e.g. copied wrong attribute); row error, not 500."""
-    client = _client_with_cel_rule('{"set":{"date": attributes["summary"]}}')
+    _override_cel_rule('{"set":{"date": attributes["summary"]}}')
     try:
         payload = {
             "csv_text": "date,summary\n2026-01-01,not-an-iso-date\n",
@@ -136,7 +135,7 @@ def test_execute_csv_non_iso_date_after_cel_returns_422_not_500() -> None:
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
         assert detail["message"] == "CSV import failed validation"
@@ -147,9 +146,9 @@ def test_execute_csv_non_iso_date_after_cel_returns_422_not_500() -> None:
         _teardown_cel_client()
 
 
-def test_execute_csv_row_error_includes_cel_debug_when_journal_build_fails() -> None:
+def test_execute_csv_row_error_includes_cel_debug_when_journal_build_fails(http_client: TestClient) -> None:
     """422 row_errors include the same ``debug`` array a successful entry row would have (#57)."""
-    client = _client_with_cel_rule(
+    _override_cel_rule(
         '{"set":{"date": attributes["summary"], "marker": debug(99)}}',
     )
     try:
@@ -163,7 +162,7 @@ def test_execute_csv_row_error_includes_cel_debug_when_journal_build_fails() -> 
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
         row0 = detail["row_errors"][0]
@@ -174,9 +173,9 @@ def test_execute_csv_row_error_includes_cel_debug_when_journal_build_fails() -> 
         _teardown_cel_client()
 
 
-def test_execute_csv_non_date_type_after_cel_returns_422_not_500() -> None:
+def test_execute_csv_non_date_type_after_cel_returns_422_not_500(http_client: TestClient) -> None:
     """CEL set ``date`` to a number; :func:`_to_entry_date` rejects it — row error, not 500."""
-    client = _client_with_cel_rule('{"set":{"date": 42}}')
+    _override_cel_rule('{"set":{"date": 42}}')
     try:
         payload = {
             "csv_text": "date,summary\n2026-01-01,Rent\n",
@@ -188,7 +187,7 @@ def test_execute_csv_non_date_type_after_cel_returns_422_not_500() -> None:
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
         assert detail["message"] == "CSV import failed validation"
@@ -199,9 +198,9 @@ def test_execute_csv_non_date_type_after_cel_returns_422_not_500() -> None:
         _teardown_cel_client()
 
 
-def test_execute_csv_cel_date_literal_column_label_returns_422_not_500() -> None:
+def test_execute_csv_cel_date_literal_column_label_returns_422_not_500(http_client: TestClient) -> None:
     """Using ``\"date\": \"Transaction Date\"`` (string literal) instead of ``attr[\"Transaction Date\"]``."""
-    client = _client_with_cel_rule('{"set":{"date": "Transaction Date"}}')
+    _override_cel_rule('{"set":{"date": "Transaction Date"}}')
     try:
         payload = {
             "csv_text": "date,summary\n2026-01-01,Rent\n",
@@ -213,7 +212,7 @@ def test_execute_csv_cel_date_literal_column_label_returns_422_not_500() -> None
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
         assert detail["message"] == "CSV import failed validation"
@@ -224,9 +223,9 @@ def test_execute_csv_cel_date_literal_column_label_returns_422_not_500() -> None
         _teardown_cel_client()
 
 
-def test_execute_csv_cel_missing_comma_in_set_map_returns_422_not_500() -> None:
+def test_execute_csv_cel_missing_comma_in_set_map_returns_422_not_500(http_client: TestClient) -> None:
     """Missing comma between entries in a CEL map (parse error) must be ImportRulesCelError → 422, not 500."""
-    client = _client_with_cel_rule('{"set":{"amount": 1 "date": 2}}')
+    _override_cel_rule('{"set":{"amount": 1 "date": 2}}')
     try:
         payload = {
             "csv_text": "date,summary\n2026-01-01,ok\n",
@@ -238,7 +237,7 @@ def test_execute_csv_cel_missing_comma_in_set_map_returns_422_not_500() -> None:
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
         assert detail["message"] == "CSV import failed validation"
@@ -305,7 +304,7 @@ def test_bag_to_journal_entry_passes_cheque_id_from_bag() -> None:
     assert je.cheque_id == 55
 
 
-def test_execute_csv_debug_only_on_entries_that_used_debug() -> None:
+def test_execute_csv_debug_only_on_entries_that_used_debug(http_client: TestClient) -> None:
     """CEL #59: per-entry ``debug`` on CSV execute; omit key when that row had no ``debug()`` call."""
     now = datetime.now(tz=timezone.utc)
     cash = AccountOut(id=1, name="Cash", type="asset", is_active=True, created_at=now, updated_at=now)
@@ -387,7 +386,6 @@ def test_execute_csv_debug_only_on_entries_that_used_debug() -> None:
     app.dependency_overrides[get_ledger_service] = lambda: ledger
     app.dependency_overrides[get_cel_rule_set_service] = lambda: cel_svc
     try:
-        client = TestClient(app)
         payload = {
             "csv_text": "date,summary\n2026-01-01,A\n2026-01-02,B\n",
             "basename": "two-rows.csv",
@@ -398,7 +396,7 @@ def test_execute_csv_debug_only_on_entries_that_used_debug() -> None:
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 200, r.text
         data = r.json()
         assert data["posted_entries"] == 2
@@ -412,7 +410,7 @@ def test_execute_csv_debug_only_on_entries_that_used_debug() -> None:
         app.dependency_overrides.pop(get_cel_rule_set_service, None)
 
 
-def test_execute_csv_batch_settlement_failure_maps_to_row_number() -> None:
+def test_execute_csv_batch_settlement_failure_maps_to_row_number(http_client: TestClient) -> None:
     """Batch posting errors (e.g. duplicate obligation settle) return row_errors with row_number."""
     now = datetime.now(tz=timezone.utc)
     cash = AccountOut(id=1, name="Cash", type="asset", is_active=True, created_at=now, updated_at=now)
@@ -457,7 +455,6 @@ def test_execute_csv_batch_settlement_failure_maps_to_row_number() -> None:
     app.dependency_overrides[get_ledger_service] = lambda: ledger
     app.dependency_overrides[get_cel_rule_set_service] = lambda: cel_svc
     try:
-        client = TestClient(app)
         payload = {
             "csv_text": "date,summary,amount\n2026-01-01,A,100\n2026-01-02,B,100\n",
             "basename": "dup-settle.csv",
@@ -469,7 +466,7 @@ def test_execute_csv_batch_settlement_failure_maps_to_row_number() -> None:
             ],
             "cel_rule_set_id": 1,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
         assert detail["row_errors"][0]["row_number"] == 3
@@ -479,7 +476,7 @@ def test_execute_csv_batch_settlement_failure_maps_to_row_number() -> None:
         app.dependency_overrides.pop(get_cel_rule_set_service, None)
 
 
-def test_execute_csv_seeds_default_account_for_cel_from_template() -> None:
+def test_execute_csv_seeds_default_account_for_cel_from_template(http_client: TestClient) -> None:
     """``default_import_account_id`` resolves to ``default-account`` before rules (#92)."""
     now = datetime.now(tz=timezone.utc)
     chequing = AccountOut(
@@ -543,7 +540,6 @@ def test_execute_csv_seeds_default_account_for_cel_from_template() -> None:
     app.dependency_overrides[get_ledger_service] = lambda: ledger
     app.dependency_overrides[get_cel_rule_set_service] = lambda: cel_svc
     try:
-        client = TestClient(app)
         payload = {
             "csv_text": "date,summary\n2026-03-01,m\n",
             "basename": "march.csv",
@@ -555,7 +551,7 @@ def test_execute_csv_seeds_default_account_for_cel_from_template() -> None:
             "cel_rule_set_id": 1,
             "default_import_account_id": 7,
         }
-        r = client.post("/imports/csv/execute", json=payload)
+        r = http_client.post("/imports/csv/execute", json=payload)
         assert r.status_code == 200, r.text
         ent0 = r.json()["entries"][0]
         assert ent0["debug"][0]["value"] == "Business Chequing"

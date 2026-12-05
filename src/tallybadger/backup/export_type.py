@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-CANONICAL_EXPORT_TYPES: tuple[str, ...] = ("complete", "configuration", "financial")
+CANONICAL_EXPORT_TYPES: tuple[str, ...] = ("complete", "data", "configuration", "financial")
 EXPORT_TYPE_API_ALIASES: frozenset[str] = frozenset({"full"})
 
 

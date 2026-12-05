@@ -11,6 +11,7 @@ from decimal import Decimal
 from psycopg import errors
 from psycopg.rows import dict_row
 
+from tallybadger.audit import AUDIT_COLUMNS, ActsAs, audit_columns_sql
 from tallybadger.attachments.mime_detect import detect_attachment_mime
 from tallybadger.core.config import get_settings
 from tallybadger.db import get_connection
@@ -309,7 +310,7 @@ def _party_out_by_id(cur, party_id: int) -> PartyOut | None:
                p.default_revenue_account_id, p.default_expense_account_id,
                ra.name AS default_revenue_account_name,
                ea.name AS default_expense_account_name,
-               p.created_at, p.updated_at,
+               p.created_by, p.created_via, p.created_at, p.updated_by, p.updated_via, p.updated_at,
                COALESCE(
                  (SELECT json_agg(pm.pattern ORDER BY pm.sort_order, pm.id)
                   FROM party_match_patterns pm WHERE pm.party_id = p.id),
@@ -444,7 +445,7 @@ class ImportBatchPostingContext:
         return self._service.get_entry(entry_id, conn=self._conn)
 
 
-class LedgerService:
+class LedgerService(ActsAs):
     def __init__(
         self,
         connection_factory: Callable[[], AbstractContextManager] = get_connection,
@@ -455,8 +456,8 @@ class LedgerService:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """
-                    SELECT id, name, type, is_active, created_at, updated_at
+                    f"""
+                    SELECT id, name, type, is_active, {audit_columns_sql()}
                     FROM accounts
                     ORDER BY name ASC
                     """
@@ -470,10 +471,10 @@ class LedgerService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             INSERT INTO accounts (name, type, is_active)
                             VALUES (%s, %s, %s)
-                            RETURNING id, name, type, is_active, created_at, updated_at
+                            RETURNING id, name, type, is_active, {audit_columns_sql()}
                             """,
                             (account.name.strip(), account.type, account.is_active),
                         )
@@ -487,7 +488,7 @@ class LedgerService:
                            p.default_revenue_account_id, p.default_expense_account_id,
                            ra.name AS default_revenue_account_name,
                            ea.name AS default_expense_account_name,
-                           p.created_at, p.updated_at,
+                           p.created_by, p.created_via, p.created_at, p.updated_by, p.updated_via, p.updated_at,
                            COALESCE(
                              (SELECT json_agg(pm.pattern ORDER BY pm.sort_order, pm.id)
                               FROM party_match_patterns pm WHERE pm.party_id = p.id),
@@ -663,10 +664,10 @@ class LedgerService:
                 with conn.transaction():
                     with conn.cursor(row_factory=dict_row) as cur:
                         cur.execute(
-                            """
+                            f"""
                             SELECT id, name, role, is_active, subtype,
                                    default_revenue_account_id, default_expense_account_id,
-                                   created_at, updated_at
+                                   {audit_columns_sql()}
                             FROM parties WHERE id = %s
                             """,
                             (party_id,),
@@ -961,7 +962,7 @@ class LedgerService:
                             UPDATE accounts
                             SET {", ".join(updates)}, updated_at = NOW()
                             WHERE id = %s
-                            RETURNING id, name, type, is_active, created_at, updated_at
+                            RETURNING id, name, type, is_active, {audit_columns_sql()}
                             """,
                             params,
                         )
@@ -976,7 +977,7 @@ class LedgerService:
         SELECT ap.id, ap.name, ap.direction, ap.party_id, ap.target_account_id,
                ap.frequency, ap.start_date, ap.end_date, ap.amount, ap.summary_template,
                ap.description_template, ap.day_of_week, ap.day_of_month, ap.month_of_year,
-               ap.business_day_adjust, ap.created_at, ap.updated_at
+               ap.business_day_adjust, ap.created_by, ap.created_via, ap.created_at, ap.updated_by, ap.updated_via, ap.updated_at
         FROM accrual_plans ap
     """
 
@@ -984,7 +985,7 @@ class LedgerService:
         SELECT ap.id, ap.name, ap.direction, ap.party_id, ap.target_account_id,
                ap.frequency, ap.start_date, ap.end_date, ap.amount, ap.summary_template,
                ap.description_template, ap.day_of_week, ap.day_of_month, ap.month_of_year,
-               ap.business_day_adjust, ap.created_at, ap.updated_at,
+               ap.business_day_adjust, ap.created_by, ap.created_via, ap.created_at, ap.updated_by, ap.updated_via, ap.updated_at,
                EXISTS (
                    SELECT 1
                    FROM accrual_obligations ao
@@ -1158,7 +1159,7 @@ class LedgerService:
                            je.summary AS source_entry_summary,
                            ao.source_line_id, ao.obligation_type, ao.status,
                            ao.original_amount, ao.open_amount, ao.due_date,
-                           ao.created_at, ao.updated_at
+                           ao.created_by, ao.created_via, ao.created_at, ao.updated_by, ao.updated_via, ao.updated_at
                     FROM accrual_obligations ao
                     LEFT JOIN journal_entries je ON je.id = ao.source_entry_id
                     WHERE ao.accrual_plan_id = %s
@@ -1237,7 +1238,7 @@ class LedgerService:
                         bridge_id = self._resolve_accrual_plan_bridge(cur, payload.direction)
                         self._assert_accrual_plan_write_valid(cur, payload, bridge_id)
                         cur.execute(
-                            """
+                            f"""
                             INSERT INTO accrual_plans (
                                 name, direction, party_id, target_account_id,
                                 frequency, start_date, end_date, amount, summary_template, description_template,
@@ -1247,7 +1248,7 @@ class LedgerService:
                             RETURNING id, name, direction, party_id, target_account_id,
                                       frequency, start_date, end_date, amount, summary_template, description_template,
                                       day_of_week, day_of_month, month_of_year, business_day_adjust,
-                                      created_at, updated_at
+                                      {audit_columns_sql()}
                             """,
                             self._accrual_plan_row_params(payload),
                         )
@@ -1301,7 +1302,7 @@ class LedgerService:
                             (plan_id,),
                         )
                         cur.execute(
-                            """
+                            f"""
                             UPDATE accrual_plans
                             SET name = %s, direction = %s, party_id = %s, target_account_id = %s,
                                 frequency = %s, start_date = %s, end_date = %s,
@@ -1312,7 +1313,7 @@ class LedgerService:
                             RETURNING id, name, direction, party_id, target_account_id,
                                       frequency, start_date, end_date, amount, summary_template, description_template,
                                       day_of_week, day_of_month, month_of_year, business_day_adjust,
-                                      created_at, updated_at
+                                      {audit_columns_sql()}
                             """,
                             (*self._accrual_plan_row_params(payload), plan_id),
                         )
@@ -1367,7 +1368,7 @@ class LedgerService:
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """
+                    f"""
                     SELECT accounts_receivable_account_id, accounts_payable_account_id,
                            unearned_revenue_account_id, prepaid_expenses_account_id,
                            unallocated_debits_account_id, unallocated_credits_account_id,
@@ -1375,7 +1376,7 @@ class LedgerService:
                            default_cash_account_id,
                            max_attachment_upload_bytes, max_cheque_series_count,
                            scanner_device_uri, max_scanned_pages, scan_dpi, scan_color_mode,
-                           pdf_page_size, updated_at
+                           pdf_page_size, {audit_columns_sql()}
                     FROM ledger_settings
                     WHERE id = 1
                     """
@@ -1409,7 +1410,7 @@ class LedgerService:
 
                     self._validate_ledger_settings_accounts(cur, payload, existing)
                     cur.execute(
-                        """
+                        f"""
                         UPDATE ledger_settings
                         SET accounts_receivable_account_id = COALESCE(%s, accounts_receivable_account_id),
                             accounts_payable_account_id = COALESCE(%s, accounts_payable_account_id),
@@ -1449,7 +1450,7 @@ class LedgerService:
                                   max_attachment_upload_bytes,
                                   max_cheque_series_count,
                                   scanner_device_uri, max_scanned_pages, scan_dpi, scan_color_mode,
-                                  pdf_page_size, updated_at
+                                  pdf_page_size, {audit_columns_sql()}
                         """,
                         (
                             payload.accounts_receivable_account_id,
@@ -1483,7 +1484,7 @@ class LedgerService:
                            je.summary AS source_entry_summary,
                            ao.source_line_id, ao.obligation_type, ao.status,
                            ao.original_amount, ao.open_amount, ao.due_date,
-                           ao.created_at, ao.updated_at
+                           ao.created_by, ao.created_via, ao.created_at, ao.updated_by, ao.updated_via, ao.updated_at
                     FROM accrual_obligations ao
                     LEFT JOIN journal_entries je ON je.id = ao.source_entry_id
                     WHERE ao.party_id = %s
@@ -1510,7 +1511,7 @@ class LedgerService:
                    je.summary AS source_entry_summary,
                    ao.source_line_id, ao.obligation_type, ao.status,
                    ao.original_amount, ao.open_amount, ao.due_date,
-                   ao.created_at, ao.updated_at
+                   ao.created_by, ao.created_via, ao.created_at, ao.updated_by, ao.updated_via, ao.updated_at
             FROM accrual_obligations ao
             INNER JOIN accrual_plans ap ON ap.id = ao.accrual_plan_id
             LEFT JOIN journal_entries je ON je.id = ao.source_entry_id
@@ -1559,13 +1560,13 @@ class LedgerService:
                             "obligation already settled/reconciled; pass force_override=true to change status"
                         )
                     cur.execute(
-                        """
+                        f"""
                         UPDATE accrual_obligations
                         SET status = %s, updated_at = NOW()
                         WHERE id = %s
                         RETURNING id, party_id, accrual_plan_id, source_entry_id, source_line_id,
                                   obligation_type, status, original_amount, open_amount, due_date,
-                                  created_at, updated_at
+                                  {audit_columns_sql()}
                         """,
                         (payload.status, obligation_id),
                     )
@@ -1871,7 +1872,7 @@ class LedgerService:
                 cur.execute(
                     f"""
                     SELECT je.id, je.entry_date, je.summary, je.description, je.requires_review,
-                           je.cheque_id, je.created_at, je.updated_at
+                           je.cheque_id, je.created_by, je.created_via, je.created_at, je.updated_by, je.updated_via, je.updated_at
                     FROM journal_entries je
                     WHERE EXISTS (SELECT 1 FROM journal_lines jl WHERE jl.entry_id = je.id)
                     {and_clause}
@@ -1923,8 +1924,7 @@ class LedgerService:
                     description=header["description"],
                     requires_review=bool(header.get("requires_review")),
                     cheque_id=header.get("cheque_id"),
-                    created_at=header["created_at"],
-                    updated_at=header["updated_at"],
+                    **{c: header[c] for c in AUDIT_COLUMNS},
                     debit_side_label=debit_label,
                     credit_side_label=credit_label,
                     party_labels=party_labels,
@@ -3263,7 +3263,9 @@ class LedgerService:
                                    ORDER BY ib2.loaded_at DESC, ib2.id DESC
                                    LIMIT 1
                                )
-                           ) AS is_latest_loaded_import
+                           ) AS is_latest_loaded_import,
+                           ib.created_by, ib.created_via, ib.created_at,
+                           ib.updated_by, ib.updated_via, ib.updated_at
                     FROM import_batches ib
                     ORDER BY ib.loaded_at DESC, ib.id DESC
                     LIMIT %s
@@ -4959,7 +4961,7 @@ class LedgerService:
                 cur.execute(
                     """
                     SELECT je.id, je.entry_date, je.summary, je.description, je.requires_review,
-                           je.cheque_id, je.created_at, je.updated_at,
+                           je.cheque_id, je.created_by, je.created_via, je.created_at, je.updated_by, je.updated_via, je.updated_at,
                            je.accrual_plan_id, ap.name AS accrual_plan_name
                     FROM journal_entries je
                     LEFT JOIN accrual_plans ap ON ap.id = je.accrual_plan_id
@@ -6952,7 +6954,7 @@ class LedgerService:
                         plan_params = self._accrual_plan_row_params(plan_payload)
                         plan_params = (plan_name,) + plan_params[1:]
                         cur.execute(
-                            """
+                            f"""
                             INSERT INTO accrual_plans (
                                 name, direction, party_id, target_account_id,
                                 frequency, start_date, end_date, amount, summary_template, description_template,
@@ -6962,7 +6964,7 @@ class LedgerService:
                             RETURNING id, name, direction, party_id, target_account_id,
                                       frequency, start_date, end_date, amount, summary_template, description_template,
                                       day_of_week, day_of_month, month_of_year, business_day_adjust,
-                                      created_at, updated_at
+                                      {audit_columns_sql()}
                             """,
                             plan_params,
                         )
@@ -6999,7 +7001,7 @@ class LedgerService:
                                    je.summary AS source_entry_summary,
                                    ao.source_line_id, ao.obligation_type, ao.status,
                                    ao.original_amount, ao.open_amount, ao.due_date,
-                                   ao.created_at, ao.updated_at
+                                   ao.created_by, ao.created_via, ao.created_at, ao.updated_by, ao.updated_via, ao.updated_at
                             FROM accrual_obligations ao
                             LEFT JOIN journal_entries je ON je.id = ao.source_entry_id
                             WHERE ao.accrual_plan_id = %s
@@ -7065,7 +7067,7 @@ class LedgerService:
                 cur.execute(
                     """
                     SELECT a.id, a.summary, a.external_reference, a.mime_type,
-                           a.original_filename, a.created_at, a.updated_at
+                           a.original_filename, a.created_by, a.created_via, a.created_at, a.updated_by, a.updated_via, a.updated_at
                     FROM attachments a
                     INNER JOIN journal_entry_attachments j ON j.attachment_id = a.id
                     WHERE j.journal_entry_id = %s
@@ -7226,13 +7228,13 @@ class LedgerService:
         original_name: str | None,
     ) -> JournalEntryAttachmentOut:
         cur.execute(
-            """
+            f"""
             INSERT INTO attachments (
               blob, summary, external_reference, mime_type, original_filename
             )
             VALUES (%s, %s, %s, %s, %s)
             RETURNING id, summary, external_reference, mime_type,
-                      original_filename, created_at, updated_at
+                      original_filename, {audit_columns_sql()}
             """,
             (file_bytes, summary_clean, ext_ref, mime, original_name),
         )

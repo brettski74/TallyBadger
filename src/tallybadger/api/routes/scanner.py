@@ -5,6 +5,7 @@ import io
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.responses import StreamingResponse
 
+from tallybadger.auth.access import needs
 from tallybadger.api.routes.ledger import get_scan_backend_dep
 from tallybadger.api.routes.ledger import get_ledger_service
 from tallybadger.ledger.service import LedgerService, ScannerIntegrationError
@@ -13,7 +14,7 @@ from tallybadger.scanner.backend import ScanBackend
 router = APIRouter(prefix="", tags=["scanner"])
 
 
-@router.post("/scanner/flatbed")
+@router.post("/scanner/flatbed", dependencies=needs("scanner:use"))
 def scan_flatbed(
     service: LedgerService = Depends(get_ledger_service),
     scan_backend: ScanBackend = Depends(get_scan_backend_dep),

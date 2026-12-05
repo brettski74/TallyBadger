@@ -38,6 +38,8 @@ tbsave = _load_tbsave()
         ("configuration", "configuration"),
         ("fi", "financial"),
         ("financial", "financial"),
+        ("d", "data"),
+        ("data", "data"),
     ],
 )
 def test_tbsave_resolve_export_scope_accepts(raw: str, scope: str) -> None:
@@ -195,3 +197,39 @@ def test_tbsave_extract_api_error_detail_from_fastapi_json() -> None:
 def test_tbsave_default_port_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TALLYBADGER_BASE_PORT", "8093")
     assert tbsave.parse_args([]).port == 8094
+
+
+def test_api_key_flag_wins_over_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TALLYBADGER_API_KEY", "tb_from_env")
+    assert tbsave.resolve_api_key("tb_from_flag") == "tb_from_flag"
+    assert tbsave.resolve_api_key(None) == "tb_from_env"
+    monkeypatch.setenv("TALLYBADGER_API_KEY", "  ")
+    assert tbsave.resolve_api_key(None) is None
+
+
+def test_api_key_header_never_appears_on_the_curl_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        header_file = cmd[cmd.index("-H") + 1].removeprefix("@")
+        assert Path(header_file).read_text() == "Authorization: Bearer tb_secret\n"
+        assert Path(header_file).stat().st_mode & 0o077 == 0
+        return tbsave.subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(tbsave.subprocess, "run", fake_run)
+    tbsave.use_api_key("tb_secret")
+    try:
+        tbsave.run_curl(["-fsS", "http://example.invalid/health"])
+    finally:
+        tbsave.use_api_key(None)
+    assert "tb_secret" not in " ".join(seen[0])
+    assert tbsave._auth_curl_args == []
+
+
+def test_tbsave_export_type_flag_is_an_alias_for_scope() -> None:
+    assert tbsave.parse_args(["--export-type", "data"]).scope == "data"
+
+
+def test_tbsave_default_filename_for_data_scope() -> None:
+    assert tbsave.default_archive_filename("data").startswith("tallybadger-data-")

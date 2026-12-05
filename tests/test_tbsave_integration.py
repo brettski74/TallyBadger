@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import shutil
 import tarfile
 import socket
@@ -24,7 +25,10 @@ import uvicorn
 from psycopg import connect
 from psycopg.rows import dict_row
 
+from conftest import create_key_tester
+
 import tallybadger.core.config as core_config
+from tallybadger.auth.service import AuthService
 from tallybadger.db_migrations import apply_sql_migrations
 from tallybadger.ledger.models import AccountCreate, JournalEntryWrite, JournalLineIn, PartyCreate
 from tallybadger.ledger.service import LedgerService
@@ -131,7 +135,24 @@ def _find_free_port() -> int:
 
 
 @pytest.fixture
-def tbsave_api_base_url(integration_db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def tbsave_api_base_url(
+    integration_db_url: str, monkeypatch: pytest.MonkeyPatch, signed_in_app: None,
+) -> Iterator[str]:
+    with _serve_api(integration_db_url, monkeypatch) as base_url:
+        yield base_url
+
+
+@pytest.fixture
+def keyed_api_base_url(
+    integration_db_url: str, monkeypatch: pytest.MonkeyPatch, api_key_auth: AuthService,
+) -> Iterator[str]:
+    """A live server that authenticates for real: requests need an API key."""
+    with _serve_api(integration_db_url, monkeypatch) as base_url:
+        yield base_url
+
+
+@contextmanager
+def _serve_api(integration_db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     if shutil.which("curl") is None:
         pytest.skip("curl not on PATH")
 
@@ -305,3 +326,39 @@ def test_tbsave_directory_output_uses_default_filename(
             assert meta_member is not None
             meta = json.loads(meta_member.read().decode("utf-8"))
     assert meta["export_type"] == "financial"
+
+
+def _tbsave(base_url: str, out_file: Path, *extra: str, env: dict[str, str] | None = None):
+    return subprocess.run(  # noqa: S603
+        [sys.executable, str(TBSAVE_PATH), "-o", str(out_file), "--base-url", base_url, "-q", *extra],
+        capture_output=True, check=False, env=env,
+    )
+
+
+def test_tbsave_signs_in_with_api_key_flag(
+    ledger_service: LedgerService, api_key_auth: AuthService, keyed_api_base_url: str, tmp_path: Path,
+) -> None:
+    _seed_minimal_ledger(ledger_service)
+    secret = create_key_tester(api_key_auth, ["backup:export"], ["backup:export"])
+    out_file = tmp_path / "snap.tar.gz"
+    proc = _tbsave(keyed_api_base_url, out_file, "--api-key", secret)
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    assert _read_snapshot_metadata(out_file.read_bytes())["export_type"] == "complete"
+
+
+def test_tbsave_reads_api_key_from_environment(
+    api_key_auth: AuthService, keyed_api_base_url: str, tmp_path: Path,
+) -> None:
+    secret = create_key_tester(api_key_auth, ["backup:export"], ["backup:export"])
+    env = {**os.environ, "TALLYBADGER_API_KEY": secret}
+    proc = _tbsave(keyed_api_base_url, tmp_path / "snap.tar.gz", env=env)
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+
+
+def test_tbsave_without_api_key_reports_sign_in_needed(
+    api_key_auth: AuthService, keyed_api_base_url: str, tmp_path: Path,
+) -> None:
+    env = {k: v for k, v in os.environ.items() if k != "TALLYBADGER_API_KEY"}
+    proc = _tbsave(keyed_api_base_url, tmp_path / "snap.tar.gz", env=env)
+    assert proc.returncode != 0
+    assert b"401" in proc.stderr

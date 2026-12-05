@@ -354,3 +354,40 @@ def test_tbload_pack_directory_to_zip_uses_user_input_label_in_errors(tmp_path: 
 def test_tbload_default_port_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TALLYBADGER_BASE_PORT", "8092")
     assert tbload.parse_args([]).port == 8093
+
+
+def test_api_key_flag_wins_over_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TALLYBADGER_API_KEY", "tb_from_env")
+    assert tbload.resolve_api_key("tb_from_flag") == "tb_from_flag"
+    assert tbload.resolve_api_key(None) == "tb_from_env"
+    monkeypatch.delenv("TALLYBADGER_API_KEY")
+    assert tbload.resolve_api_key(None) is None
+
+
+def test_tbload_skip_user_data_flag() -> None:
+    assert tbload.parse_args([]).skip_user_data is False
+    assert tbload.parse_args(["--skip-user-data"]).skip_user_data is True
+
+
+def test_tbload_import_sends_skip_user_data_query_parameter() -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run(curl_args, *, stdin_data=None, chunk_iter=None):
+        captured["curl_args"] = curl_args
+        return type("Proc", (), {"returncode": 0, "stdout": b'{"status":"imported"}\n200', "stderr": b""})()
+
+    with patch.object(tbload, "_run_curl_import", side_effect=fake_run):
+        tbload.import_snapshot(
+            "http://127.0.0.1:8080",
+            restore_mode="erase-reload",
+            skip_user_data=True,
+            container="gzip",
+            input_path="/tmp/snap.tar.gz",
+        )
+    assert captured["curl_args"][-1].endswith(
+        "backup/import?restore_mode=erase-reload&skip_user_data=true")
+
+
+def test_tbload_report_success_prints_restore_warnings(capsys: pytest.CaptureFixture[str]) -> None:
+    tbload.report_success({"status": "imported", "warnings": ["Dropped unknown permission 'x:y' from Role 'Clerk'."]})
+    assert "Dropped unknown permission 'x:y'" in capsys.readouterr().err

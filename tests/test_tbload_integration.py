@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import socket
 import subprocess
@@ -21,7 +22,10 @@ import uvicorn
 from psycopg import connect
 from psycopg.rows import dict_row
 
+from conftest import create_key_tester
+
 import tallybadger.core.config as core_config
+from tallybadger.auth.service import AuthService
 from tallybadger.backup.snapshot import export_complete_snapshot, snapshot_table_counts
 
 from test_backup_snapshot_integration import (  # noqa: E402
@@ -123,7 +127,24 @@ def _find_free_port() -> int:
 
 
 @pytest.fixture
-def tbload_api_base_url(integration_db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def tbload_api_base_url(
+    integration_db_url: str, monkeypatch: pytest.MonkeyPatch, signed_in_app: None,
+) -> Iterator[str]:
+    with _serve_api(integration_db_url, monkeypatch) as base_url:
+        yield base_url
+
+
+@pytest.fixture
+def keyed_api_base_url(
+    integration_db_url: str, monkeypatch: pytest.MonkeyPatch, api_key_auth: AuthService,
+) -> Iterator[str]:
+    """A live server that authenticates for real: requests need an API key."""
+    with _serve_api(integration_db_url, monkeypatch) as base_url:
+        yield base_url
+
+
+@contextmanager
+def _serve_api(integration_db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     if shutil.which("curl") is None:
         pytest.skip("curl not on PATH")
 
@@ -201,3 +222,27 @@ def test_tbload_directory_input_imports_expanded_snapshot(
     assert counts["accounts"] >= 2
     assert counts["journal_entries"] == 1
     assert counts["journal_lines"] == 2
+
+
+def test_tbload_signs_in_with_api_key_from_environment(
+    integration_db_url: str, ledger_service: LedgerService, api_key_auth: AuthService,
+    keyed_api_base_url: str, tmp_path: Path,
+) -> None:
+    _seed_minimal_ledger(ledger_service)
+    with connect(integration_db_url, row_factory=dict_row) as conn:
+        snapshot = tmp_path / "snap.zip"
+        snapshot.write_bytes(export_complete_snapshot(conn))
+    secret = create_key_tester(api_key_auth, ["backup:import"], ["backup:import"])
+    command = [sys.executable, str(TBLOAD_PATH), "--mode", "overwrite", "-i", str(snapshot),
+               "--base-url", keyed_api_base_url]
+    env = {k: v for k, v in os.environ.items() if k != "TALLYBADGER_API_KEY"}
+
+    refused = subprocess.run(command, capture_output=True, check=False, env=env)  # noqa: S603
+    assert refused.returncode != 0 and b"401" in refused.stderr
+
+    for extra, extra_env in ((["--api-key", secret], {}), ([], {"TALLYBADGER_API_KEY": secret})):
+        proc = subprocess.run(  # noqa: S603
+            [*command, *extra], capture_output=True, check=False, env={**env, **extra_env},
+        )
+        assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+        assert b"Restore finished successfully." in proc.stdout

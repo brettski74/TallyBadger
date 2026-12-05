@@ -1,9 +1,11 @@
+import type { AuditFields } from "./audit";
+import { apiFetch } from "./http";
 import { getApiBase } from "./baseUrl";
 import { readApiErrorMessage } from "./errors";
 
 export type PartyRole = "customer" | "vendor" | "both" | "other";
 
-export interface Party {
+export interface Party extends AuditFields {
   id: number;
   name: string;
   role: PartyRole;
@@ -77,7 +79,7 @@ export async function listPartiesRegister(params: PartyListParams = {}): Promise
   }
   const query = search.toString();
   const url = query ? `${getApiBase()}/parties?${query}` : `${getApiBase()}/parties`;
-  const response = await fetch(url);
+  const response = await apiFetch(url);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -108,11 +110,15 @@ function normalizeParty(row: Record<string, unknown>): Party {
       row.default_expense_account_name == null ? null : String(row.default_expense_account_name),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
+    created_by: row.created_by == null ? undefined : String(row.created_by),
+    created_via: row.created_via == null ? null : String(row.created_via),
+    updated_by: row.updated_by == null ? undefined : String(row.updated_by),
+    updated_via: row.updated_via == null ? null : String(row.updated_via),
   };
 }
 
 export async function listPartySubtypeSuggestions(): Promise<string[]> {
-  const response = await fetch(`${getApiBase()}/parties/subtype-suggestions`);
+  const response = await apiFetch(`${getApiBase()}/parties/subtype-suggestions`);
   if (!response.ok) {
     throw new Error(await readApiErrorMessage(response));
   }
@@ -124,7 +130,7 @@ export async function listPartySubtypeSuggestions(): Promise<string[]> {
 }
 
 export async function createParty(payload: PartyCreateInput): Promise<Party> {
-  const response = await fetch(`${getApiBase()}/parties`, {
+  const response = await apiFetch(`${getApiBase()}/parties`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -139,7 +145,7 @@ export async function createParty(payload: PartyCreateInput): Promise<Party> {
 }
 
 export async function updateParty(partyId: number, payload: PartyUpdateInput): Promise<Party> {
-  const response = await fetch(`${getApiBase()}/parties/${partyId}`, {
+  const response = await apiFetch(`${getApiBase()}/parties/${partyId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

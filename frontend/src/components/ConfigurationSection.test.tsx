@@ -412,4 +412,106 @@ describe("ConfigurationSection", () => {
     expect(screen.queryByText(/Restore finished successfully/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/deprecated/i)).not.toBeInTheDocument();
   });
+
+  it("export scope offers complete, data, configuration and financial", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(ledgerSettingsResponse());
+
+    render(<ConfigurationSection accounts={accounts} />);
+
+    const scope = await screen.findByLabelText(/Export scope/i);
+    const values = Array.from((scope as HTMLSelectElement).options).map((o) => o.value);
+    expect(values).toEqual(["complete", "data", "configuration", "financial"]);
+    expect(scope).toHaveValue("complete");
+  });
+
+  it("restoring a complete backup offers Skip user data and sends it", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(ledgerSettingsResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "imported" }), { status: 200 }));
+
+    render(<ConfigurationSection accounts={accounts} />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: /Restore from backup/i });
+    expect(screen.queryByLabelText(/Skip user data/i)).not.toBeInTheDocument();
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["gz"], "tallybadger-complete-20260101-120000.tar.gz", { type: "application/gzip" }));
+
+    const skip = await screen.findByLabelText(/Skip user data/i);
+    expect(skip).not.toBeChecked();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await user.click(skip);
+    await user.click(screen.getByRole("button", { name: /^Restore$/ }));
+
+    await screen.findByText(/Restore finished successfully/i);
+    const url = String(fetchSpy.mock.calls[1][0]);
+    expect(url).toContain("restore_mode=abort");
+    expect(url).toContain("skip_user_data=true");
+    expect(screen.queryByLabelText(/Skip user data/i)).not.toBeInTheDocument();
+  });
+
+  it("restoring a complete backup without Skip user data restores users too", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(ledgerSettingsResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "imported" }), { status: 200 }));
+
+    render(<ConfigurationSection accounts={accounts} />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: /Restore from backup/i });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["gz"], "tallybadger-complete-20260101-120000.tar.gz", { type: "application/gzip" }));
+    await user.click(await screen.findByRole("button", { name: /^Restore$/ }));
+
+    await screen.findByText(/Restore finished successfully/i);
+    expect(String(fetchSpy.mock.calls[1][0])).not.toContain("skip_user_data");
+  });
+
+  it("cancelling a staged complete restore sends nothing", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(ledgerSettingsResponse());
+
+    render(<ConfigurationSection accounts={accounts} />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: /Restore from backup/i });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["gz"], "tallybadger-complete-20260101-120000.tar.gz", { type: "application/gzip" }));
+    await user.click(await screen.findByRole("button", { name: /Cancel/i }));
+
+    expect(screen.queryByLabelText(/Skip user data/i)).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("restoring a data backup imports at once without Skip user data", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(ledgerSettingsResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "imported" }), { status: 200 }));
+
+    render(<ConfigurationSection accounts={accounts} />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: /Restore from backup/i });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["gz"], "tallybadger-data-20260101-120000.tar.gz", { type: "application/gzip" }));
+
+    await screen.findByText(/Restore finished successfully/i);
+    expect(screen.queryByLabelText(/Skip user data/i)).not.toBeInTheDocument();
+    expect(String(fetchSpy.mock.calls[1][0])).not.toContain("skip_user_data");
+  });
+
+  it("restore shows the response's warnings", async () => {
+    const warning = "Dropped unknown permission 'ghosts:haunt' from Role 'Clerk'.";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(ledgerSettingsResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "imported", warnings: [warning] }), { status: 200 }));
+
+    render(<ConfigurationSection accounts={accounts} />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: /Restore from backup/i });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File(["zip"], "snap.zip", { type: "application/zip" }));
+
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+  });
 });

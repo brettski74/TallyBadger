@@ -21,4 +21,4 @@ Numbered `NNN_*.sql` files are **schema migrations** and run in all environments
 
 1. **`make dbempty`** recreates the Compose DB volume and applies numbered migrations only.
 2. **`make test`** / **`make db-migrate-local`** apply **only** numbered migrations — tests do not load snapshot fixtures automatically.
-3. **`make dbclean`** restores the newest **`examples/tallybadger-complete-*.zip`** via **`tbload`** (API must be running). Export a complete snapshot into `examples/` when you need fresh UAT data (ZIPs are gitignored).
+3. **`make dbclean`** restores the newest **`examples/tallybadger-complete-*.tar.gz`** via **`tbload`** (API must be running; set `TALLYBADGER_API_KEY` with `backup:import` when Users exist). Export a complete snapshot into `examples/` when you need fresh UAT data (snapshots are gitignored).

@@ -14,6 +14,13 @@ function mockFetchImplementation(handlers: Array<(input: RequestInfo | URL, init
     if (input.toString().endsWith("/health")) {
       return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
     }
+    if (input.toString().endsWith("/security-settings")) {
+      return Response.json({
+        password_min_length: 12, password_history: 3, password_attacker: "identity-thief",
+        password_crack_time: "3y", session_idle_timeout: "8h", session_max_lifetime: "7d",
+        password_required_log10: 11.976,
+      });
+    }
     const handler = handlers[Math.min(call, handlers.length - 1)];
     call += 1;
     return handler(input, init);
@@ -272,6 +279,7 @@ describe("App", () => {
           }),
           { status: 200 },
         ),
+      () => new Response(JSON.stringify([]), { status: 200 }),
     ]);
 
     render(<App />);
@@ -280,6 +288,8 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "Configuration" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Save configuration/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Security settings" })).toBeInTheDocument();
   });
 
   it("shows settlements tab without account role form", async () => {

@@ -1,6 +1,6 @@
 # TallyBadger backup snapshot format
 
-This document defines the **versioned snapshot archive** used for database backup and restore. It stays aligned with **`format_version`** in `metadata.json` (current export: **2.1.0**; prior archives remain importable per the version window in **[STYLE.md](../STYLE.md)**).
+This document defines the **versioned snapshot archive** used for database backup and restore. It stays aligned with **`format_version`** in `metadata.json` (current export: **2.2.0**; prior archives remain importable per the version window in **[STYLE.md](../STYLE.md)**).
 
 Parent product spec: GitHub issue [#16](https://github.com/brettski74/TallyBadger/issues/16). Slice 1 ([#67](https://github.com/brettski74/TallyBadger/issues/67)) shipped **complete** export/import; slice 2 ([#68](https://github.com/brettski74/TallyBadger/issues/68)) adds **`configuration`** and **`financial`** modes with scoped validation and duplicate policies. Container **2.0.0** (tar.gz, envelopes, metadata-last) ships in [#251](https://github.com/brettski74/TallyBadger/issues/251) under epic [#239](https://github.com/brettski74/TallyBadger/issues/239).
 
@@ -8,7 +8,7 @@ Parent product spec: GitHub issue [#16](https://github.com/brettski74/TallyBadge
 
 TallyBadger supports two on-disk containers. Importers detect the container from **magic bytes** (ZIP `PK\x03\x04` / related signatures, or gzip `0x1f 0x8b`). Unknown headers are rejected with an actionable error.
 
-### Current export (`format_version` **2.1.0**)
+### Current export (`format_version` **2.2.0**)
 
 - One **`.tar.gz`** (gzip-compressed tar) per export; gzip compression level **9**.
 - HTTP export uses **`Content-Type: application/gzip`**; suggested filenames use **`.tar.gz`** (e.g. `tallybadger-complete-yyyymmdd-hhmmss.tar.gz`).
@@ -17,7 +17,7 @@ TallyBadger supports two on-disk containers. Importers detect the container from
 
 ```json
 {
-  "format_version": "2.1.0",
+  "format_version": "2.2.0",
   "table": "accounts",
   "rows": [ ]
 }
@@ -39,7 +39,7 @@ JSON object with at least:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `export_type` | string | `complete`, `configuration`, or `financial` (see [Export modes](#export-modes)). |
+| `export_type` | string | `complete`, `data`, `configuration`, or `financial` (see [Export modes](#export-modes)). |
 | `format_version` | string | Snapshot layout version (semver string), e.g. `1.0.0`. |
 | `schema_version` | string | `MAX(version)` from `schema_migrations` on the **source** database at export time. |
 | `app_version` | string (optional) | TallyBadger package version string. |
@@ -61,6 +61,16 @@ The set of data members (excluding `metadata.json`) must match **exactly** the m
 ## Export modes
 
 ### `complete`
+
+**Members (2.2.0):** everything in `data`, plus user data, loaded after it: `roles.json` (custom Roles only), `role_permissions.json` (their Permissions), `users.json` (every User but `system`), `user_password_history.json`, `api_keys.json` (System keys excluded) and `security_settings.json` ([#336](https://github.com/brettski74/TallyBadger/issues/336)). Sessions are never exported, and the System user, built-in Roles and System API keys belong to every Instance, so none of them is in the archive. Each `users.json` row also carries `role`, its Role's name: a User's `role_id` names a Role in `roles.json`, and a built-in Role is matched by that name to the target Instance's built-in Role, whose id may differ (rows without `role`, from earlier 2.2.0 archives, name built-in Roles by migration 038's seed ids 1–3). Rows carry password and API-key **hashes** only (`secret_hash` as hex), but treat a `complete` archive as a credential store.
+
+**Archives before 2.2.0:** `complete` meant what `data` means now and imports as `data`: the target's user data is untouched.
+
+**Importing user data** (any restore mode): Role permissions the Permission catalogue no longer knows are dropped and listed in the response's `warnings`. `security_settings` (a singleton) is replaced. Afterwards every Session ends, and the System user, the built-in Roles (with their catalogue Permissions) and the System API key from the Instance `.env` are re-ensured. Under `erase-reload`, every User but `system`, their keys and password history, and every custom Role are deleted first. Under `overwrite`, rows with the archive's ids are deleted first (a custom Role's Permissions with it).
+
+**`skip_user_data`** (import query parameter, `complete` only): user-data members are still verified against the manifest, but not loaded, and the target's user data is untouched even under `erase-reload`.
+
+### `data`
 
 **Members:** the union of configuration and financial tables (see below). Same logical content as importing `configuration` then `financial` in two separate operations would require from the same source DB—**but** the product does not coordinate multi-step restores; each ZIP is one atomic import.
 
@@ -210,7 +220,9 @@ settlement_allocations.json
 
 **`export_type: complete`**, **1.8.0** — union of **1.8.0** `financial` members (same as **1.7.0** `financial`) and **1.8.0** `configuration` members (including `journal_entry_filter_presets.json` and `cheque_register_filter_presets.json`).
 
-**`format_version` 2.1.0** — same members and container as **2.0.0** (tar.gz envelopes). **`accrual_plans.json`** rows no longer include **`bridge_account_id`** ([#235](https://github.com/brettski74/TallyBadger/issues/235)); the accrual bridge is on **`journal_lines`** (and obligations reference that line). Importers **strip** `bridge_account_id` from older archives when present. From schema **`032_journal_lines_settlement_allocation_id`**, **`journal_lines.json`** may include nullable **`settlement_allocation_id`** ([#270](https://github.com/brettski74/TallyBadger/issues/270)); older archives without the column import as `NULL`. Import requires a target database at or after that migration (`schema_version` gate).
+**`format_version` 2.2.0** — same container as **2.1.0**. `export_type` **`data`** has the members **2.1.0** `complete` had; **`complete`** adds the user-data members (see [`complete`](#complete)). Importers accept `data` only from 2.2.0 and read an older `complete` as `data`.
+
+**`format_version` 2.1.0** — same members and container as **2.0.0** (tar.gz envelopes). **`accrual_plans.json`** rows no longer include **`bridge_account_id`** ([#235](https://github.com/brettski74/TallyBadger/issues/235)); the accrual bridge is on **`journal_lines`** (and obligations reference that line). Importers **strip** `bridge_account_id` from older archives when present. From schema **`032_journal_lines_settlement_allocation_id`**, **`journal_lines.json`** may include nullable **`settlement_allocation_id`** ([#270](https://github.com/brettski74/TallyBadger/issues/270)); older archives without the column import as `NULL`. Import requires a target database at or after that migration (`schema_version` gate). From schema **`039_audit_attribution`**, rows of audited tables carry `created_by`, `created_via`, `created_at`, `updated_by`, `updated_via` and `updated_at` ([#335](https://github.com/brettski74/TallyBadger/issues/335)); import writes them unchanged, and rows from older archives without them import as `system` (`*_via` `NULL`, timestamps kept or `NULL`).
 
 Example `accounts.json` snippet:
 
@@ -224,10 +236,10 @@ Integer and bigint columns export as JSON numbers; `NUMERIC` amounts export as J
 
 ## API
 
-- `POST /backup/export?export_type=complete|configuration|financial` — **chunked** response body, **`Content-Type: application/gzip`** (tar.gz **2.0.0**). The server streams gzip/tar members as they are written; it does not build the full archive in memory before send. Default `export_type` is `complete`. Suggested download names: `tallybadger-complete-yyyymmdd-hhmmss.tar.gz`, `tallybadger-config-…`, `tallybadger-financial-…` (local server time in `Content-Disposition`).
-- `POST /backup/import` — **raw body** upload only; **container format** (ZIP vs tar.gz) is always detected from **magic bytes** at the start of the file, not from the filename or `Content-Type`. Request body is the snapshot bytes; **`restore_mode`** is a **query parameter** (`abort`, `overwrite`, `erase-reload`; prefixes allowed). `Content-Type` should be one of `application/gzip`, `application/x-gzip`, `application/octet-stream`, or `application/zip`. **tar.gz** archives are gunzip/tar-processed as a stream (one tar member buffered at a time). **Legacy ZIP** archives are read from the stream into a buffer and processed with the existing ZIP loader (full-buffer acceptable for ZIP). **`multipart/form-data`** is rejected with **400**.
+- `POST /backup/export?export_type=complete|data|configuration|financial` (`backup:export`) — **chunked** response body, **`Content-Type: application/gzip`** (tar.gz **2.2.0**). The server streams gzip/tar members as they are written; it does not build the full archive in memory before send. Default `export_type` is `complete`. Suggested download names: `tallybadger-complete-yyyymmdd-hhmmss.tar.gz`, `tallybadger-data-…`, `tallybadger-config-…`, `tallybadger-financial-…` (local server time in `Content-Disposition`).
+- `POST /backup/import` (`backup:import`) — **raw body** upload only; **container format** (ZIP vs tar.gz) is always detected from **magic bytes** at the start of the file, not from the filename or `Content-Type`. Request body is the snapshot bytes; **`restore_mode`** is a **query parameter** (`abort`, `overwrite`, `erase-reload`; prefixes allowed). `Content-Type` should be one of `application/gzip`, `application/x-gzip`, `application/octet-stream`, or `application/zip`. **tar.gz** archives are gunzip/tar-processed as a stream (one tar member buffered at a time). **Legacy ZIP** archives are read from the stream into a buffer and processed with the existing ZIP loader (full-buffer acceptable for ZIP). **`multipart/form-data`** is rejected with **400**.
 
-  Rejects unrecognized restore modes (e.g. `erase-spice-girls-music`, legacy `erase_reload`). On success the JSON body is `{"status": "imported"}` and may include **`format_deprecation_warning`** (string) when the archive’s `format_version` is supported but older than this release’s export version (#202); omitted when the archive uses the current format.
+  Rejects unrecognized restore modes (e.g. `erase-spice-girls-music`, legacy `erase_reload`). **`skip_user_data`** (`true`/`false`, default `false`) is valid only for a `complete` archive; otherwise **400**. On success the JSON body is `{"status": "imported"}`, may include **`warnings`** (list of strings, e.g. dropped unknown Role permissions) and may include **`format_deprecation_warning`** (string) when the archive’s `format_version` is supported but older than this release’s export version (#202); omitted when the archive uses the current format.
 
 **Reverse proxies:** large uploads/downloads may require disabling response/request buffering (e.g. nginx `proxy_request_buffering off` and appropriate `proxy_buffering` settings) so streaming is not collapsed into a single buffered body at the edge.
 

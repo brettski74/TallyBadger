@@ -1,0 +1,98 @@
+"""Sample routes for each resource refuse a User whose Role lacks their Permission (#331).
+
+The Requirement refuses before the handler runs, so no database is needed.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tallybadger.auth.permissions import ALL_PERMISSIONS
+
+ORIGIN = {"Origin": "http://testserver"}
+
+SAMPLES = [
+    ("GET", "/accounts", "accounts:read"),
+    ("POST", "/accounts", "accounts:create"),
+    ("PATCH", "/accounts/1", "accounts:update"),
+    ("GET", "/parties/subtype-suggestions", "parties:read"),
+    ("POST", "/parties", "parties:create"),
+    ("PATCH", "/parties/1", "parties:update"),
+    ("GET", "/journal-entries", "journal-entries:read"),
+    ("POST", "/journal-entries/settlement-preview", "journal-entries:read"),
+    ("POST", "/journal-entries", "journal-entries:create"),
+    ("PUT", "/journal-entries/1", "journal-entries:update"),
+    ("DELETE", "/journal-entries/1/review-messages/1", "journal-entries:update"),
+    ("DELETE", "/journal-entries/1", "journal-entries:delete"),
+    ("GET", "/journal-entries/1/attachments", "attachments:read"),
+    ("POST", "/journal-entries/1/attachments", "attachments:create"),
+    ("DELETE", "/journal-entries/1/attachments/1", "attachments:delete"),
+    ("GET", "/accrual-plans", "accrual-plans:read"),
+    ("POST", "/accrual-plans/preview", "accrual-plans:create"),
+    ("PATCH", "/accrual-plans/1", "accrual-plans:update"),
+    ("DELETE", "/accrual-plans/1", "accrual-plans:delete"),
+    ("GET", "/obligations/1", "obligations:read"),
+    ("PATCH", "/obligations/1/status", "obligations:update"),
+    ("POST", "/settlements", "settlements:create"),
+    ("GET", "/cheques/filter-options", "cheques:read"),
+    ("POST", "/cheques/series/preview", "cheques:create"),
+    ("PATCH", "/cheques/1", "cheques:update"),
+    ("POST", "/imports/csv/execute", "imports:execute"),
+    ("GET", "/import-batches", "import-batches:read"),
+    ("DELETE", "/import-batches/1", "import-batches:delete"),
+    ("GET", "/import-templates", "import-templates:read"),
+    ("POST", "/import-templates", "import-templates:create"),
+    ("PATCH", "/import-templates/1", "import-templates:update"),
+    ("DELETE", "/import-templates/1", "import-templates:delete"),
+    ("POST", "/import-rules/cel/evaluate", "cel-rule-sets:read"),
+    ("POST", "/import-rules/cel/rule-sets", "cel-rule-sets:create"),
+    ("PATCH", "/import-rules/cel/rule-sets/1", "cel-rule-sets:update"),
+    ("DELETE", "/import-rules/cel/rule-sets/1", "cel-rule-sets:delete"),
+    ("GET", "/journal-entry-filter-presets", "filter-presets:read"),
+    ("POST", "/cheque-register-filter-presets", "filter-presets:create"),
+    ("PUT", "/journal-entry-filter-presets/1", "filter-presets:update"),
+    ("DELETE", "/cheque-register-filter-presets/1", "filter-presets:delete"),
+    ("GET", "/ledger-settings", "ledger-settings:read"),
+    ("PATCH", "/ledger-settings", "ledger-settings:update"),
+    ("GET", "/reports/balance-sheet/export", "reports:read"),
+    ("POST", "/scanner/flatbed", "scanner:use"),
+    ("POST", "/backup/export", "backup:export"),
+    ("POST", "/backup/import", "backup:import"),
+    ("GET", "/users", "users:manage"),
+    ("POST", "/users/bea/password", "users:manage"),
+    ("GET", "/permissions", "roles:manage"),
+    ("DELETE", "/roles/1", "roles:manage"),
+    ("GET", "/security-settings", "security-settings:read"),
+    ("PATCH", "/security-settings", "security-settings:update"),
+]
+
+
+def test_the_samples_cover_every_routed_resource() -> None:
+    resources = {p.split(":")[0] for p in ALL_PERMISSIONS} - {"api-keys"}
+    assert {p.split(":")[0] for _, _, p in SAMPLES} == resources
+
+
+@pytest.mark.parametrize("method,path,permission", SAMPLES)
+def test_a_route_refuses_a_role_without_its_permission(
+    client_with_permissions, method: str, path: str, permission: str,
+) -> None:
+    c = client_with_permissions(*(p for p in ALL_PERMISSIONS if p != permission))
+    r = c.request(method, path, headers=ORIGIN)
+    assert (r.status_code, r.json()) == (403, {"detail": f"Missing permission {permission}."})
+
+
+@pytest.mark.parametrize("path,create", [
+    ("/journal-entries/1/attachments/scan", "attachments:create"),
+    ("/accrual-plans/scan", "accrual-plans:create"),
+])
+def test_scan_endpoints_also_need_their_resources_create(client_with_permissions, path, create) -> None:
+    r = client_with_permissions("scanner:use").post(path, headers=ORIGIN)
+    assert (r.status_code, r.json()) == (403, {"detail": f"Missing permission {create}."})
+    r = client_with_permissions(create).post(path, headers=ORIGIN)
+    assert (r.status_code, r.json()) == (403, {"detail": "Missing permission scanner:use."})
+    r = client_with_permissions().post(path, headers=ORIGIN)
+    assert r.json() == {"detail": f"Missing permission {create}, scanner:use."}
+
+
+def test_signed_in_only_routes_need_no_permission(client_with_permissions) -> None:
+    assert client_with_permissions().get("/auth/me").json()["permissions"] == []

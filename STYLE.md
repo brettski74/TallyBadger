@@ -46,7 +46,7 @@ Specific flows are free to impose stricter behaviour where it makes product sens
 Local data comes from **snapshot restore**, not a checked-in SQL seed. Two layers:
 
 1. **Foundation configuration (in git):** expanded **configuration** snapshot under **`data/`** (`*.json`, `metadata.json`, generated **`seed_data.deps.mk`**). Canonical archive **`data/seed_data.tar.gz`** is gitignored; regenerate expanded files with **`make -C data regen`** (see **`data/README.md`**). Use **`make -C data upgrade`** when export shape or `format_version` changes.
-2. **Full UAT (gitignored):** keep a **complete** snapshot under **`examples/tallybadger-complete-*.tar.gz`** (see **`examples/README.md`**). With the API running, **`make dbclean`** restores the newest match via **`tbload --mode erase-reload`**.
+2. **Full UAT (gitignored):** keep a **complete** snapshot under **`examples/tallybadger-complete-*.tar.gz`** (see **`examples/README.md`**). With the API running (and `TALLYBADGER_API_KEY` set to a key with `backup:import` when Users exist), **`make dbclean`** restores the newest match via **`tbload --mode erase-reload`**.
 3. Schema changes still ship as **`sql/NNN_*.sql`** migrations; apply with **`make dbempty`** / **`tallybadger-migrate`** when you need a fresh empty schema before restore.
 
 ## Backup, snapshot, and import
@@ -62,7 +62,7 @@ Local data comes from **snapshot restore**, not a checked-in SQL seed. Two layer
 ## Testing
 
 - Every **feature** or **bug fix** includes **at least one new automated test**; add more when behaviour warrants it.
-- **Backend** ([`src/tallybadger/`](src/tallybadger/), [`tests/`](tests/)): use **pytest** (`TestClient` for HTTP, plain functions for domain). Use the **`integration`** marker when a live **PostgreSQL** instance is required (`make test` / `make test-integration`).
+- **Backend** ([`src/tallybadger/`](src/tallybadger/), [`tests/`](tests/)): use **pytest** (plain functions for domain; for HTTP, the shared **`http_client`** fixture in [`tests/conftest.py`](tests/conftest.py), never a per-file `TestClient`; point the app at the test database or a stub with `app.dependency_overrides`). Use the **`integration`** marker when a live **PostgreSQL** instance is required (`make test` / `make test-integration`).
 - **Frontend:** non-trivial UI changes should include **automated tests** (Vitest; add e2e/smoke when that stack exists). Until UI surface is large, API tests may carry more weight—see [ARCH.md](ARCH.md).
 - **Design for testability:** keep ledger and domain rules testable **without HTTP** where practical; inject config, DB, or session dependencies; avoid hidden globals that block assertions.
 - Wherever possible, design and implement tests before implementing application code changes.
