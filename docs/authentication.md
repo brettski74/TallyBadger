@@ -20,7 +20,7 @@ The cookie holds 256 random bits; the database keeps only its SHA-256 hash, with
 | `GET /auth/me` | The signed-in User, same shape as login |
 | `POST /auth/logout` | End this Session |
 | `POST /auth/password` | `{"current_password", "new_password"}`; ends the User's other Sessions. 422 with the first policy failure |
-| `POST /auth/password-check` | `{"password"}` → `{"acceptable", "guesses_log10", "required_log10", "warning", "suggestions"}`: the policy verdict for the signed-in User and zxcvbn's feedback, for live UI hints. An optional `"username"` judges another User's temporary password with their username, skipping the history rule so it reveals nothing about their passwords; naming another User needs `users:manage` (403 `Missing permission users:manage.` otherwise) |
+| `POST /auth/password-check` | `{"password"}` → `{"acceptable", "guesses_log10", "required_log10", "strength", "warning", "suggestions"}`: the policy verdict for the signed-in User and zxcvbn's feedback, for live UI hints. An optional `"username"` judges another User's temporary password with their username, skipping the history rule so it reveals nothing about their passwords; naming another User needs `users:manage` (403 `Missing permission users:manage.` otherwise) |
 
 ## Sign-in throttling
 
@@ -111,7 +111,7 @@ A Role name is 1–64 characters and unique (409 `Role 'Viewer' already exists.`
 
 1. **Length**: at least `password_min_length` characters (and never more than 1,024): `Password must be at least 12 characters (got 9).`
 2. **History**: not among the User's last `password_history` passwords, counting the current one (0 turns it off): `Password was used recently: choose one not among your last 3.` `user_password_history` keeps that many hashes per User.
-3. **Strength**: the Python `zxcvbn` port, server-side only, on at most the first 100 characters, with the username, the Instance name and `tallybadger` as user inputs. It passes when `guesses` ≥ the attacker's rate × `password_crack_time` in seconds: `Password is too easy to guess: …`.
+3. **Strength**: the Python `zxcvbn` port, server-side only, on at most the first 100 characters, with the username, the Instance name and `tallybadger` as user inputs. It passes when `guesses` ≥ the attacker's rate × `password_crack_time` in seconds: `An identity thief might crack that password in 2.5 years. We need 3 years.`
 
 | Attacker (case-insensitive) | Guesses per second |
 | --- | --- |
@@ -120,7 +120,7 @@ A Role name is 1–64 characters and unique (409 `Role 'Viewer' already exists.`
 | `crime-ring` | 1,000,000 |
 | `government` | 1,000,000,000 |
 
-The defaults, `identity-thief` × `3y`, need 9.47×10¹¹ guesses. The UI calls `/auth/password-check` as each new password is typed and shows whether it is acceptable, with zxcvbn's warning and suggestions.
+The defaults, `identity-thief` × `3y`, need 9.47×10¹¹ guesses. The UI calls `/auth/password-check` as each new password is typed and shows whether it is acceptable, its `strength` (that crack-time sentence, for acceptable passwords too), and zxcvbn's warning and suggestions.
 
 ## Security settings
 

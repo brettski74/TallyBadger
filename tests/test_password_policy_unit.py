@@ -11,6 +11,8 @@ from tallybadger.auth.policy import (
     PasswordPolicy,
     check_password,
     parse_duration,
+    crack_time_message,
+    describe_duration,
     required_guesses,
 )
 from tallybadger.auth.security_settings import SecuritySettings, SecuritySettingsError
@@ -58,7 +60,7 @@ def test_a_password_passes_when_its_guesses_reach_the_threshold() -> None:
     result = check_password(weak_for_government, strict, user_inputs=[])
     assert not result.acceptable
     assert result.required_log10 == pytest.approx(18.499, abs=1e-3)
-    assert result.failure.startswith("Password is too easy to guess")
+    assert result.failure.startswith("A government might crack that password in ")
 
 
 @pytest.mark.parametrize("password", ["alice-tallybadger", "TallyBadger2026!", "Rental Books alice"])
@@ -98,7 +100,7 @@ def test_rules_run_length_then_history_then_strength() -> None:
     second = check_password(reused_weak, policy, user_inputs=[], history_hashes=hashes)
     assert second.failure.startswith("Password was used recently")
     third = check_password("aaaaaaaaab", policy, user_inputs=[], history_hashes=hashes)
-    assert third.failure.startswith("Password is too easy to guess")
+    assert third.failure.startswith("An identity thief might crack that password in ")
 
 
 def test_overlong_passwords_fail_the_length_rule() -> None:
@@ -165,3 +167,33 @@ def test_temporary_passwords_mix_uppercase_lowercase_and_digits(length) -> None:
         assert any(c.islower() for c in password)
         assert any(c.isdigit() for c in password)
     assert len(set(passwords)) == len(passwords)
+
+
+@pytest.mark.parametrize("seconds,text", [
+    (0.5, "less than a second"),
+    (1, "1 second"),
+    (90, "1.5 minutes"),
+    (40 * 60, "40 minutes"),
+    (86400, "1 day"),
+    (2.5 * YEAR, "2.5 years"),
+    (1234 * YEAR, "1,234 years"),
+    (1e7 * YEAR, "more than a million years"),
+])
+def test_durations_read_in_the_largest_unit_that_fits(seconds, text) -> None:
+    assert describe_duration(seconds) == text
+
+
+def test_the_strength_message_gives_crack_time_for_the_attacker() -> None:
+    assert crack_time_message(10_000 * 2.5 * YEAR, PasswordPolicy()) == (
+        "An identity thief might crack that password in 2.5 years. We need 3 years."
+    )
+    assert crack_time_message(100 * 3600, PasswordPolicy(attacker="Script-Kiddie", crack_time="1d")) == (
+        "A script kiddie might crack that password in 1 hour. We need 1 day."
+    )
+
+
+def test_acceptable_passwords_carry_the_strength_message_too() -> None:
+    result = check_password("violet tractor 9 orbits", PasswordPolicy(), user_inputs=[])
+    assert result.acceptable
+    assert result.strength.startswith("An identity thief might crack that password in ")
+    assert result.strength.endswith(" years. We need 3 years.")

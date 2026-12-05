@@ -48,6 +48,7 @@ class PasswordCheckResult(BaseModel):
     acceptable: bool
     guesses_log10: float
     required_log10: float
+    strength: str
     warning: str
     suggestions: list[str]
 
@@ -143,6 +144,7 @@ def check_password(
         "acceptable": result.acceptable,
         "guesses_log10": result.guesses_log10,
         "required_log10": result.required_log10,
+        "strength": result.strength,
         "warning": result.warning,
         "suggestions": result.suggestions,
     }

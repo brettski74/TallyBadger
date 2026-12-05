@@ -4,7 +4,7 @@ import { checkPassword, type PasswordCheck } from "../api/security";
 
 const CHECK_DELAY_MS = 250;
 
-/** Live policy feedback for a new password: acceptable or not, how strong, and zxcvbn's hints. */
+/** Live policy feedback for a new password: acceptable or not, its estimated crack time, and zxcvbn's hints. */
 export function PasswordFeedback({ password, username }: { password: string; username?: string }) {
   const [check, setCheck] = useState<PasswordCheck | null>(null);
 
@@ -31,8 +31,7 @@ export function PasswordFeedback({ password, username }: { password: string; use
       <p className={check.acceptable ? "password-feedback-ok" : "password-feedback-bad"}>
         {check.acceptable ? "Acceptable password" : "Not acceptable yet"}
         {" — "}
-        about 10<sup>{check.guesses_log10.toFixed(1)}</sup> guesses; the policy needs 10
-        <sup>{check.required_log10.toFixed(1)}</sup>
+        {check.strength}
       </p>
       {check.warning && <p className="password-feedback-warning">{check.warning}</p>}
       {check.suggestions.length > 0 && (

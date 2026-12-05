@@ -84,7 +84,7 @@ def test_create_admin_rejects_bad_passwords_with_status_2(admin, stdin, message)
 def test_create_admin_rejects_a_password_built_from_the_username(admin) -> None:
     r = admin("create-admin", "--username", "owner", stdin="owner owner owner owner\nowner owner owner owner\n")
     assert r.returncode == 2
-    assert r.stderr.startswith("Password is too easy to guess")
+    assert " might crack that password in " in r.stderr
     assert admin("users-exist").stdout == "no\n"
 
 

@@ -130,22 +130,30 @@ describe("AuthGate", () => {
         JSON.parse(String(init?.body)).password === "qwertyuiop"
           ? { status: 200, body: {
             acceptable: false, guesses_log10: 3.2, required_log10: 11.98,
+            strength: "An identity thief might crack that password in less than a second. We need 3 years.",
             warning: "This is a top-10 common password.",
             suggestions: ["Add another word or two. Uncommon words are better."],
           } }
           : { status: 200, body: {
-            acceptable: true, guesses_log10: 16.2, required_log10: 11.98, warning: "", suggestions: [],
+            acceptable: true, guesses_log10: 16.2, required_log10: 11.98,
+            strength: "An identity thief might crack that password in 500,000 years. We need 3 years.",
+            warning: "", suggestions: [],
           } },
     });
     render(<AuthGate><Books /></AuthGate>);
     fireEvent.change(await screen.findByLabelText(/^New password/), { target: { value: "qwertyuiop" } });
     const feedback = await screen.findByTestId("password-feedback");
-    expect(feedback).toHaveTextContent("Not acceptable yet");
+    expect(feedback).toHaveTextContent(
+      "Not acceptable yet — An identity thief might crack that password in less than a second. We need 3 years.",
+    );
+    expect(feedback).not.toHaveTextContent("guesses");
     expect(feedback).toHaveTextContent("This is a top-10 common password.");
     expect(feedback).toHaveTextContent("Add another word or two. Uncommon words are better.");
 
     fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "violet tractor 9 orbits" } });
-    await waitFor(() => expect(screen.getByTestId("password-feedback")).toHaveTextContent("Acceptable password"));
+    await waitFor(() => expect(screen.getByTestId("password-feedback")).toHaveTextContent(
+      "Acceptable password — An identity thief might crack that password in 500,000 years. We need 3 years.",
+    ));
     expect(screen.queryByText("This is a top-10 common password.")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.key === "POST /auth/password-check").map((c) => c.body)).toEqual([
       { password: "qwertyuiop" }, { password: "violet tractor 9 orbits" },
@@ -157,6 +165,7 @@ describe("AuthGate", () => {
       "GET /auth/me": { status: 200, body: ALICE },
       "POST /auth/password-check": { status: 200, body: {
         acceptable: false, guesses_log10: 8.1, required_log10: 11.98,
+        strength: "An identity thief might crack that password in 3.2 days. We need 3 years.",
         warning: "", suggestions: ["Avoid years that are associated with you."],
       } },
     });

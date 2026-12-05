@@ -205,9 +205,10 @@ reported:
    (default 3; 0 turns it off).
 3. **Strength**: [zxcvbn](https://github.com/dwolfhub/zxcvbn-python) estimates how
    many guesses would find the password (the username, the Instance name and
-   `tallybadger` count as easy guesses). It passes when that is at least the
-   attacker's guess rate × the crack time (default `identity-thief` × `3y` =
-   9.47×10¹¹ guesses).
+   `tallybadger` count as easy guesses). At the attacker's guess rate, those
+   guesses must take at least the crack time (default `identity-thief` and
+   `3y`): "An identity thief might crack that password in 2.5 years. We need
+   3 years."
 
 | Attacker | Guesses per second |
 |---|---|
