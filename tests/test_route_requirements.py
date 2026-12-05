@@ -88,7 +88,7 @@ PERMISSIONS = {
             ("DELETE", "/{preset_id}", "delete"),
         )
     },
-    ("GET", "/ledger-settings"): ("ledger-settings:read",),
+    ("GET", "/ledger-settings"): ("any of", "ledger-settings:read", "accounts:read"),
     ("PATCH", "/ledger-settings"): ("ledger-settings:update",),
     **{
         ("GET", f"/reports/{report}{suffix}"): ("reports:read",)
@@ -96,6 +96,8 @@ PERMISSIONS = {
         for suffix in ("", "/export")
     },
     ("POST", "/scanner/flatbed"): ("scanner:use",),
+    ("POST", "/captures"): ("captures:create",),
+    ("GET", "/captures/status"): ("captures:create",),
     ("POST", "/backup/export"): ("backup:export",),
     ("POST", "/backup/import"): ("backup:import",),
     ("GET", "/users"): ("users:manage",),

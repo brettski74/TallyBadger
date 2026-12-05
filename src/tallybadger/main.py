@@ -19,6 +19,7 @@ from tallybadger.api.routes import (
     api_keys,
     auth,
     backup,
+    captures,
     cel_rule_sets,
     cheque_register_filter_presets,
     cheques,
@@ -96,6 +97,7 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
     app.include_router(api_keys.router)
     app.include_router(auth.router)
     app.include_router(backup.router)
+    app.include_router(captures.router)
     app.include_router(cheques.router)
     app.include_router(cheque_register_filter_presets.router)
     app.include_router(date_range.router, dependencies=REQUIRE_SIGNED_IN)
