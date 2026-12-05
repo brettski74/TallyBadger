@@ -168,6 +168,11 @@ export async function createLoan(input: LoanCreateInput): Promise<Loan> {
   return json(await send("", input));
 }
 
+/** Post the Loan's Interest charges up to `asOf` (not after today), with a partial one on it (#382). */
+export async function postInterestToDate(id: number, asOf: string): Promise<Loan> {
+  return json(await send(`/${id}/interest-charges`, { as_of: asOf }));
+}
+
 export interface LoanReconciliationInput {
   reconciled_on: string;
   lender_balance: string;

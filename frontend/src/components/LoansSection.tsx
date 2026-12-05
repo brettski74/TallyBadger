@@ -31,6 +31,7 @@ import {
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
+import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -384,6 +385,7 @@ interface LoanDialogProps {
   loan: Loan;
   accounts: Account[];
   onClose: () => void;
+  /** An action changed the Loan; here it is as the server now has it. */
   onChanged: (loan: Loan) => void;
 }
 
@@ -429,6 +431,7 @@ function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
             </div>
           ))}
         </dl>
+        <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
       </div>
     </dialog>

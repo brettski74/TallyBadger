@@ -2373,6 +2373,26 @@ tr.row-selected {
   margin: 0;
 }
 
+/* Loans (#382): the "Post interest to date" action in the Loan view. */
+.loan-post-interest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+  margin-top: 1rem;
+}
+
+.loan-post-interest label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.loan-post-interest p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .loan-preview {
   max-height: 18rem;
   overflow-y: auto;

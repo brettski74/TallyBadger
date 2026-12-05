@@ -495,6 +495,26 @@ class LoanService(ActsAs):
             self.refuse_frozen(loan["id"], min(days))
             self.recompute_charges(loan["id"], after=min(days), through=max(days))
 
+    def post_interest_to(self, loan_id: int, as_of: date) -> LoanOut:
+        """Post every Interest charge due up to ``as_of``, including a partial one dated ``as_of`` (#382).
+
+        The on-demand catch-up (month-end, year-end). ``as_of`` must be after the latest Loan
+        reconciliation, not after today and not after the Loan's end. Charges already posted
+        after ``as_of`` are recomputed so the next one covers only the days after it.
+        """
+        with self._transaction() as tx:
+            tx._lock(loan_id)
+            loan = tx._charge_basis(loan_id)
+            if as_of > self._today():
+                raise LedgerValidationError(f"Interest can't be posted to {as_of}: that is after today")
+            if as_of > loan["end_date"]:
+                raise LedgerValidationError(
+                    f'Interest can\'t be posted to {as_of}: Loan "{loan["name"]}" ends on {loan["end_date"]}'
+                )
+            tx.refuse_frozen(loan_id, as_of)
+            tx.recompute_charges(loan_id, after=as_of, through=as_of, charge_on_through=True)
+        return self.get(loan_id)
+
     def refuse_frozen(self, loan_id: int, day: date) -> None:
         """Refuse a change dated ``day`` if it is on or before the Loan's latest reconciliation."""
         loan = self._charge_basis(loan_id)
