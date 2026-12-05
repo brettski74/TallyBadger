@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from typing import Any, Literal
 import os
@@ -51,6 +51,7 @@ from tallybadger.ledger.models import (
     AccountStatementReportOut,
     AccountUpdate,
     AccrualDirection,
+    LoanEntryKind,
     AccrualObligationOut,
     AccrualPlanCreate,
     AccrualPlanScanCreate,
@@ -442,6 +443,7 @@ class ImportBatchPostingContext:
             batch_id=self.batch_id,
             settings=self.settings,
         )
+        self._service._post_loan_interest(self._conn, self._service._entry_line_days(self._cur, [entry_id]))
         return self._service.get_entry(entry_id, conn=self._conn)
 
 
@@ -3095,6 +3097,7 @@ class LedgerService(ActsAs):
                             import_batch_id=None,
                             settings=settings,
                         )
+                        self._post_loan_interest(conn, self._entry_line_days(cur, [entry_id]))
                     return self.get_entry(entry_id, conn=conn)
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
             _reraise_ledger_journal_db_error(exc)
@@ -3168,6 +3171,7 @@ class LedgerService(ActsAs):
                                 settings=settings,
                             )
                             created_ids.append(entry_id)
+                        self._post_loan_interest(conn, self._entry_line_days(cur, created_ids))
                     return [self.get_entry(entry_id, conn=conn) for entry_id in created_ids]
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
             _reraise_ledger_journal_db_error(exc)
@@ -3305,6 +3309,7 @@ class LedgerService(ActsAs):
                         (batch_id,),
                     )
                     batch_entry_ids = {int(r["id"]) for r in cur.fetchall()}
+                    unloaded_days = self._entry_line_days(cur, batch_entry_ids)
                     settings = self._fetch_settings_row(cur)
                     if batch_entry_ids:
                         self._rollback_settlements_for_import_batch(cur, batch_entry_ids, settings)
@@ -3346,6 +3351,7 @@ class LedgerService(ActsAs):
                     for cid in cheque_ids:
                         self._reopen_cleared_cheque_if_unreferenced(cur, cid)
                     cur.execute("DELETE FROM import_batches WHERE id = %s", (batch_id,))
+                    self._post_loan_interest(conn, unloaded_days)
 
     def _rollback_settlements_for_import_batch(
         self,
@@ -4842,6 +4848,8 @@ class LedgerService(ActsAs):
                         prev_header = cur.fetchone()
                         if not prev_header:
                             raise LedgerNotFoundError(f"journal entry {entry_id} not found")
+                        self._refuse_loan_owned_entry(cur, entry_id, "edited")
+                        touched_days = self._entry_line_days(cur, [entry_id])
                         old_cheque_id = prev_header.get("cheque_id")
 
                         if prev_header.get("accrual_plan_id") is not None:
@@ -4864,6 +4872,9 @@ class LedgerService(ActsAs):
                                 settings,
                                 old_cheque_id=old_cheque_id,
                                 new_review=new_review,
+                            )
+                            self._post_loan_interest(
+                                conn, touched_days + self._entry_line_days(cur, [final_entry_id]),
                             )
                             return self.get_entry(final_entry_id, conn=conn)
 
@@ -4917,6 +4928,9 @@ class LedgerService(ActsAs):
                             )
 
                         self._insert_review_messages(cur, final_entry_id, new_review)
+                        self._post_loan_interest(
+                            conn, touched_days + self._entry_line_days(cur, [final_entry_id]),
+                        )
                     return self.get_entry(final_entry_id, conn=conn)
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
             _reraise_ledger_journal_db_error(exc)
@@ -4950,6 +4964,72 @@ class LedgerService(ActsAs):
                 (entry_id, msg),
             )
 
+    # --- Loan-owned entries and the Loan posting hook (#381) ----------------------------------
+
+    def create_loan_entry(self, payload: JournalEntryWrite, *, loan_id: int, kind: LoanEntryKind) -> int:
+        """Post an entry the Loan ``loan_id`` owns (an Interest charge, say); returns its id.
+
+        Only ``LoanService`` calls this. The posting hook doesn't run for it: the Loan is already
+        working out its own entries.
+        """
+        self._validate_summary(payload.summary)
+        self._validate_lines(payload.lines)
+        try:
+            with self._connection_factory() as conn:
+                with conn.transaction():
+                    with conn.cursor(row_factory=dict_row) as cur:
+                        entry_id = self._insert_journal_entry_as_new(cur, payload, import_batch_id=None)
+                        cur.execute(
+                            "UPDATE journal_entries SET loan_id = %s, loan_entry_kind = %s WHERE id = %s",
+                            (loan_id, kind, entry_id),
+                        )
+            return entry_id
+        except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
+            _reraise_ledger_journal_db_error(exc)
+
+    @staticmethod
+    def _refuse_loan_owned_entry(cur: Any, entry_id: int, verb: str) -> None:
+        cur.execute(
+            """
+            SELECT lo.name, je.loan_entry_kind
+            FROM journal_entries je JOIN loans lo ON lo.id = je.loan_id
+            WHERE je.id = %s
+            """,
+            (entry_id,),
+        )
+        owned = cur.fetchone()
+        if owned is not None:
+            kind = str(owned["loan_entry_kind"]).replace("_", " ")
+            raise LedgerConflictError(
+                f'journal entry {entry_id} is a {kind} owned by Loan "{owned["name"]}" and can\'t be {verb} '
+                "in the journal; change the Loan instead"
+            )
+
+    @staticmethod
+    def _entry_line_days(cur: Any, entry_ids: Iterable[int]) -> list[tuple[int, date]]:
+        """(account, entry date) of every line of the entries, for the Loan posting hook."""
+        cur.execute(
+            """
+            SELECT DISTINCT jl.account_id, je.entry_date
+            FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+            WHERE je.id = ANY(%s::bigint[])
+            """,
+            (list(entry_ids),),
+        )
+        return [(int(r["account_id"]), r["entry_date"]) for r in cur.fetchall()]
+
+    def _post_loan_interest(self, conn: Any, touched: list[tuple[int, date]]) -> None:
+        """The Loan posting hook: Loans whose account these lines touch post their Interest charges.
+
+        Runs on ``conn``, in the journal write's transaction and as its Actor. The Loan logic
+        lives in ``LoanService``, which builds on this service (hence the late import).
+        """
+        if not touched:
+            return
+        from tallybadger.loans.service import LoanService
+
+        LoanService(self, self._connection_factory).on_connection(conn).after_journal_write(touched)
+
     def delete_entry(self, entry_id: int) -> None:
         with self._connection_factory() as conn:
             with conn.transaction():
@@ -4961,9 +5041,12 @@ class LedgerService(ActsAs):
                     row = cur.fetchone()
                     if not row:
                         raise LedgerNotFoundError(f"journal entry {entry_id} not found")
+                    self._refuse_loan_owned_entry(cur, entry_id, "deleted")
+                    touched_days = self._entry_line_days(cur, [entry_id])
                     cheque_ref = row.get("cheque_id")
                     cur.execute("DELETE FROM journal_entries WHERE id = %s", (entry_id,))
                     self._reopen_cleared_cheque_if_unreferenced(cur, cheque_ref)
+                    self._post_loan_interest(conn, touched_days)
 
     def get_entry(self, entry_id: int, conn=None) -> JournalEntryOut:
         owns_connection = conn is None
@@ -4977,9 +5060,11 @@ class LedgerService(ActsAs):
                     """
                     SELECT je.id, je.entry_date, je.summary, je.description, je.requires_review,
                            je.cheque_id, je.created_by, je.created_via, je.created_at, je.updated_by, je.updated_via, je.updated_at,
-                           je.accrual_plan_id, ap.name AS accrual_plan_name
+                           je.accrual_plan_id, ap.name AS accrual_plan_name,
+                           je.loan_id, lo.name AS loan_name, je.loan_entry_kind
                     FROM journal_entries je
                     LEFT JOIN accrual_plans ap ON ap.id = je.accrual_plan_id
+                    LEFT JOIN loans lo ON lo.id = je.loan_id
                     WHERE je.id = %s
                     """,
                     (entry_id,),

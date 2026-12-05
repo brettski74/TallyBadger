@@ -8,7 +8,7 @@ posting hook, #381, runs that way on the journal write's connection).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import date
 from decimal import Decimal
@@ -25,13 +25,14 @@ from tallybadger.ledger.service import (
     LedgerService,
     LedgerValidationError,
 )
-from tallybadger.loans.calc import project_schedule, standard_payment, to_cents
+from tallybadger.loans.calc import LoanTerms, charge_dates, interest_charges, project_schedule, standard_payment, to_cents
 from tallybadger.loans.models import (
     LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationOut, LoanStatus,
     LoanTermsIn, ScheduleRowOut,
 )
 
 # Advisory-lock key base: one lock per Loan for operations that post or recompute (#381 on).
+# Taken with pg_advisory_xact_lock (blocking, released at commit); Loans in ascending id order.
 LOAN_LOCK_BASE = 0x10A_0000_0000
 
 
@@ -251,14 +252,14 @@ class LoanService(ActsAs):
                     f"name an account to absorb the difference of {adjustment}",
                     account_balance=account_balance, opening_balance=payload.opening_balance,
                 )
-            entry_id = self._ledger.create_entry(JournalEntryWrite(
+            entry_id = self._ledger.create_loan_entry(JournalEntryWrite(
                 entry_date=payload.start_date,
                 summary=f"Opening balance adjustment: {payload.name}"[:200],
                 lines=[
                     JournalLineIn(account_id=payload.liability_account_id, amount=-adjustment),
                     JournalLineIn(account_id=payload.adjustment_account_id, amount=adjustment),
                 ],
-            )).id
+            ), loan_id=loan_id, kind="reconciliation_adjustment")
         with self._connection_factory() as conn:
             conn.execute(
                 """
@@ -343,4 +344,165 @@ class LoanService(ActsAs):
             (account_id, on),
         )
         return to_cents(Decimal(cur.fetchone()["owed"]))
+
+
+
+    # --- Interest charges (#381) ---------------------------------------------------------------
+
+    def after_journal_write(self, touched: Iterable[tuple[int, date]]) -> None:
+        """The posting hook: a journal write touched these (account, date) lines; Loans catch up.
+
+        Runs in the journal write's transaction (bind with ``on_connection``) and as its Actor;
+        it needs no Loan Permission. For each Loan whose account has a touched line from its
+        start date to its end, in ascending id order under its advisory lock: refuse a line on or
+        before the latest Loan reconciliation (the opening one freezes the start date, which is
+        otherwise outside the Loan), then recompute charges after the earliest touched date, up
+        to the later of the previous charge horizon and the latest touched date.
+        """
+        by_account: dict[int, list[date]] = {}
+        for account_id, day in touched:
+            by_account.setdefault(account_id, []).append(day)
+        if not by_account:
+            return
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT id, liability_account_id, start_date, COALESCE(payout_date, maturity_date) AS end_date
+                    FROM loans WHERE liability_account_id = ANY(%s) ORDER BY id
+                    """,
+                    (list(by_account),),
+                )
+                loans = cur.fetchall()
+        for loan in loans:
+            days = [d for d in by_account[loan["liability_account_id"]] if loan["start_date"] <= d <= loan["end_date"]]
+            if not days:
+                continue
+            self._lock(loan["id"])
+            self.refuse_frozen(loan["id"], min(days))
+            self.recompute_charges(loan["id"], after=min(days), through=max(days))
+
+    def refuse_frozen(self, loan_id: int, day: date) -> None:
+        """Refuse a change dated ``day`` if it is on or before the Loan's latest reconciliation."""
+        loan = self._charge_basis(loan_id)
+        if day <= loan["reconciled_on"]:
+            raise LedgerValidationError(
+                f'Loan "{loan["name"]}" is reconciled to {loan["reconciled_on"]}: nothing on its account '
+                f'"{loan["liability_account_name"]}" dated {day} (on or before then) can change'
+            )
+
+    def recompute_charges(
+        self, loan_id: int, *, after: date, through: date | None = None, charge_on_through: bool = False,
+    ) -> None:
+        """Replace the Loan's Interest charges dated after ``after`` with the ones now due.
+
+        The entry point for anything that changes what charges are computed from (#381 hook,
+        #382 changes and terms, #383 on-demand, #384 reconciliations, #385 payout). Charges are
+        posted up to the later of the previous charge horizon (the latest charge before this
+        call) and ``through``, but never after today or the Loan's end. Off-schedule charges
+        that were deleted (on-demand ones) are posted again on their dates; ``charge_on_through``
+        adds one on ``through`` itself. The caller checks the freeze (``refuse_frozen``) first;
+        this takes the Loan's lock and must run inside a transaction (``on_connection``).
+        """
+        self._lock(loan_id)
+        loan = self._charge_basis(loan_id)
+        if after < loan["reconciled_on"]:
+            raise LedgerValidationError(
+                f'Loan "{loan["name"]}" is reconciled to {loan["reconciled_on"]}: its Interest charges '
+                f"from {after} can't be recomputed"
+            )
+        terms = _calc_terms(loan)
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT entry_date FROM journal_entries
+                    WHERE loan_id = %s AND loan_entry_kind = 'interest_charge' AND entry_date > %s
+                    """,
+                    (loan_id, after),
+                )
+                deleted = [r["entry_date"] for r in cur.fetchall()]
+                cur.execute(
+                    """
+                    DELETE FROM journal_entries
+                    WHERE loan_id = %s AND loan_entry_kind = 'interest_charge' AND entry_date > %s
+                    """,
+                    (loan_id, after),
+                )
+                cur.execute(
+                    """
+                    SELECT MAX(entry_date) AS last FROM journal_entries
+                    WHERE loan_id = %s AND loan_entry_kind = 'interest_charge'
+                    """,
+                    (loan_id,),
+                )
+                last_charge = cur.fetchone()["last"]
+                since = max(d for d in (loan["start_date"], loan["reconciled_on"], last_charge) if d is not None)
+                horizon = max([since, *deleted, *([through] if through else [])])
+                until = min(horizon, self._today(), loan["end_date"])
+                if until <= since:
+                    return
+                balance = self._balance_owed(cur, loan["liability_account_id"], since)
+                cur.execute(
+                    """
+                    SELECT je.entry_date, -SUM(jl.amount) AS owed
+                    FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+                    WHERE jl.account_id = %s AND je.entry_date > %s AND je.entry_date <= %s
+                    GROUP BY je.entry_date ORDER BY je.entry_date
+                    """,
+                    (loan["liability_account_id"], since, until),
+                )
+                activity = [(r["entry_date"], Decimal(r["owed"])) for r in cur.fetchall()]
+                cur.execute(
+                    """
+                    SELECT effective_date, annual_rate FROM loan_changes
+                    WHERE loan_id = %s AND annual_rate IS NOT NULL ORDER BY effective_date
+                    """,
+                    (loan_id,),
+                )
+                rates = [(r["effective_date"], Decimal(r["annual_rate"])) for r in cur.fetchall()]
+        extra = [d for d in deleted if d not in set(charge_dates(terms, after=since, until=until))]
+        if charge_on_through and through is not None:
+            extra.append(through)
+        for charge in interest_charges(
+            terms, since=since, balance=balance, until=until, rates=rates, activity=activity, extra_dates=extra,
+        ):
+            self._ledger.create_loan_entry(JournalEntryWrite(
+                entry_date=charge.date,
+                summary=f"Interest charge: {loan['name']}"[:200],
+                lines=[
+                    JournalLineIn(account_id=loan["interest_account_id"], amount=charge.amount),
+                    JournalLineIn(account_id=loan["liability_account_id"], amount=-charge.amount),
+                ],
+            ), loan_id=loan_id, kind="interest_charge")
+
+    def _lock(self, loan_id: int) -> None:
+        with self._connection_factory() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOAN_LOCK_BASE + loan_id,))
+
+    def _charge_basis(self, loan_id: int) -> dict:
+        """The Loan's terms, accounts, range end and latest reconciliation date."""
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT l.*, COALESCE(l.payout_date, l.maturity_date) AS end_date,
+                           a.name AS liability_account_name,
+                           (SELECT MAX(r.reconciled_on) FROM loan_reconciliations r WHERE r.loan_id = l.id)
+                             AS reconciled_on
+                    FROM loans l JOIN accounts a ON a.id = l.liability_account_id
+                    WHERE l.id = %s
+                    """,
+                    (loan_id,),
+                )
+                loan = cur.fetchone()
+        if loan is None:
+            raise LedgerNotFoundError(f"loan {loan_id} not found")
+        if loan["reconciled_on"] is None:
+            loan["reconciled_on"] = loan["start_date"]
+        return loan
+
+
+def _calc_terms(loan: dict) -> LoanTerms:
+    return LoanTerms(**{name: loan[name] for name in LoanTerms.__dataclass_fields__})
 

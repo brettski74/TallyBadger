@@ -1335,8 +1335,9 @@ def _validate_loan_fks(
     je: set[int],
     scope: str,
 ) -> None:
-    """Loan, Loan change and Loan reconciliation references must resolve in ``scope``."""
+    """Loan, Loan change, Loan reconciliation and Loan-owned entry references must resolve in ``scope``."""
     refs = {
+        "journal_entries": (("loan_id", loans, "loans"),),
         "loans": (
             ("lender_party_id", party, "parties"),
             ("liability_account_id", acct, "accounts"),

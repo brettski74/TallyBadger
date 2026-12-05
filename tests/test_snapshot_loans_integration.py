@@ -79,9 +79,23 @@ def test_new_loans_after_a_restore_get_fresh_ids(integration_db_url: str, api, c
     assert created.json()["changes"][0]["id"] > 2 and created.json()["reconciliations"][0]["id"] > 2
 
 
+def _without_loan_entry_columns(archive: bytes) -> bytes:
+    """An archive whose journal entries predate ``loan_id`` and ``loan_entry_kind`` (#381)."""
+    members = _members(archive)
+    meta = json.loads(members.pop("metadata.json"))
+    envelope = json.loads(members["journal_entries.json"])
+    for row in envelope["rows"]:
+        row.pop("loan_id", None)
+        row.pop("loan_entry_kind", None)
+    members["journal_entries.json"] = json.dumps(envelope).encode()
+    return _pack({i["path"]: members[i["path"]] for i in meta["member_manifest"]}, meta)
+
+
 def test_an_archive_from_before_loans_still_imports(integration_db_url: str, seeded) -> None:
     archive = _export(integration_db_url, "data")
-    old = _older(archive, drop={f"{t}.json" for t in LOAN_TABLES}, format_version="2.3.0")
+    old = _without_loan_entry_columns(
+        _older(archive, drop={f"{t}.json" for t in LOAN_TABLES}, format_version="2.3.0"),
+    )
 
     result = _import(integration_db_url, old)
 
@@ -121,3 +135,51 @@ def test_loan_rows_keep_their_dates_and_amounts_as_text(integration_db_url: str,
     assert (oak["maturity_date"], oak["second_payment_day"], oak["payment_frequency"]) == (
         "2028-06-01", 30, "semi_monthly",
     )
+
+
+# --- Loan-owned journal entries (#381) -------------------------------------------------------
+
+
+def _owned(db_url: str) -> list[tuple]:
+    with connect(db_url) as conn:
+        return conn.execute(
+            "SELECT id, entry_date, loan_id, loan_entry_kind FROM journal_entries WHERE loan_id IS NOT NULL ORDER BY id"
+        ).fetchall()
+
+
+@pytest.fixture
+def charged(api, chart, seeded) -> None:
+    """``seeded`` plus a payment on the Elm St Loan, which posts its first Interest charge."""
+    r = api.post("/journal-entries", json={
+        "entry_date": "2026-02-15", "summary": "Mortgage payment",
+        "lines": [
+            {"account_id": chart["mortgage"], "amount": "639.81"},
+            {"account_id": chart["bank"], "amount": "-639.81"},
+        ],
+    })
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("export_type", ["financial", "data", "complete"])
+def test_loan_owned_entry_columns_round_trip(integration_db_url: str, charged, seeded, export_type: str) -> None:
+    before = _owned(integration_db_url)
+    kinds = sorted(kind for *_, kind in before)
+    assert kinds == ["interest_charge", "reconciliation_adjustment"]
+    archive = _export(integration_db_url, export_type)
+
+    _import(integration_db_url, archive, "overwrite" if export_type == "financial" else "erase-reload")
+
+    assert _owned(integration_db_url) == before
+
+
+def test_an_entry_owned_by_a_missing_loan_is_refused(integration_db_url: str, charged) -> None:
+    archive = _export(integration_db_url, "data")
+    members = _members(archive)
+    meta = json.loads(members.pop("metadata.json"))
+    envelope = json.loads(members["journal_entries.json"])
+    next(r for r in envelope["rows"] if r["loan_id"])["loan_id"] = 99999
+    members["journal_entries.json"] = json.dumps(envelope).encode()
+    bodies = {i["path"]: members[i["path"]] for i in meta["member_manifest"]}
+
+    with pytest.raises(SnapshotValidationError, match="loan_id=99999"):
+        _import(integration_db_url, _pack(bodies, meta))
