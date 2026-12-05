@@ -30,6 +30,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -343,7 +344,17 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
           }}
         />
       )}
-      {viewing && <LoanDialog loan={viewing} onClose={() => setViewing(null)} />}
+      {viewing && (
+        <LoanDialog
+          loan={viewing}
+          accounts={accounts}
+          onClose={() => setViewing(null)}
+          onChanged={(l) => {
+            setViewing(l);
+            void refresh();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -369,7 +380,14 @@ function useModal(onClose: () => void) {
   return ref;
 }
 
-function LoanDialog({ loan, onClose }: { loan: Loan; onClose: () => void }) {
+interface LoanDialogProps {
+  loan: Loan;
+  accounts: Account[];
+  onClose: () => void;
+  onChanged: (loan: Loan) => void;
+}
+
+function LoanDialog({ loan, accounts, onClose, onChanged }: LoanDialogProps) {
   const ref = useModal(onClose);
   const opening = loan.changes[0];
   const terms: [string, string][] = [
@@ -411,6 +429,7 @@ function LoanDialog({ loan, onClose }: { loan: Loan; onClose: () => void }) {
             </div>
           ))}
         </dl>
+        <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
       </div>
     </dialog>
   );

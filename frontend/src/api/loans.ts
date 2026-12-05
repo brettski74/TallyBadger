@@ -167,3 +167,23 @@ export async function previewLoan(terms: LoanTermsInput): Promise<LoanPreview> {
 export async function createLoan(input: LoanCreateInput): Promise<Loan> {
   return json(await send("", input));
 }
+
+export interface LoanReconciliationInput {
+  reconciled_on: string;
+  lender_balance: string;
+  /** Absorbs any difference; omitted, the Loan's interest expense account. */
+  adjustment_account_id?: number;
+}
+
+/** Records a Loan reconciliation; returns the updated Loan. */
+export async function reconcileLoan(loanId: number, input: LoanReconciliationInput): Promise<Loan> {
+  return json(await send(`/${loanId}/reconciliations`, input));
+}
+
+/** Removes the Loan's latest reconciliation (never the opening one). */
+export async function removeLoanReconciliation(loanId: number, reconciliationId: number): Promise<void> {
+  const response = await apiFetch(`${getApiBase()}/loans/${loanId}/reconciliations/${reconciliationId}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) await json<never>(response);
+}
