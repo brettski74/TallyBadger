@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from tallybadger import tls
 from tallybadger.auth.access import acting_auth_service, requires, requires_any
 from tallybadger.auth.permissions import UnknownPermissionError
-from tallybadger.core.config import get_settings
 from tallybadger.auth.service import (
     ApiKeyAccessError,
     ApiKeyExistsError,
@@ -24,6 +23,7 @@ from tallybadger.auth.service import (
     SignedInUser,
     SystemApiKeyError,
 )
+from tallybadger.core.config import get_settings
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 

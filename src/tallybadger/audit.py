@@ -84,6 +84,21 @@ class ActsAs:
     def acting_as(self, actor: Actor) -> Self:
         return acting_as(self, actor, self._connection_attribute)
 
+    def on_connection(self, conn: Any) -> Self:
+        """A copy that does all its work on ``conn``, inside whatever transaction the caller holds.
+
+        The copy never commits or closes ``conn``; its own transactions become savepoints. Use it
+        to make several services' writes one atomic change.
+        """
+        bound = copy.copy(self)
+
+        @contextmanager
+        def borrowed() -> Iterator[Any]:
+            yield conn
+
+        setattr(bound, self._connection_attribute, borrowed)
+        return bound
+
 
 class Audited(BaseModel):
     """Who created and last updated an audited record; the timestamps stay on each model.

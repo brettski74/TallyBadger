@@ -11,6 +11,7 @@ recorded; nothing is posted. The upload still succeeds, so no Bill is lost.
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -29,7 +30,7 @@ from tallybadger.captures.models import (
     CaptureUpdate, ReviewReason,
 )
 from tallybadger.captures.review import Assessment, CaptureReviewRules
-from tallybadger.ledger.models import AccrualPlanScanCreate, SettlementAllocationIn, SettlementWrite
+from tallybadger.ledger.models import AccrualPlanScanCreate, AccrualPlanScanResult, SettlementAllocationIn, SettlementWrite
 from tallybadger.ledger.service import (
     LedgerConflictError,
     LedgerNotFoundError,
@@ -39,6 +40,10 @@ from tallybadger.ledger.service import (
 from tallybadger.scanner.filename import build_accrual_scan_filename
 
 PDF_MIME = "application/pdf"
+PENDING: CaptureStatus = "pending_review"
+# Who ``not_permitted`` is judged on, as the review rules' message names them.
+UPLOADER_SUBJECT = "the API key's User's Role"
+REVIEWER_SUBJECT = "the reviewer"
 
 logger = logging.getLogger(__name__)
 
@@ -102,18 +107,18 @@ class CaptureService:
         if existing is not None:
             return self._for_uploader(existing, details.client_id, uploader), False
 
-        assessment = self._rules.assess(details, role_permissions)
+        assessment = self._rules.assess(details, role_permissions, subject=UPLOADER_SUBJECT)
         try:
-            capture_id = self._insert(details, document, uploader, assessment)
+            # One transaction: the row is invisible to reviewers until the Bill is posted with it.
+            with self._transaction() as tx:
+                capture_id = tx._insert(details, document, uploader, assessment)
+                if not assessment.reasons:
+                    tx._post_or_record_failure(capture_id, details, document, reviewer=None)
         except errors.UniqueViolation:
             # A concurrent retry of the same upload won the insert.
             existing = self._get_by_client_id(details.client_id)
             assert existing is not None
             return self._for_uploader(existing, details.client_id, uploader), False
-        if assessment.reasons:
-            return self.get(capture_id), True
-
-        self._post_bill(capture_id, details, document, reviewer=None)
         return self.get(capture_id), True
 
     def get(self, capture_id: int) -> CaptureOut:
@@ -135,7 +140,7 @@ class CaptureService:
                     (*params, limit),
                 )
                 rows = cur.fetchall()
-                cur.execute("SELECT COUNT(*) AS n FROM captures WHERE status = 'pending_review'")
+                cur.execute("SELECT COUNT(*) AS n FROM captures WHERE status = %s", (PENDING,))
                 pending = int(cur.fetchone()["n"])
         return CaptureListOut(
             captures=[CaptureOut.model_validate(r) for r in rows], pending_count=pending,
@@ -145,7 +150,7 @@ class CaptureService:
         """A Capture with the existing entries it may duplicate, matched against the books as they are now."""
         capture = self.get(capture_id)
         matches = []
-        if capture.status == "pending_review" and capture.party_id is not None:
+        if capture.status == PENDING and capture.party_id is not None:
             matches = self._rules.possible_duplicates(
                 capture.party_id, capture.amount, capture.bill_date,
             )
@@ -168,30 +173,29 @@ class CaptureService:
 
         ``permissions`` is what the reviewer may do: ``not_permitted`` is judged on them.
         """
-        with self._resolving(capture_id) as capture:
+        with self._resolving(capture_id) as (tx, capture):
             edited = capture.model_copy(update=changes.model_dump(exclude_unset=True))
-            assessment = self._rules.assess(edited, permissions)
+            assessment = tx._rules.assess(edited, permissions, subject=REVIEWER_SUBJECT)
             if edited.party_id is not None and assessment.known_party_id is None:
                 raise LedgerValidationError(f"party {edited.party_id} not found")
             if edited.cash_account_id is not None and assessment.known_cash_account_id is None:
                 raise LedgerValidationError(f"cash account {edited.cash_account_id} not found")
-            with self._connection_factory() as conn:
-                with conn.transaction():
-                    conn.execute(
-                        """
-                        UPDATE captures
-                        SET party_id = %s, party_name = %s, expense_account_id = %s, amount = %s,
-                            bill_date = %s, due_date = %s, summary = %s, external_reference = %s,
-                            payment_kind = %s, cash_account_id = %s, review_reasons = %s
-                        WHERE id = %s
-                        """,
-                        (
-                            edited.party_id, edited.party_name, edited.expense_account_id,
-                            edited.amount, edited.bill_date, edited.due_date, edited.summary,
-                            edited.external_reference, edited.payment_kind, edited.cash_account_id,
-                            _reasons_json(assessment.reasons), capture_id,
-                        ),
-                    )
+            with tx._connection_factory() as conn:
+                conn.execute(
+                    """
+                    UPDATE captures
+                    SET party_id = %s, party_name = %s, expense_account_id = %s, amount = %s,
+                        bill_date = %s, due_date = %s, summary = %s, external_reference = %s,
+                        payment_kind = %s, cash_account_id = %s, review_reasons = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        edited.party_id, edited.party_name, edited.expense_account_id,
+                        edited.amount, edited.bill_date, edited.due_date, edited.summary,
+                        edited.external_reference, edited.payment_kind, edited.cash_account_id,
+                        _reasons_json(assessment.reasons), capture_id,
+                    ),
+                )
         return self.get(capture_id)
 
     def post(
@@ -200,56 +204,58 @@ class CaptureService:
         """Post a pending Capture as a Bill, attributed to ``reviewer`` (the ledger acts as them).
 
         The review rules run again against the books as they are now. Anything they find blocks
-        posting, except a possible duplicate when the reviewer has ``duplicates_seen``.
+        posting, except a possible duplicate when the reviewer has ``duplicates_seen``. The Bill,
+        its cash settlement and the Capture's update are one transaction; if posting fails the
+        Bill is rolled back and the Capture records why.
         """
-        with self._resolving(capture_id) as capture:
-            if capture.journal_entry_id is not None:
-                raise LedgerConflictError(
-                    f"capture {capture_id} was already posted as journal entry "
-                    f"{capture.journal_entry_id} but not settled; merge or discard it instead"
-                )
-            assessment = self._rules.assess(capture, permissions)
-            self._set_reasons(capture_id, assessment.reasons)
+        failure: str | None = None
+        blocking: list[ReviewReason] = []
+        with self._resolving(capture_id) as (tx, capture):
+            assessment = tx._rules.assess(capture, permissions, subject=REVIEWER_SUBJECT)
+            tx._set_reasons(capture_id, assessment.reasons)
             blocking = [
                 r for r in assessment.reasons
                 if not (r.code == "possible_duplicate" and duplicates_seen)
             ]
-            if blocking:
-                raise CaptureBlockedError(
-                    f"capture {capture_id} cannot be posted: "
-                    + "; ".join(f"{r.code}: {r.message}" for r in blocking)
+            if not blocking:
+                document = tx._document(capture_id)
+                assert document is not None  # a pending Capture always holds its document
+                failure = tx._post_or_record_failure(
+                    capture_id, capture, document, reviewer=reviewer,
                 )
-            document = self._document(capture_id)
-            assert document is not None  # a pending Capture always holds its document
-            failure = self._post_bill(capture_id, capture, document, reviewer=reviewer)
-            if failure is not None:
-                raise LedgerValidationError(f"capture {capture_id} could not be posted: {failure}")
+        # Raised after the transaction commits, so the refreshed reasons are kept.
+        if blocking:
+            raise CaptureBlockedError(
+                f"capture {capture_id} cannot be posted: "
+                + "; ".join(f"{r.code}: {r.message}" for r in blocking)
+            )
+        if failure is not None:
+            raise LedgerValidationError(f"capture {capture_id} could not be posted: {failure}")
         return self.get(capture_id)
 
     def merge(self, capture_id: int, journal_entry_id: int, reviewer: Actor) -> CaptureOut:
         """Attach a pending Capture's document to an existing journal entry, leaving its lines alone.
 
-        The Capture is recorded as ``posted`` with ``merged_entry_id`` set and no Bill of its own.
+        The Capture is recorded as ``posted`` with ``merged_entry_id`` set and no Bill of its own,
+        in the same transaction as the attachment.
         """
-        with self._resolving(capture_id) as capture:
-            document = self._document(capture_id)
+        with self._resolving(capture_id) as (tx, capture):
+            document = tx._document(capture_id)
             assert document is not None
             filename = build_accrual_scan_filename(
-                entry_date=capture.bill_date, party_name=self._party_label(capture),
+                entry_date=capture.bill_date, party_name=tx._party_label(capture),
                 summary=capture.summary, extension="pdf",
             )
-            self._ledger.add_journal_entry_attachment(
+            tx._ledger.add_journal_entry_attachment(
                 journal_entry_id, file_bytes=document, upload_filename=filename,
                 summary=capture.summary, external_reference=capture.external_reference,
             )
-            self._finish(
-                capture_id, "posted", reviewer, "merged_entry_id = %s", (journal_entry_id,),
-            )
+            tx._finish(capture_id, "posted", reviewer, merged_entry_id=journal_entry_id)
         return self.get(capture_id)
 
     def discard(self, capture_id: int, reason: str | None, reviewer: Actor) -> CaptureOut:
-        with self._resolving(capture_id):
-            self._finish(capture_id, "discarded", reviewer, "discard_reason = %s", (reason,))
+        with self._resolving(capture_id) as (tx, _):
+            tx._finish(capture_id, "discarded", reviewer, discard_reason=reason)
         return self.get(capture_id)
 
     def statuses_for_uploader(
@@ -273,25 +279,44 @@ class CaptureService:
         return [CaptureStatusOut.model_validate(r) for r in rows]
 
     @contextmanager
-    def _resolving(self, capture_id: int) -> Iterator[CaptureOut]:
-        """Hold the Capture's lock, so concurrent resolutions fail, and yield it if still pending."""
-        with self._connection_factory() as lock_conn:
-            with lock_conn.transaction():
-                with lock_conn.cursor(row_factory=dict_row) as cur:
+    def _transaction(self) -> Iterator[CaptureService]:
+        """One database transaction: a copy of this service whose Capture and ledger writes all share it.
+
+        It commits when the block ends and rolls everything back if the block raises.
+        """
+        with self._connection_factory() as conn:
+            with conn.transaction():
+                yield self._on(conn)
+
+    def _on(self, conn) -> CaptureService:
+        bound = copy.copy(self)
+        bound._connection_factory = lambda: _borrowed(conn)
+        bound._ledger = self._ledger.on_connection(conn)
+        bound._rules = CaptureReviewRules(bound._connection_factory)
+        return bound
+
+    @contextmanager
+    def _resolving(self, capture_id: int) -> Iterator[tuple[CaptureService, CaptureOut]]:
+        """Resolve a pending Capture in one transaction, holding its lock so concurrent resolutions fail.
+
+        Yields the transaction's service and the Capture; everything written through it commits
+        together when the block ends, or not at all if it raises.
+        """
+        with self._transaction() as tx:
+            with tx._connection_factory() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
                     cur.execute(
                         "SELECT pg_try_advisory_xact_lock(%s) AS locked", (_LOCK_BASE + capture_id,),
                     )
                     locked = cur.fetchone()["locked"]
-                capture = self.get(capture_id)
-                if not locked:
-                    raise CaptureNotPendingError(
-                        f"capture {capture_id} is being resolved by someone else"
-                    )
-                if capture.status != "pending_review":
-                    raise CaptureNotPendingError(
-                        f"capture {capture_id} is {capture.status}, not pending_review"
-                    )
-                yield capture
+            capture = tx.get(capture_id)
+            if not locked:
+                raise CaptureNotPendingError(f"capture {capture_id} is being resolved by someone else")
+            if capture.status != PENDING:
+                raise CaptureNotPendingError(
+                    f"capture {capture_id} is {capture.status}, not {PENDING}"
+                )
+            yield tx, capture
 
     def _document(self, capture_id: int) -> bytes | None:
         with self._connection_factory() as conn:
@@ -357,85 +382,85 @@ class CaptureService:
                     )
                     return int(cur.fetchone()["id"])
 
-    def _post_bill(
+    def _post_or_record_failure(
         self, capture_id: int, fields: _Posting, document: bytes, *, reviewer: Actor | None,
     ) -> str | None:
         """Post the Bill (and its cash settlement) and mark the Capture posted; returns None on success.
 
-        A posting error is not raised: the Capture is stored with a ``post_failed`` reason, so no
-        Bill is lost, and the message is returned.
+        Call inside a transaction. The Bill and settlement are posted in a savepoint, so a failure
+        undoes both: the Capture is kept in review with a ``post_failed`` reason and the message is
+        returned. No Bill is lost and none is left half-posted.
         """
         try:
-            bill = self._ledger.create_accrual_plan_from_document(
-                AccrualPlanScanCreate(
-                    party_id=fields.party_id,
-                    target_account_id=fields.expense_account_id,
-                    amount=fields.amount,
-                    bill_date=fields.bill_date,
-                    due_date=fields.due_date,
-                    direction="expense",
-                    summary=fields.summary,
-                    external_reference=fields.external_reference,
-                ),
-                document=document,
-                mime=PDF_MIME,
-                extension="pdf",
-            )
-        except Exception as exc:  # the Capture is stored: keep it for review rather than lose the Bill
+            with self._connection_factory() as conn:
+                with conn.transaction():
+                    bill = self._ledger.create_accrual_plan_from_document(
+                        AccrualPlanScanCreate(
+                            party_id=fields.party_id,
+                            target_account_id=fields.expense_account_id,
+                            amount=fields.amount,
+                            bill_date=fields.bill_date,
+                            due_date=fields.due_date,
+                            direction="expense",
+                            summary=fields.summary,
+                            external_reference=fields.external_reference,
+                        ),
+                        document=document,
+                        mime=PDF_MIME,
+                        extension="pdf",
+                    )
+                    settlement_entry_id = self._settle_in_cash(bill, fields)
+        except Exception as exc:  # keep the Capture for review rather than lose the Bill
             logger.exception("Posting capture %s failed", capture_id)
             message = _failure_message(exc)
-            self._mark_post_failed(capture_id, None, None, message)
+            self._set_reasons(capture_id, [ReviewReason(code="post_failed", message=message)])
             return message
-
-        settlement_entry_id: int | None = None
-        if fields.payment_kind == "cash":
-            try:
-                settlement = self._ledger.record_settlement(
-                    SettlementWrite(
-                        party_id=fields.party_id,
-                        settlement_type="payment",
-                        event_date=fields.bill_date,
-                        amount=fields.amount,
-                        cash_account_id=fields.cash_account_id,
-                        allocations=[
-                            SettlementAllocationIn(
-                                obligation_id=bill.obligation.id, amount=fields.amount,
-                            )
-                        ],
-                    )
-                )
-            except Exception as exc:
-                # The Bill is already posted: keep the Capture, with the reason, so a retry
-                # of the same client_id can't post it a second time.
-                logger.exception("Settling capture %s failed", capture_id)
-                message = _failure_message(exc)
-                self._mark_post_failed(capture_id, bill.plan.id, bill.source_entry_id, message)
-                return message
-            settlement_entry_id = settlement.entry_id
-
         self._finish(
-            capture_id, "posted", reviewer,
-            "accrual_plan_id = %s, journal_entry_id = %s, settlement_entry_id = %s",
-            (bill.plan.id, bill.source_entry_id, settlement_entry_id),
+            capture_id, "posted", reviewer, accrual_plan_id=bill.plan.id,
+            journal_entry_id=bill.source_entry_id, settlement_entry_id=settlement_entry_id,
         )
         return None
 
+    def _settle_in_cash(self, bill: AccrualPlanScanResult, fields: _Posting) -> int | None:
+        if fields.payment_kind != "cash":
+            return None
+        settlement = self._ledger.record_settlement(
+            SettlementWrite(
+                party_id=fields.party_id,
+                settlement_type="payment",
+                event_date=fields.bill_date,
+                amount=fields.amount,
+                cash_account_id=fields.cash_account_id,
+                allocations=[
+                    SettlementAllocationIn(obligation_id=bill.obligation.id, amount=fields.amount)
+                ],
+            )
+        )
+        return settlement.entry_id
+
     def _finish(
-        self, capture_id: int, status: str, reviewer: Actor | None, assignments: str, params: tuple,
+        self, capture_id: int, status: CaptureStatus, reviewer: Actor | None, *,
+        accrual_plan_id: int | None = None, journal_entry_id: int | None = None,
+        settlement_entry_id: int | None = None, merged_entry_id: int | None = None,
+        discard_reason: str | None = None,
     ) -> None:
         """Resolve a Capture: set its final ``status`` and results, clear its reasons, drop its document."""
         with self._connection_factory() as conn:
             with conn.transaction():
                 conn.execute(
-                    f"""
+                    """
                     UPDATE captures
                     SET status = %s, document = NULL, review_reasons = '[]'::jsonb,
-                        reviewed_by = %s, reviewed_via = %s, {assignments}
+                        reviewed_by = %s, reviewed_via = %s,
+                        accrual_plan_id = %s, journal_entry_id = %s, settlement_entry_id = %s,
+                        merged_entry_id = %s, discard_reason = %s
                     WHERE id = %s
                     """,
                     (
                         status, reviewer.username if reviewer else None,
-                        reviewer.via if reviewer else None, *params, capture_id,
+                        reviewer.via if reviewer else None,
+                        accrual_plan_id, journal_entry_id, settlement_entry_id,
+                        merged_entry_id, discard_reason, capture_id,
                     ),
                 )
 
@@ -447,20 +472,10 @@ class CaptureService:
                     (_reasons_json(reasons), capture_id),
                 )
 
-    def _mark_post_failed(
-        self, capture_id: int, plan_id: int | None, entry_id: int | None, message: str,
-    ) -> None:
-        reasons = [ReviewReason(code="post_failed", message=message).model_dump(mode="json")]
-        with self._connection_factory() as conn:
-            with conn.transaction():
-                conn.execute(
-                    """
-                    UPDATE captures
-                    SET review_reasons = %s, accrual_plan_id = %s, journal_entry_id = %s
-                    WHERE id = %s
-                    """,
-                    (Jsonb(reasons), plan_id, entry_id, capture_id),
-                )
+
+@contextmanager
+def _borrowed(conn) -> Iterator:
+    yield conn
 
 
 def _reasons_json(reasons: list[ReviewReason]) -> Jsonb:

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Annotated, TypeVar
 from uuid import UUID
-
-from collections.abc import Callable
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
@@ -24,7 +24,7 @@ from tallybadger.captures.models import (
     CaptureDetailOut, CaptureDetails, CaptureDiscard, CaptureListOut, CaptureMerge, CaptureOut,
     CapturePost, CaptureStatus, CaptureStatusOut, CaptureUpdate,
 )
-from tallybadger.captures.service import CaptureOwnedByAnotherUserError, CaptureService
+from tallybadger.captures.service import CaptureService
 from tallybadger.ledger.service import (
     LedgerConflictError,
     LedgerNotFoundError,
@@ -41,7 +41,7 @@ _MIN_PART_BYTES = 64 * 1024
 
 
 def get_capture_service(ledger: LedgerService = Depends(get_ledger_service)) -> CaptureService:
-    return CaptureService(ledger, ledger._connection_factory)
+    return CaptureService(ledger, ledger.connection_factory)
 
 
 @router.post(
@@ -57,38 +57,31 @@ async def upload_capture(
     user: SignedInUser = Depends(authenticate),
 ) -> CaptureOut:
     try:
-        max_bytes = ledger.get_ledger_settings().max_attachment_upload_bytes
-        reject_oversize_content_length(request, max_bytes)
-        form = await request.form(max_part_size=max(max_bytes, _MIN_PART_BYTES))
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(422, detail="capture file field is required")
-        raw_details = form.get("details")
-        if not isinstance(raw_details, str):
-            raise HTTPException(422, detail="capture details field is required")
-        try:
-            details = CaptureDetails.model_validate(json.loads(raw_details))
-        except json.JSONDecodeError as exc:
-            raise HTTPException(422, detail=f"capture details are not valid JSON: {exc}") from exc
-        except ValidationError as exc:
-            raise HTTPException(422, detail=exc.errors(include_url=False, include_context=False)) from exc
-        document = read_upload_part_limited(upload.file, max_bytes)
-        if not document.startswith(b"%PDF-"):
-            raise HTTPException(
-                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                detail=f"capture document must be a PDF (file {getattr(upload, 'filename', None)!r})",
-            )
-        capture, created = service.upload(details, document, actor, user.role_grants)
+        with _http_errors():
+            max_bytes = ledger.get_ledger_settings().max_attachment_upload_bytes
+            reject_oversize_content_length(request, max_bytes)
+            form = await request.form(max_part_size=max(max_bytes, _MIN_PART_BYTES))
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(422, detail="capture file field is required")
+            raw_details = form.get("details")
+            if not isinstance(raw_details, str):
+                raise HTTPException(422, detail="capture details field is required")
+            try:
+                details = CaptureDetails.model_validate(json.loads(raw_details))
+            except json.JSONDecodeError as exc:
+                raise HTTPException(422, detail=f"capture details are not valid JSON: {exc}") from exc
+            except ValidationError as exc:
+                raise HTTPException(422, detail=exc.errors(include_url=False, include_context=False)) from exc
+            document = read_upload_part_limited(upload.file, max_bytes)
+            if not document.startswith(b"%PDF-"):
+                raise HTTPException(
+                    status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                    detail=f"capture document must be a PDF (file {getattr(upload, 'filename', None)!r})",
+                )
+            capture, created = service.upload(details, document, actor, user.role_grants)
     except UploadTooLargeError as exc:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=exc.detail) from exc
-    except LedgerNotFoundError as exc:
-        raise HTTPException(404, detail=str(exc)) from exc
-    except LedgerValidationError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
-    except CaptureOwnedByAnotherUserError as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
-    except LedgerConflictError as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
     if not created:
         response.status_code = status.HTTP_200_OK
     return capture
@@ -117,16 +110,23 @@ def capture_statuses(
     return service.statuses_for_uploader(parsed, actor)
 
 
-def _translated(work: Callable[[], _T]) -> _T:
-    """Run ``work``, turning the ledger's errors into HTTP errors: 404 missing, 422 invalid or blocked, 409 conflict."""
+@contextmanager
+def _http_errors() -> Iterator[None]:
+    """Turn the ledger's errors into HTTP errors: 404 missing, 422 invalid or blocked, 409 conflict."""
     try:
-        return work()
+        yield
     except LedgerNotFoundError as exc:
         raise HTTPException(404, detail=str(exc)) from exc
     except LedgerValidationError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
     except LedgerConflictError as exc:
         raise HTTPException(409, detail=str(exc)) from exc
+
+
+def _translated(work: Callable[[], _T]) -> _T:
+    """Run ``work`` with the ledger's errors turned into HTTP errors."""
+    with _http_errors():
+        return work()
 
 
 @router.get("/captures", dependencies=needs("captures:read"), response_model=CaptureListOut)
@@ -181,7 +181,7 @@ def update_capture(
 ) -> CaptureOut:
     """Correct a pending Capture's details. Omitted fields are unchanged; ``review_reasons`` are recomputed
     against the books now and the reviewer's own Permissions, so fixing a cause clears its reason.
-    409 unless the Capture is pending; 422 for an id that doesn't exist."""
+    409 unless the Capture is pending; 404 for an id that doesn't exist."""
     return _translated(lambda: service.update(capture_id, changes, user.permissions))
 
 
@@ -206,7 +206,7 @@ def post_capture(
 
 
 @router.post(
-    "/captures/{capture_id}/merge", dependencies=needs("captures:review", "attachments:create"),
+    "/captures/{capture_id}/merge", dependencies=needs("captures:review"),
     response_model=CaptureOut,
 )
 def merge_capture(

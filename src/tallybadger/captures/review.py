@@ -49,8 +49,11 @@ class CaptureReviewRules:
     def __init__(self, connection_factory: Callable[[], AbstractContextManager]) -> None:
         self._connection_factory = connection_factory
 
-    def assess(self, capture: CaptureFields, role_permissions: frozenset[str]) -> Assessment:
-        """The reasons ``capture`` needs review, given what its User's Role grants.
+    def assess(
+        self, capture: CaptureFields, role_permissions: frozenset[str], *,
+        subject: str = "the API key's User's Role",
+    ) -> Assessment:
+        """The reasons ``capture`` needs review, given ``role_permissions``, which belong to ``subject``.
 
         Raises ``LedgerValidationError`` when the expense account doesn't exist: the Capture
         can't be stored without it.
@@ -67,7 +70,7 @@ class CaptureReviewRules:
         if missing:
             reasons.append(ReviewReason(
                 code="not_permitted",
-                message=f"the API key's User's Role lacks {', '.join(missing)}, needed to post a Bill",
+                message=f"{subject} lacks {', '.join(missing)}, needed to post a Bill",
             ))
         return Assessment(
             reasons=reasons,

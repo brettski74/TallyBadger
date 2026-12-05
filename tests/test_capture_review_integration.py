@@ -231,6 +231,10 @@ def test_the_reviewers_own_permissions_decide_whether_they_can_post(client_with_
     weak.patch(f"/captures/{capture['id']}", json={"party_id": chart["party"]})
     r = weak.post(f"/captures/{capture['id']}/post")
     assert r.status_code == 422 and "not_permitted" in r.json()["detail"]
+    assert "the reviewer lacks accrual-plans:create" in r.json()["detail"]
+    assert "API key" not in r.json()["detail"]
+    reasons = weak.patch(f"/captures/{capture['id']}", json={"summary": "x"}).json()["review_reasons"]
+    assert "the reviewer lacks" in reasons[0]["message"]
     assert weak.get(f"/captures/{capture['id']}").json()["status"] == "pending_review"
 
 
@@ -367,12 +371,17 @@ def test_every_route_checks_its_permission_including_a_read_only_viewer(
     reviewer_only = user_client("reviewonly", ["captures:review"], "review key")
     for r in (reviewer_only.get("/captures"), reviewer_only.get(base)):
         assert r.status_code == 403 and r.json()["detail"] == "Missing permission captures:read."
-    # Merging also needs to be allowed to attach documents.
-    no_attach = user_client("noattach", ["captures:review", "captures:read"], "noattach key")
-    r = no_attach.post(f"{base}/merge", json={"journal_entry_id": existing_entry(ledger, chart)})
-    assert r.status_code == 403 and r.json()["detail"] == "Missing permission attachments:create."
-
     # The phone's key can neither list nor review.
     assert phone_client.get("/captures").status_code == 403
     assert phone_client.post(f"{base}/discard").status_code == 403
     assert reviewer.get(base).json()["status"] == "pending_review"
+
+
+def test_merge_needs_only_captures_review(client_with_api_key, user_client, chart, ledger) -> None:
+    capture = pending(phone(client_with_api_key), chart)
+    merger = user_client("mergeonly", ["captures:review", "captures:read"], "merge key")
+    r = merger.post(
+        f"/captures/{capture['id']}/merge", json={"journal_entry_id": existing_entry(ledger, chart)},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "posted"

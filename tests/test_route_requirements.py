@@ -103,7 +103,7 @@ PERMISSIONS = {
     ("GET", "/captures/{capture_id}/document"): ("captures:read",),
     ("PATCH", "/captures/{capture_id}"): ("captures:review",),
     ("POST", "/captures/{capture_id}/post"): ("captures:review",),
-    ("POST", "/captures/{capture_id}/merge"): ("captures:review", "attachments:create"),
+    ("POST", "/captures/{capture_id}/merge"): ("captures:review",),
     ("POST", "/captures/{capture_id}/discard"): ("captures:review",),
     ("POST", "/backup/export"): ("backup:export",),
     ("POST", "/backup/import"): ("backup:import",),
