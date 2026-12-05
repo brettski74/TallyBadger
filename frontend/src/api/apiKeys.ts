@@ -15,7 +15,11 @@ export type ApiKey = {
 };
 
 /** A just-created key: the only time the server returns its secret. */
-export type CreatedApiKey = ApiKey & { secret: string };
+export type CreatedApiKey = ApiKey & {
+  secret: string;
+  /** Lowercase hex SHA-256 of the certificate the Instance serves; null when it serves none (proxy, dev). */
+  certificate_sha256: string | null;
+};
 
 async function jsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) throw new ApiHttpError(response.status, await readApiErrorMessage(response));
