@@ -1,4 +1,4 @@
-"""Loans API (#380): preview, create, list and read Loans."""
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,15 @@ from tallybadger.ledger.service import (
     LedgerService,
     LedgerValidationError,
 )
-from tallybadger.loans.models import LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanStatus, LoanTermsIn
+from tallybadger.loans.models import (
+    InterestChargesIn,
+    LoanCreate,
+    LoanListOut,
+    LoanOut,
+    LoanPreviewOut,
+    LoanStatus,
+    LoanTermsIn,
+)
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
 
 router = APIRouter(prefix="", tags=["loans"])
@@ -50,6 +58,15 @@ def create_loan(payload: LoanCreate, service: LoanService = Depends(get_loan_ser
 def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> LoanOut:
     with _http_errors():
         return service.get(loan_id)
+
+
+@router.post("/loans/{loan_id}/interest-charges", dependencies=needs("loans:manage"), response_model=LoanOut)
+def post_interest_charges(
+    loan_id: int, payload: InterestChargesIn, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    """Post the Loan's Interest charges up to ``as_of`` on demand (#382)."""
+    with _http_errors():
+        return service.post_interest_to(loan_id, payload.as_of)
 
 
 @contextmanager

@@ -113,6 +113,12 @@ class LoanCreate(LoanTermsIn):
         return self
 
 
+class InterestChargesIn(BaseModel):
+    """Post a Loan's Interest charges up to ``as_of`` (not after today), with a partial one on it."""
+
+    as_of: date
+
+
 class ScheduleRowOut(BaseModel):
     date: date
     kind: RowKind
