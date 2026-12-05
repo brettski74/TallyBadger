@@ -79,6 +79,11 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
       const wanted = url.searchParams.get("status");
       return Response.json({ loans: loans.filter((l) => !wanted || l.status === wanted) });
     }
+    const posted = url.pathname.match(/\/loans\/(\d+)\/interest-charges$/);
+    if (posted && method === "POST") {
+      const found = loans.find((l) => l.id === Number(posted[1]))!;
+      return Response.json({ ...found, current_balance: "98975.90" });
+    }
     const m = url.pathname.match(/\/loans\/(\d+)$/);
     if (m) {
       return Response.json(loans.find((l) => l.id === Number(m[1])));
@@ -244,5 +249,32 @@ describe("New Loan form", () => {
     expect(within(dialog).queryByLabelText("Second payment day")).not.toBeInTheDocument();
     await user.selectOptions(within(dialog).getByLabelText("Payment frequency"), "semi_monthly");
     expect(within(dialog).getByLabelText("Second payment day")).toBeInTheDocument();
+  });
+});
+
+describe("Post interest to date", () => {
+  it("posts the Loan's Interest charges up to the chosen date with loans:manage", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi();
+    show(BOOKKEEPER);
+    await user.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
+    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    const asOf = within(dialog).getByLabelText("Post interest to");
+    await user.clear(asOf);
+    await user.type(asOf, "2026-02-28");
+    await user.click(within(dialog).getByRole("button", { name: "Post interest to date" }));
+    expect(await within(dialog).findByText("Interest posted to 2026-02-28.")).toBeInTheDocument();
+    expect(within(dialog).getByText("98,975.90")).toBeInTheDocument();
+    const post = calls.find((c) => c.path.endsWith("/loans/1/interest-charges"));
+    expect(post).toMatchObject({ method: "POST", body: { as_of: "2026-02-28" } });
+  });
+
+  it("is hidden without loans:manage", async () => {
+    mockApi();
+    show(VIEWER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
+    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    expect(within(dialog).queryByRole("button", { name: "Post interest to date" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Post interest to")).not.toBeInTheDocument();
   });
 });

@@ -30,6 +30,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
 import { LoanChangesSection, LoanTermsForm } from "./LoanChangesAndTerms";
@@ -419,6 +420,7 @@ function LoanDialog({ loan, canManage, onChanged, onClose }: LoanDialogProps) {
             ))}
           </dl>
         )}
+        <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
       </div>
     </dialog>

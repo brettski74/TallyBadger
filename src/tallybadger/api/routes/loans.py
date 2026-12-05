@@ -1,4 +1,4 @@
-"""Loans API (#380): preview, create, list and read Loans; correct terms and record changes (#385)."""
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); correct terms and record changes (#385)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,15 @@ from tallybadger.ledger.service import (
     LedgerValidationError,
 )
 from tallybadger.loans.models import (
-    LoanChangeCreate, LoanCreate, LoanListOut, LoanOut, LoanPatch, LoanPreviewOut, LoanStatus, LoanTermsIn,
+    InterestChargesIn,
+    LoanChangeCreate,
+    LoanCreate,
+    LoanListOut,
+    LoanOut,
+    LoanPatch,
+    LoanPreviewOut,
+    LoanStatus,
+    LoanTermsIn,
 )
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
 
@@ -54,31 +62,15 @@ def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> 
         return service.get(loan_id)
 
 
-@router.patch("/loans/{loan_id}", dependencies=needs("loans:manage"), response_model=LoanOut)
-def patch_loan(loan_id: int, payload: LoanPatch, service: LoanService = Depends(get_loan_service)) -> LoanOut:
-    with _http_errors():
-        return service.patch(loan_id, payload)
-
-
-@router.post(
-    "/loans/{loan_id}/changes", dependencies=needs("loans:manage"), response_model=LoanOut,
-    status_code=status.HTTP_201_CREATED,
-)
-def add_loan_change(
-    loan_id: int, payload: LoanChangeCreate, service: LoanService = Depends(get_loan_service),
-) -> LoanOut:
-    with _http_errors():
-        return service.add_change(loan_id, payload)
-
-
-@router.delete(
-    "/loans/{loan_id}/changes/{change_id}", dependencies=needs("loans:manage"),
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-def delete_loan_change(loan_id: int, change_id: int, service: LoanService = Depends(get_loan_service)) -> Response:
-    with _http_errors():
-        service.delete_change(loan_id, change_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    InterestChargesIn,
+    LoanChangeCreate,
+    LoanCreate,
+    LoanListOut,
+    LoanOut,
+    LoanPatch,
+    LoanPreviewOut,
+    LoanStatus,
+    LoanTermsIn,
 
 
 @contextmanager

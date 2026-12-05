@@ -455,3 +455,19 @@ def test_charges_after_a_rate_change_follow_the_actual_payments_whatever_the_pol
         (date(2026, 3, 15), Decimal("493.14")),
         (date(2026, 4, 15), Decimal("573.32")),
     ]
+
+
+def test_an_on_demand_charge_and_the_next_regular_charge_together_are_the_whole_period_on_the_daily_basis() -> None:
+    # A month-end on-demand charge on February 28th, partway through February 15th to March 15th.
+    terms = _elm_terms()
+    charges = interest_charges(
+        terms, since=date(2026, 1, 15), balance=Decimal("100000.00"), rates=SIX,
+        activity=[(date(2026, 2, 15), Decimal("-639.81"))], until=date(2026, 3, 15),
+        extra_dates=[date(2026, 2, 28)],
+    )
+    assert [c.date for c in charges] == [date(2026, 2, 15), date(2026, 2, 28), date(2026, 3, 15)]
+    on_demand, regular = charges[1].amount, charges[2].amount
+    # 13 days, then 15 days: the 28 days on 99854.05 at 6% compounded semi-annually, worked
+    # independently as 99854.05 x (1.03^(2/365))^28 - 1) = 453.8714..., with nothing counted twice.
+    assert on_demand + regular == Decimal("453.87")
+    assert (on_demand, regular) == (Decimal("210.47"), Decimal("243.40"))
