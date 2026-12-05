@@ -16,7 +16,7 @@ import {
   RateChangePolicy,
   createLoan,
   getLoan,
-  listLoans,
+  listLoanRegister,
   previewLoan,
 } from "../api/loans";
 import type { Party } from "../api/parties";
@@ -32,6 +32,7 @@ import {
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
 import { LoanScheduleView } from "./LoanScheduleView";
+import { LoanWarningsSection } from "./LoanWarningsSection";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
@@ -52,10 +53,12 @@ interface Props {
   /** A Loan to open on arrival, e.g. from a Loan-owned journal entry (#381). */
   openLoanId?: number | null;
   onOpenLoanHandled?: () => void;
+  /** Loans with unacknowledged warnings, after each register load: the tab badge (#386). */
+  onWarningCountChange?: (count: number) => void;
 }
 
 const PREVIEW_DELAY_MS = 300;
-const COLUMNS = 8;
+const COLUMNS = 9;
 
 interface Form {
   name: string;
@@ -143,7 +146,7 @@ function createInputOf(f: Form, terms: LoanTermsInput, adjustmentAccountId?: num
 }
 
 /** Loans tab: the register of Loans, the New Loan form with its live preview, and a Loan's terms. */
-export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanHandled }: Props) {
+export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanHandled, onWarningCountChange }: Props) {
   const can = useCan();
   const canManage = can("loans:manage");
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
@@ -157,11 +160,15 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
   const [viewing, setViewing] = useState<Loan | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
 
+  const warningCountChange = useRef(onWarningCountChange);
+  warningCountChange.current = onWarningCountChange;
   const refresh = useCallback(async () => {
     setLoading(true);
     setListError(null);
     try {
-      setLoans(await listLoans(status || undefined));
+      const register = await listLoanRegister(status || undefined);
+      setLoans(register.loans);
+      warningCountChange.current?.(register.loans_with_warnings);
     } catch (err) {
       setListError(errorText(err, "Failed to load Loans"));
     } finally {
@@ -264,6 +271,7 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
               <th>Balance</th>
               <th>Maturity</th>
               <th>Status</th>
+              <th>Warnings</th>
               <th>Actions</th>
             </tr>
           }
@@ -290,6 +298,16 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
                 <td>{formatMoney(l.current_balance)}</td>
                 <td>{l.maturity_date}</td>
                 <td>{STATUS_LABELS[l.status]}</td>
+                <td>
+                  {l.warning_count > 0 && (
+                    <span
+                      className="loan-warning-count"
+                      aria-label={`${l.warning_count} unacknowledged warning${l.warning_count === 1 ? "" : "s"}`}
+                    >
+                      {l.warning_count}
+                    </span>
+                  )}
+                </td>
                 <td>
                   <div className="table-row-actions">
                     <TableRowIconButton
@@ -424,6 +442,7 @@ function LoanDialog({ loan, canManage, accounts, onChanged, onClose }: LoanDialo
             ))}
           </dl>
         )}
+        <LoanWarningsSection loan={loan} onChanged={onChanged} />
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />

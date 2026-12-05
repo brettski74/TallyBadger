@@ -108,6 +108,31 @@ export interface Loan extends AuditFields {
   current_balance: string;
   changes: LoanChange[];
   reconciliations: LoanReconciliation[];
+  /** Live warnings, acknowledged ones included (#386). */
+  warnings: LoanWarning[];
+  /** Unacknowledged warnings. */
+  warning_count: number;
+}
+
+export type LoanWarningKind =
+  | "missed_payment"
+  | "short_payment"
+  | "prepayment"
+  | "payment_below_interest"
+  | "matured_with_balance";
+
+/** A warning worked out live from the schedule and the account (#386); only its acknowledgement is stored. */
+export interface LoanWarning {
+  /** `<kind>:<YYYY-MM-DD>`. */
+  key: string;
+  kind: LoanWarningKind;
+  date: string;
+  message: string;
+  /** Shown as information (a prepayment) rather than as a problem. */
+  information: boolean;
+  acknowledged: boolean;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
 }
 
 /** `POST /loans` refused because the account balance at the start date differs from the opening balance. */
@@ -154,6 +179,24 @@ export async function listLoans(status?: LoanStatus): Promise<Loan[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : "";
   const data = await json<{ loans?: Loan[] }>(await apiFetch(`${getApiBase()}/loans${query}`));
   return data.loans ?? [];
+}
+
+export interface LoanRegister {
+  loans: Loan[];
+  /** Loans of any status with unacknowledged warnings: the Loans tab badge (#386). */
+  loans_with_warnings: number;
+}
+
+/** `GET /loans`: the Loans with `status` (any when omitted) and the badge total. */
+export async function listLoanRegister(status?: LoanStatus): Promise<LoanRegister> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await json<Partial<LoanRegister>>(await apiFetch(`${getApiBase()}/loans${query}`));
+  return { loans: data.loans ?? [], loans_with_warnings: data.loans_with_warnings ?? 0 };
+}
+
+/** Acknowledges one of the Loan's live warnings; returns the updated Loan (#386). */
+export async function acknowledgeLoanWarning(loanId: number, key: string): Promise<Loan> {
+  return json(await send(`/${loanId}/warnings/${encodeURIComponent(key)}/acknowledge`, {}));
 }
 
 export async function getLoan(id: number): Promise<Loan> {

@@ -22,6 +22,7 @@ import { CapturesSection } from "./components/CapturesSection";
 import { listCaptures } from "./api/captures";
 import { ChequesSection } from "./components/ChequesSection";
 import { LoansSection } from "./components/LoansSection";
+import { listLoanRegister } from "./api/loans";
 import { UserMenu } from "./auth/UserMenu";
 import { useCan } from "./auth/permissions";
 
@@ -111,6 +112,21 @@ function App() {
     setLoanToOpen(loanId);
     setTab("loans");
   }, []);
+
+  const [loansWithWarnings, setLoansWithWarnings] = useState(0);
+  useEffect(() => {
+    if (!canReadLoans) return;
+    let active = true;
+    void listLoanRegister().then(
+      (data) => {
+        if (active) setLoansWithWarnings(data.loans_with_warnings);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [canReadLoans]);
 
   const [pendingCaptures, setPendingCaptures] = useState(0);
   const canReadCaptures = can("captures:read");
@@ -227,6 +243,14 @@ function App() {
                   {pendingCaptures}
                 </span>
               )}
+              {t === "loans" && loansWithWarnings > 0 && (
+                <span
+                  className="app-nav-badge"
+                  aria-label={`${loansWithWarnings} Loan${loansWithWarnings === 1 ? "" : "s"} with warnings`}
+                >
+                  {loansWithWarnings}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -277,6 +301,7 @@ function App() {
             parties={parties}
             openLoanId={loanToOpen}
             onOpenLoanHandled={() => setLoanToOpen(null)}
+            onWarningCountChange={setLoansWithWarnings}
           />
         )}
         {tab === "configuration" && (
