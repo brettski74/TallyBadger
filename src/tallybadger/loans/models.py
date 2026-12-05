@@ -1,0 +1,203 @@
+"""Loan request and response shapes (#380). Rates are nominal annual percentages."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from tallybadger.audit import Audited
+from tallybadger.loans.calc import Compounding, InterestAdjustmentMode, LoanTerms, PaymentFrequency, RowKind
+
+LoanStatus = Literal["active", "matured", "paid_out"]
+RateChangePolicy = Literal["held", "recalculated"]
+
+
+class LoanTermsIn(BaseModel):
+    """What a Loan's payment and Amortization schedule are worked out from."""
+
+    start_date: date
+    maturity_date: date
+    amortization_months: int = Field(gt=0, le=1200)
+    compounding: Compounding = "semi_annual"
+    payment_frequency: PaymentFrequency
+    first_payment_date: date
+    second_payment_day: int | None = Field(default=None, ge=1, le=31)
+    interest_adjustment_date: date | None = None
+    interest_adjustment_mode: InterestAdjustmentMode | None = None
+    opening_balance: Decimal = Field(gt=Decimal("0"), max_digits=18, decimal_places=2)
+    """The balance owed at the end of the start date: the advance for a new Loan, the lender's figure otherwise."""
+    annual_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
+    payment: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+    """The lender's payment; omitted, the standard payment is used."""
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.maturity_date <= self.start_date:
+            raise ValueError(
+                f"maturity_date {self.maturity_date} must be after start_date {self.start_date}"
+            )
+        if not self.start_date < self.first_payment_date <= self.maturity_date:
+            raise ValueError(
+                f"first_payment_date {self.first_payment_date} must be after start_date {self.start_date} "
+                f"and on or before maturity_date {self.maturity_date}"
+            )
+        semi_monthly = self.payment_frequency == "semi_monthly"
+        if semi_monthly and self.second_payment_day is None:
+            raise ValueError("second_payment_day is required for semi_monthly payments")
+        if not semi_monthly and self.second_payment_day is not None:
+            raise ValueError(
+                f"second_payment_day {self.second_payment_day} is only for semi_monthly payments, "
+                f"not {self.payment_frequency}"
+            )
+        if semi_monthly and self.second_payment_day == self.first_payment_date.day:
+            raise ValueError(
+                f"second_payment_day {self.second_payment_day} must differ from the first payment's day"
+            )
+        if (self.interest_adjustment_date is None) != (self.interest_adjustment_mode is None):
+            raise ValueError("interest_adjustment_date and interest_adjustment_mode go together")
+        iad = self.interest_adjustment_date
+        if iad is not None and not self.start_date < iad < self.first_payment_date:
+            raise ValueError(
+                f"interest_adjustment_date {iad} must be after start_date {self.start_date} "
+                f"and before first_payment_date {self.first_payment_date}"
+            )
+        return self
+
+    def calc_terms(self) -> LoanTerms:
+        return LoanTerms(
+            start_date=self.start_date,
+            maturity_date=self.maturity_date,
+            amortization_months=self.amortization_months,
+            compounding=self.compounding,
+            payment_frequency=self.payment_frequency,
+            first_payment_date=self.first_payment_date,
+            second_payment_day=self.second_payment_day,
+            interest_adjustment_date=self.interest_adjustment_date,
+            interest_adjustment_mode=self.interest_adjustment_mode,
+        )
+
+
+class LoanCreate(LoanTermsIn):
+    """``POST /loans``. A new Loan names its advance; an existing one starts from a statement balance."""
+
+    name: str = Field(min_length=1, max_length=200)
+    lender_party_id: int = Field(gt=0)
+    liability_account_id: int = Field(gt=0)
+    interest_account_id: int = Field(gt=0)
+    advance_date: date | None = None
+    original_principal: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+    rate_change_policy: RateChangePolicy = "held"
+    grace_days: int = Field(default=5, ge=0, le=60)
+    adjustment_account_id: int | None = Field(default=None, gt=0)
+    """Absorbs any difference between the account balance and the opening balance at the start date."""
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+    @model_validator(mode="after")
+    def _advance(self):
+        if self.advance_date is not None and self.advance_date > self.start_date:
+            raise ValueError(
+                f"advance_date {self.advance_date} must be on or before start_date {self.start_date}"
+            )
+        if self.liability_account_id == self.interest_account_id:
+            raise ValueError("the liability account and the interest expense account must differ")
+        return self
+
+
+class ScheduleRowOut(BaseModel):
+    date: date
+    kind: RowKind
+    payment: Decimal
+    interest: Decimal
+    principal: Decimal
+    balance: Decimal
+
+
+class LoanPreviewOut(BaseModel):
+    standard_payment: Decimal
+    payment: Decimal
+    rows: list[ScheduleRowOut]
+    balance_at_maturity: Decimal
+
+
+class LoanChangeOut(Audited):
+    id: int
+    effective_date: date
+    annual_rate: Decimal | None
+    payment: Decimal | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class LoanReconciliationOut(Audited):
+    id: int
+    reconciled_on: date
+    lender_balance: Decimal
+    adjustment_amount: Decimal
+    """Change to the balance owed that the adjustment entry made (positive: more owed)."""
+    adjustment_account_id: int | None
+    adjustment_account_name: str | None = None
+    adjustment_entry_id: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class LoanOut(Audited):
+    id: int
+    name: str
+    status: LoanStatus
+    lender_party_id: int
+    lender_name: str
+    liability_account_id: int
+    liability_account_name: str
+    interest_account_id: int
+    interest_account_name: str
+    start_date: date
+    advance_date: date | None
+    original_principal: Decimal | None
+    interest_adjustment_date: date | None
+    interest_adjustment_mode: InterestAdjustmentMode | None
+    maturity_date: date
+    amortization_months: int
+    compounding: Compounding
+    payment_frequency: PaymentFrequency
+    first_payment_date: date
+    second_payment_day: int | None
+    rate_change_policy: RateChangePolicy
+    grace_days: int
+    predecessor_loan_id: int | None
+    payout_date: date | None
+    current_rate: Decimal | None
+    current_payment: Decimal | None
+    current_balance: Decimal
+    """Balance owed on the liability account (credit positive), counting activity up to today."""
+    changes: list[LoanChangeOut]
+    reconciliations: list[LoanReconciliationOut]
+    created_at: datetime
+    updated_at: datetime
+
+    def calc_terms(self) -> LoanTerms:
+        return LoanTerms(
+            start_date=self.start_date,
+            maturity_date=self.maturity_date,
+            amortization_months=self.amortization_months,
+            compounding=self.compounding,
+            payment_frequency=self.payment_frequency,
+            first_payment_date=self.first_payment_date,
+            second_payment_day=self.second_payment_day,
+            interest_adjustment_date=self.interest_adjustment_date,
+            interest_adjustment_mode=self.interest_adjustment_mode,
+        )
+
+
+class LoanListOut(BaseModel):
+    loans: list[LoanOut]
