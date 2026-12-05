@@ -1,4 +1,4 @@
-rootProject.name = "tallybadger-capture"
+rootProject.name = "tallybadger-companion"
 
 pluginManagement {
     repositories {

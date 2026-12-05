@@ -27,7 +27,7 @@ function mockApi(opts: { version?: "present" | "missing" | "error"; fingerprint?
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, path: url.pathname, body });
-    if (url.pathname.endsWith("/capture-app/version")) {
+    if (url.pathname.endsWith("/companion-app/version")) {
       if (opts.version === "missing") return new Response("{}", { status: 404 });
       if (opts.version === "error") return new Response("{}", { status: 500 });
       return Response.json({ version_name: "1.4.0", version_code: 14 });
@@ -60,8 +60,8 @@ describe("SetUpPhone", () => {
     mockApi();
     show();
     expect(await screen.findByText(/version 1\.4\.0/i)).toBeInTheDocument();
-    await waitFor(() => expect(qr.encoded.some((t) => t.endsWith("/capture-app/apk"))).toBe(true));
-    expect(await screen.findByAltText("Capture app download QR code")).toBeInTheDocument();
+    await waitFor(() => expect(qr.encoded.some((t) => t.endsWith("/companion-app/apk"))).toBe(true));
+    expect(await screen.findByAltText("Companion app download QR code")).toBeInTheDocument();
     expect(screen.getByText(/self-signed certificate/i)).toBeInTheDocument();
     expect(screen.getByText(/allow installs/i)).toBeInTheDocument();
   });
@@ -70,14 +70,14 @@ describe("SetUpPhone", () => {
     mockApi({ version: "missing" });
     show();
     expect(await screen.findByText(/no bundled app/i)).toBeInTheDocument();
-    expect(screen.queryByAltText("Capture app download QR code")).not.toBeInTheDocument();
+    expect(screen.queryByAltText("Companion app download QR code")).not.toBeInTheDocument();
   });
 
   it("shows a loading state and then an error when the version cannot be read", async () => {
     mockApi({ version: "error" });
     show();
-    expect(screen.getByText("Checking for the Capture app…")).toBeInTheDocument();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/capture app/i);
+    expect(screen.getByText("Checking for the Companion app…")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/companion app/i);
   });
 
   it("creates a phone-preset key with an editable name and shows the pairing QR once", async () => {
@@ -85,7 +85,7 @@ describe("SetUpPhone", () => {
     show();
     const user = userEvent.setup();
     const name = await screen.findByLabelText("Key name");
-    expect(name).toHaveValue("Phone (Capture app)");
+    expect(name).toHaveValue("Phone (Companion app)");
     await user.clear(name);
     await user.type(name, "Pat's Pixel");
     await user.click(screen.getByRole("button", { name: "Pair phone" }));

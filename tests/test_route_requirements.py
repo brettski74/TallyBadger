@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover - older FastAPI lists routes flat
 
 PUBLIC = {
     ("GET", "/health"), ("GET", "/"), ("POST", "/auth/login"),
-    ("GET", "/capture-app/apk"), ("GET", "/capture-app/version"),
+    ("GET", "/companion-app/apk"), ("GET", "/companion-app/version"),
 }
 SIGNED_IN_ONLY = {("GET", "/date-range/resolve"), ("GET", "/openapi.json"), ("GET", "/docs")}
 PASSWORD_DUE_ALLOWED = {

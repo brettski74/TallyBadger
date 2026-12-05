@@ -24,7 +24,7 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 | Tests | `pytest` with one shared `http_client` fixture (`TestClient`) in `tests/conftest.py` (health, ledger, import rules, …); reports under `test-results/` |
 | Container | `Dockerfile` + `docker-compose.yml` (`api` + `db`) |
 | Front end | React + TypeScript + Vite: chart of accounts, journal entries, accrual plans, settlements |
-| Capture app ([#114](https://github.com/brettski74/TallyBadger/issues/114)) | Android app that photographs Bills and uploads them as Captures; Instance auto-posts or queues them for Capture review — **see [Capture app](#capture-app-photograph-bills-from-a-phone) and [docs/capture-app.md](docs/capture-app.md)** |
+| Companion app ([#114](https://github.com/brettski74/TallyBadger/issues/114)) | Android app that photographs Bills and uploads them as Captures; Instance auto-posts or queues them for Capture review — **see [Companion app](#companion-app-photograph-bills-from-a-phone) and [docs/companion-app.md](docs/companion-app.md)** |
 
 ---
 
@@ -319,25 +319,33 @@ files at startup, and refuses to start if only one of them is present.
 While an Instance uses the self-signed certificate, pass `--insecure` (or
 `--cacert <instance>/tls/cert.pem`) to the `curl` examples below.
 
-### Capture app (photograph Bills from a phone)
+### Companion app (photograph Bills from a phone)
 
-The **Capture app** is an Android app that photographs a **Bill** away from home and uploads it to your Instance when the phone can reach it. The Instance posts the Bill itself when nothing is in doubt; anything doubtful waits in **Capture review** (the **Captures** tab) for a User to post, merge or discard. It handles Bills only, never Invoices. Troubleshooting is in [docs/capture-app.md](docs/capture-app.md); the design is in [ARCH.md](ARCH.md) and [ADR-0006](docs/adr/0006-phone-captures-are-staged.md).
+The **Companion app** is an Android app that photographs a **Bill** away from home and uploads it to your Instance when the phone can reach it. The Instance posts the Bill itself when nothing is in doubt; anything doubtful waits in **Capture review** (the **Captures** tab) for a User to post, merge or discard. It handles Bills only, never Invoices. Troubleshooting is in [docs/companion-app.md](docs/companion-app.md); the design is in [ARCH.md](ARCH.md) and [ADR-0006](docs/adr/0006-phone-captures-are-staged.md).
 
 #### Set up a phone
 
 You need a User whose Role grants `captures:create` (Administrator and Bookkeeper do), and an Instance running a TallyBadger image (a Release or a PR image): every image bundles the app built from its own source. Running from source (`make dev`) has no bundled app. The phone must be on the same LAN (or VPN) as the Instance.
 
 1. Open the **Captures** tab and expand **Set up phone**.
-2. **Install the app.** Scan the download QR with the phone's camera and open the link. The phone's browser warns about the Instance's self-signed certificate; that is expected, so continue past it. Android then asks you to allow installs from that browser (Chrome, say) for this one install; allow it, open the downloaded file and tap **Install**. Play Protect may ask to scan the app; see [docs/capture-app.md](docs/capture-app.md#installing-the-app).
+2. **Install the app.** Scan the download QR with the phone's camera and open the link. The phone's browser warns about the Instance's self-signed certificate; that is expected, so continue past it. Android then asks you to allow installs from that browser (Chrome, say) for this one install; allow it, open the downloaded file and tap **Install**. Play Protect may ask to scan the app; see [docs/companion-app.md](docs/companion-app.md#installing-the-app).
 3. **Pair the phone.** Back in **Set up phone**, accept the suggested key name (or type your own, such as `Pixel`) and press **Pair phone**. This creates an API key with the phone's Permissions (`captures:create`, `accounts:read`, `parties:read`) for your own User and shows a pairing QR once. In the app, tap **Scan pairing code** and scan it. The QR carries the key's secret, so don't share a screenshot of it.
 
-The app stores the key in Android's secure key storage and **pins the Instance's certificate public key**: from then on it trusts only that key, so no CA needs installing on the phone and a self-signed certificate is fine. A certificate renewal that keeps the same key (Let's Encrypt with `--reuse-key`, or your own CA re-issuing for the same key) keeps working. `tbad install-cert --self-signed`, or any new key, means the phone must be paired again (see [docs/capture-app.md](docs/capture-app.md#certificate-changed)). The app shows which Instance it is paired with, with its name and Prod or UAT kind, so you don't send real Bills to UAT.
+The app stores the key in Android's secure key storage and **pins the Instance's certificate public key**: from then on it trusts only that key, so no CA needs installing on the phone and a self-signed certificate is fine. A certificate renewal that keeps the same key (Let's Encrypt with `--reuse-key`, or your own CA re-issuing for the same key) keeps working. `tbad install-cert --self-signed`, or any new key, means the phone must be paired again (see [docs/companion-app.md](docs/companion-app.md#certificate-changed)). The app shows which Instance it is paired with, with its name and Prod or UAT kind, so you don't send real Bills to UAT.
 
 The app lists your Captures from the last 90 days with their status (waiting, uploaded, posted, in review, discarded). You can capture with no network at all, and edit or delete a Capture until it uploads. **Unpair** deletes the key and the cached accounts and parties from the phone.
 
 #### Sync
 
 Background sync runs about hourly, when the app starts and after you save a Capture, but only while the phone is on an unmetered network (normally home Wi-Fi). Nothing is tied to a particular Wi-Fi name; the phone just tries, and "not reachable" means you are not home yet. **Sync now** uploads straight away. Android may delay background work, so the times are approximate. The account and party pick lists refresh after each upload and about once a day. Uploads go oldest first, a Capture interrupted mid-upload is safely sent again without creating a second Bill, and the phone deletes its copy of the photo once the Instance has the Capture. A notification reports uploads and any that went to review.
+
+The app also notifies you, under **Sync problems**, when sync stops working:
+
+- **At once** when the Instance's certificate key changed, the phone's key was revoked, or the key lacks a Permission the app needs. Each needs you to pair again (see [docs/companion-app.md](docs/companion-app.md)).
+- When Captures have waited **2 days** and the Instance hasn't answered in that time (unreachable, or server errors). Being away from home fails the same way, so the app waits before telling you.
+- When a Capture needs you: too large to upload (retake with fewer pages), or details the Instance refused.
+
+Each problem is announced once, not on every hourly attempt. The notification goes away when sync next reaches the Instance.
 
 #### Update the app
 
@@ -519,11 +527,11 @@ If `main` changes before publication or its latest CI is not green, the workflow
 refuses to publish. Once CI passes for the new head, run the workflow again.
 The Release's UTC timestamp (`YYYYMMDD-HHMM`) is the git tag, the GHCR image tag,
 and the release reported by TallyBadger. The published GitHub Release includes
-`install.sh`, `tallybadger-capture.apk` and `tallybadger-capture-version.json` under **Assets**; the same app is bundled into the image (see [Capture app releases](#capture-app-releases-maintainers)).
+`install.sh`, `tallybadger-companion.apk` and `tallybadger-companion-version.json` under **Assets**; the same app is bundled into the image (see [Companion app releases](#companion-app-releases-maintainers)).
 
-### Capture app releases (maintainers)
+### Companion app releases (maintainers)
 
-Every image build compiles the Capture app from the same source (the Dockerfile's `capture-app` stage, JDK 17 and the Android SDK) and bundles `tallybadger-capture.apk` and `tallybadger-capture-version.json` into the image (`TALLYBADGER_CAPTURE_APP_DIR`), where the Instance serves them at `/capture-app/apk` and `/capture-app/version`. So a Release image, a PR image and a local `docker build` each serve the app as it is in that code. The app's version name is the image's release (`20261205-0130`, `pr-374`); its version code is the build time (a Release uses its own timestamp), so each later image's app upgrades the one before, whether it is a Release or a PR image. The Release workflow also attaches the image's two files to the GitHub Release.
+Every image build compiles the Companion app from the same source (the Dockerfile's `companion-app` stage, JDK 17 and the Android SDK) and bundles `tallybadger-companion.apk` and `tallybadger-companion-version.json` into the image (`TALLYBADGER_COMPANION_APP_DIR`), where the Instance serves them at `/companion-app/apk` and `/companion-app/version`. So a Release image, a PR image and a local `docker build` each serve the app as it is in that code. The app's version name is the image's release (`20261205-0130`, `pr-374`); its version code is the build time (a Release uses its own timestamp), so each later image's app upgrades the one before, whether it is a Release or a PR image. The Release workflow also attaches the image's two files to the GitHub Release.
 
 Image builds need BuildKit (Docker's default builder; on distributions that package it separately, install `docker-buildx`).
 
@@ -539,12 +547,12 @@ Add four repository secrets (**Settings → Secrets and variables → Actions**)
 
 | Secret | Value |
 |--------|-------|
-| `CAPTURE_APP_KEYSTORE_BASE64` | The keystore file, base64-encoded |
-| `CAPTURE_APP_KEYSTORE_PASSWORD` | The keystore password |
-| `CAPTURE_APP_KEY_ALIAS` | The key alias (`capture` above) |
-| `CAPTURE_APP_KEY_PASSWORD` | The key password |
+| `COMPANION_APP_KEYSTORE_BASE64` | The keystore file, base64-encoded |
+| `COMPANION_APP_KEYSTORE_PASSWORD` | The keystore password |
+| `COMPANION_APP_KEY_ALIAS` | The key alias (`capture` above) |
+| `COMPANION_APP_KEY_PASSWORD` | The key password |
 
-The Release and PR image workflows pass them to `docker build` as BuildKit secrets (`--secret id=CAPTURE_APP_KEYSTORE_BASE64,env=CAPTURE_APP_KEYSTORE_BASE64`, and so on, with `--build-arg CAPTURE_APP_SIGNING=required`); secrets never enter an image layer. Both **fail** when any secret is missing, so they never ship a debug-signed app, and a phone can move between PR images and Releases without reinstalling. An image built without the secrets (a local `docker build`, the CI image smoke test) and the CI debug APK sign with the **debug key**; debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other.
+The Release and PR image workflows pass them to `docker build` as BuildKit secrets (`--secret id=COMPANION_APP_KEYSTORE_BASE64,env=COMPANION_APP_KEYSTORE_BASE64`, and so on, with `--build-arg COMPANION_APP_SIGNING=required`); secrets never enter an image layer. Both **fail** when any secret is missing, so they never ship a debug-signed app, and a phone can move between PR images and Releases without reinstalling. An image built without the secrets (a local `docker build`, the CI image smoke test) and the CI debug APK sign with the **debug key**; debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other.
 
 **Building locally.** You need JDK 17 and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `android/local.properties`):
 
@@ -622,7 +630,7 @@ When started via `make up`, service logs are written to `local/logs/` and pid fi
 ├── tests/                  # Pytest
 ├── sql/                    # SQL migrations / reference DDL
 ├── frontend/               # React + TypeScript + Vite UI
-├── android/                # Capture app (Kotlin; `core` module + Android shell)
+├── android/                # Companion app (Kotlin; `core` module + Android shell)
 ├── Dockerfile
 └── docker-compose.yml
 ```

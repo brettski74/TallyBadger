@@ -30,29 +30,29 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      # The PR image carries the Capture app built from the PR, signed with the owner's keystore like a Release, so a
+      # The PR image carries the Companion app built from the PR, signed with the owner's keystore like a Release, so a
       # phone can install it from the PR Instance and upgrade between PR images and Releases (versions follow build time).
-      - name: Require the Capture app signing secrets
+      - name: Require the Companion app signing secrets
         env:
-          CAPTURE_APP_KEYSTORE_BASE64: ${{ secrets.CAPTURE_APP_KEYSTORE_BASE64 }}
-          CAPTURE_APP_KEYSTORE_PASSWORD: ${{ secrets.CAPTURE_APP_KEYSTORE_PASSWORD }}
-          CAPTURE_APP_KEY_ALIAS: ${{ secrets.CAPTURE_APP_KEY_ALIAS }}
-          CAPTURE_APP_KEY_PASSWORD: ${{ secrets.CAPTURE_APP_KEY_PASSWORD }}
+          COMPANION_APP_KEYSTORE_BASE64: ${{ secrets.COMPANION_APP_KEYSTORE_BASE64 }}
+          COMPANION_APP_KEYSTORE_PASSWORD: ${{ secrets.COMPANION_APP_KEYSTORE_PASSWORD }}
+          COMPANION_APP_KEY_ALIAS: ${{ secrets.COMPANION_APP_KEY_ALIAS }}
+          COMPANION_APP_KEY_PASSWORD: ${{ secrets.COMPANION_APP_KEY_PASSWORD }}
         run: python3 scripts/check_release_signing.py
       - name: Build image without registry credentials
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          CAPTURE_APP_KEYSTORE_BASE64: ${{ secrets.CAPTURE_APP_KEYSTORE_BASE64 }}
-          CAPTURE_APP_KEYSTORE_PASSWORD: ${{ secrets.CAPTURE_APP_KEYSTORE_PASSWORD }}
-          CAPTURE_APP_KEY_ALIAS: ${{ secrets.CAPTURE_APP_KEY_ALIAS }}
-          CAPTURE_APP_KEY_PASSWORD: ${{ secrets.CAPTURE_APP_KEY_PASSWORD }}
+          COMPANION_APP_KEYSTORE_BASE64: ${{ secrets.COMPANION_APP_KEYSTORE_BASE64 }}
+          COMPANION_APP_KEYSTORE_PASSWORD: ${{ secrets.COMPANION_APP_KEYSTORE_PASSWORD }}
+          COMPANION_APP_KEY_ALIAS: ${{ secrets.COMPANION_APP_KEY_ALIAS }}
+          COMPANION_APP_KEY_PASSWORD: ${{ secrets.COMPANION_APP_KEY_PASSWORD }}
         run: |
           docker build \
-            --secret id=CAPTURE_APP_KEYSTORE_BASE64,env=CAPTURE_APP_KEYSTORE_BASE64 \
-            --secret id=CAPTURE_APP_KEYSTORE_PASSWORD,env=CAPTURE_APP_KEYSTORE_PASSWORD \
-            --secret id=CAPTURE_APP_KEY_ALIAS,env=CAPTURE_APP_KEY_ALIAS \
-            --secret id=CAPTURE_APP_KEY_PASSWORD,env=CAPTURE_APP_KEY_PASSWORD \
-            --build-arg CAPTURE_APP_SIGNING=required \
+            --secret id=COMPANION_APP_KEYSTORE_BASE64,env=COMPANION_APP_KEYSTORE_BASE64 \
+            --secret id=COMPANION_APP_KEYSTORE_PASSWORD,env=COMPANION_APP_KEYSTORE_PASSWORD \
+            --secret id=COMPANION_APP_KEY_ALIAS,env=COMPANION_APP_KEY_ALIAS \
+            --secret id=COMPANION_APP_KEY_PASSWORD,env=COMPANION_APP_KEY_PASSWORD \
+            --build-arg COMPANION_APP_SIGNING=required \
             --build-arg "TALLYBADGER_RELEASE=$TAG" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$PR_HEAD" \

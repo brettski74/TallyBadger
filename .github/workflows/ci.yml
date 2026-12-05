@@ -63,9 +63,9 @@ jobs:
             test-results/frontend-vitest.xml
             test-results/frontend-vitest.html
 
-  # The job id stays `android-core` (required checks may name it); it now covers the whole Capture app.
+  # The job id stays `android-core` (required checks may name it); it now covers the whole Companion app.
   android-core:
-    name: Capture app (core and shell)
+    name: Companion app (core and shell)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -82,7 +82,7 @@ jobs:
       - name: Test the core and the shell, and build the APK
         working-directory: android
         run: ./gradlew --no-daemon :core:build :app:testDebugUnitTest :app:assembleDebug :app:writeVersionMetadata
-      - name: Upload Capture app test reports
+      - name: Upload Companion app test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
@@ -90,11 +90,11 @@ jobs:
           path: |
             android/core/build/reports/tests/test/
             android/app/build/reports/tests/testDebugUnitTest/
-      # A debug-signed APK for quick side-loading. Images build and sign their own (Dockerfile stage `capture-app`).
+      # A debug-signed APK for quick side-loading. Images build and sign their own (Dockerfile stage `companion-app`).
       - name: Upload the debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: capture-app-debug
+          name: companion-app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   app-image:

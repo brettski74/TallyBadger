@@ -103,12 +103,12 @@ describe("My API keys", () => {
     expect(screen.getByRole("form", { name: "New API key" })).toBeTruthy();
   });
 
-  it("offers a Phone (Capture app) preset that selects only its Permissions", async () => {
+  it("offers a Phone (Companion app) preset that selects only its Permissions", async () => {
     const calls = serveKeys([]);
     renderAs(<MyApiKeysSection />, ["accounts:read", "api-keys:create", "captures:create", "parties:read", "journal-entries:create"]);
     const form = await screen.findByRole("form", { name: "New API key" });
     fireEvent.click(within(form).getByLabelText("journal-entries:create"));
-    fireEvent.click(within(form).getByRole("button", { name: "Phone (Capture app)" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Phone (Companion app)" }));
     const checked = within(form).getAllByRole("checkbox").filter((b) => (b as HTMLInputElement).checked)
       .map((box) => box.parentElement?.textContent);
     expect(checked).toEqual(["accounts:read", "captures:create", "parties:read"]);
@@ -124,7 +124,7 @@ describe("My API keys", () => {
     serveKeys([]);
     renderAs(<MyApiKeysSection />, ["accounts:read", "api-keys:create", "captures:create", "parties:read"]);
     const form = await screen.findByRole("form", { name: "New API key" });
-    fireEvent.click(within(form).getByRole("button", { name: "Phone (Capture app)" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Phone (Companion app)" }));
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "phone" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create API key" }));
 

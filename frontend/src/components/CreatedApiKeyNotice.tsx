@@ -5,7 +5,7 @@ import QRCode from "qrcode";
 import { getApiBase } from "../api/baseUrl";
 import type { CreatedApiKey } from "../api/apiKeys";
 
-/** Pairing payload the Capture app scans: Instance URL, the key's secret and the public key it pins (SPKI SHA-256). */
+/** Pairing payload the Companion app scans: Instance URL, the key's secret and the public key it pins (SPKI SHA-256). */
 function pairingPayload(key: CreatedApiKey): string {
   return JSON.stringify({
     v: 2,
@@ -31,7 +31,7 @@ export function QrImage({ payload, alt, className }: { payload: string; alt: str
 }
 
 /**
- * Shows a just-created API key's secret once and, for a Capture app key, the pairing QR (or why there is none).
+ * Shows a just-created API key's secret once and, for a Companion app key, the pairing QR (or why there is none).
  * Shared by the API keys list and the Set up phone section.
  */
 export function CreatedApiKeyNotice({ created, onDone }: { created: CreatedApiKey; onDone: () => void }) {
@@ -45,13 +45,13 @@ export function CreatedApiKeyNotice({ created, onDone }: { created: CreatedApiKe
       {created.permissions.includes("captures:create") && (
         created.public_key_sha256 ? (
           <>
-            <p>Scan this with the Capture app to pair the phone. It carries the secret, so don't share a screenshot.</p>
+            <p>Scan this with the Companion app to pair the phone. It carries the secret, so don't share a screenshot.</p>
             <QrImage className="api-key-qr" payload={pairingPayload(created)} alt="Pairing QR code" />
           </>
         ) : (
           <p className="muted">
             No pairing QR: this Instance serves no certificate to pin (it is behind a proxy or running without
-            TLS), so the Capture app can't pin one.
+            TLS), so the Companion app can't pin one.
           </p>
         )
       )}

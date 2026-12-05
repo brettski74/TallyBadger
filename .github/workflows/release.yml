@@ -30,50 +30,50 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_release_ci.py "$GITHUB_SHA"
-      - name: Require the Capture app signing secrets
+      - name: Require the Companion app signing secrets
         env:
-          CAPTURE_APP_KEYSTORE_BASE64: ${{ secrets.CAPTURE_APP_KEYSTORE_BASE64 }}
-          CAPTURE_APP_KEYSTORE_PASSWORD: ${{ secrets.CAPTURE_APP_KEYSTORE_PASSWORD }}
-          CAPTURE_APP_KEY_ALIAS: ${{ secrets.CAPTURE_APP_KEY_ALIAS }}
-          CAPTURE_APP_KEY_PASSWORD: ${{ secrets.CAPTURE_APP_KEY_PASSWORD }}
+          COMPANION_APP_KEYSTORE_BASE64: ${{ secrets.COMPANION_APP_KEYSTORE_BASE64 }}
+          COMPANION_APP_KEYSTORE_PASSWORD: ${{ secrets.COMPANION_APP_KEYSTORE_PASSWORD }}
+          COMPANION_APP_KEY_ALIAS: ${{ secrets.COMPANION_APP_KEY_ALIAS }}
+          COMPANION_APP_KEY_PASSWORD: ${{ secrets.COMPANION_APP_KEY_PASSWORD }}
         run: python3 scripts/check_release_signing.py
       - name: Name the Release in UTC
         run: echo "RELEASE=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_ENV"
-      # The image builds the Capture app from this commit (Dockerfile stage `capture-app`), signed with the owner's
+      # The image builds the Companion app from this commit (Dockerfile stage `companion-app`), signed with the owner's
       # keystore passed as BuildKit secrets, with this Release's name as its version (ADR-0002). The build fails rather
-      # than debug-sign (CAPTURE_APP_SIGNING=required). The secrets never enter an image layer.
+      # than debug-sign (COMPANION_APP_SIGNING=required). The secrets never enter an image layer.
       - name: Build Release image
         env:
-          CAPTURE_APP_KEYSTORE_BASE64: ${{ secrets.CAPTURE_APP_KEYSTORE_BASE64 }}
-          CAPTURE_APP_KEYSTORE_PASSWORD: ${{ secrets.CAPTURE_APP_KEYSTORE_PASSWORD }}
-          CAPTURE_APP_KEY_ALIAS: ${{ secrets.CAPTURE_APP_KEY_ALIAS }}
-          CAPTURE_APP_KEY_PASSWORD: ${{ secrets.CAPTURE_APP_KEY_PASSWORD }}
+          COMPANION_APP_KEYSTORE_BASE64: ${{ secrets.COMPANION_APP_KEYSTORE_BASE64 }}
+          COMPANION_APP_KEYSTORE_PASSWORD: ${{ secrets.COMPANION_APP_KEYSTORE_PASSWORD }}
+          COMPANION_APP_KEY_ALIAS: ${{ secrets.COMPANION_APP_KEY_ALIAS }}
+          COMPANION_APP_KEY_PASSWORD: ${{ secrets.COMPANION_APP_KEY_PASSWORD }}
         run: |
           docker build \
-            --secret id=CAPTURE_APP_KEYSTORE_BASE64,env=CAPTURE_APP_KEYSTORE_BASE64 \
-            --secret id=CAPTURE_APP_KEYSTORE_PASSWORD,env=CAPTURE_APP_KEYSTORE_PASSWORD \
-            --secret id=CAPTURE_APP_KEY_ALIAS,env=CAPTURE_APP_KEY_ALIAS \
-            --secret id=CAPTURE_APP_KEY_PASSWORD,env=CAPTURE_APP_KEY_PASSWORD \
-            --build-arg CAPTURE_APP_SIGNING=required \
-            --build-arg "CAPTURE_APP_BUILT_AT=$RELEASE" \
+            --secret id=COMPANION_APP_KEYSTORE_BASE64,env=COMPANION_APP_KEYSTORE_BASE64 \
+            --secret id=COMPANION_APP_KEYSTORE_PASSWORD,env=COMPANION_APP_KEYSTORE_PASSWORD \
+            --secret id=COMPANION_APP_KEY_ALIAS,env=COMPANION_APP_KEY_ALIAS \
+            --secret id=COMPANION_APP_KEY_PASSWORD,env=COMPANION_APP_KEY_PASSWORD \
+            --build-arg COMPANION_APP_SIGNING=required \
+            --build-arg "COMPANION_APP_BUILT_AT=$RELEASE" \
             --build-arg "TALLYBADGER_RELEASE=$RELEASE" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$IMAGE:$RELEASE" .
       # The Release assets are the very APK and version file the image serves.
-      - name: Copy the Capture app out of the image
+      - name: Copy the Companion app out of the image
         run: |
-          mkdir -p dist/capture-app
+          mkdir -p dist/companion-app
           container="$(docker create "$IMAGE:$RELEASE")"
-          docker cp "$container:/app/capture-app/." dist/capture-app/
+          docker cp "$container:/app/companion-app/." dist/companion-app/
           docker rm "$container" > /dev/null
-          test -s dist/capture-app/tallybadger-capture.apk
-          test -s dist/capture-app/tallybadger-capture-version.json
-      - name: Keep the Capture app for later steps
+          test -s dist/companion-app/tallybadger-companion.apk
+          test -s dist/companion-app/tallybadger-companion-version.json
+      - name: Keep the Companion app for later steps
         uses: actions/upload-artifact@v4
         with:
-          name: capture-app
-          path: dist/capture-app/
+          name: companion-app
+          path: dist/companion-app/
       - name: Tag and publish the Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,5 +84,5 @@ jobs:
             -f "ref=refs/tags/$RELEASE" -f "sha=$GITHUB_SHA" --silent
           docker push "$IMAGE:$RELEASE"
           gh release create "$RELEASE" install.sh \
-            dist/capture-app/tallybadger-capture.apk dist/capture-app/tallybadger-capture-version.json \
+            dist/companion-app/tallybadger-companion.apk dist/companion-app/tallybadger-companion-version.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE" --generate-notes --latest

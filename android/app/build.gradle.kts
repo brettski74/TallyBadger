@@ -13,11 +13,11 @@ plugins {
 
 // Every image build (Dockerfile) builds the app. Its version name is the image's release (a Release name such as
 // 20261205-0130, or a PR tag such as pr-374), and its version code is the whole minutes from 2020-01-01 UTC to the
-// build time CAPTURE_APP_BUILT_AT (YYYYMMDD-HHMM, UTC; a Release passes its own name, ADR-0002). So each later build
+// build time COMPANION_APP_BUILT_AT (YYYYMMDD-HHMM, UTC; a Release passes its own name, ADR-0002). So each later build
 // upgrades the earlier one, whether it is a Release or a PR image. Plain Gradle builds without these are "dev", code 1.
 fun buildEnv(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
-val builtAt: String? = buildEnv("CAPTURE_APP_BUILT_AT")
-val appVersionName: String = buildEnv("CAPTURE_APP_VERSION_NAME") ?: "dev"
+val builtAt: String? = buildEnv("COMPANION_APP_BUILT_AT")
+val appVersionName: String = buildEnv("COMPANION_APP_VERSION_NAME") ?: "dev"
 val appVersionCode: Int = builtAt?.let {
     val at = LocalDateTime.parse(it, DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
     val minutes = ChronoUnit.MINUTES.between(LocalDateTime.of(2020, 1, 1, 0, 0), at)
@@ -26,28 +26,28 @@ val appVersionCode: Int = builtAt?.let {
 } ?: 1
 
 // Release signing: the owner's keystore from the environment (CI secrets); otherwise the debug key.
-// CAPTURE_APP_SIGNING=required (Release and PR images) fails the build instead of falling back to the debug key.
+// COMPANION_APP_SIGNING=required (Release and PR images) fails the build instead of falling back to the debug key.
 fun signingEnv(name: String): String? = buildEnv(name)
-val keystoreBase64: String? = signingEnv("CAPTURE_APP_KEYSTORE_BASE64")
-if (buildEnv("CAPTURE_APP_SIGNING") == "required") {
+val keystoreBase64: String? = signingEnv("COMPANION_APP_KEYSTORE_BASE64")
+if (buildEnv("COMPANION_APP_SIGNING") == "required") {
     val missing = listOf(
-        "CAPTURE_APP_KEYSTORE_BASE64", "CAPTURE_APP_KEYSTORE_PASSWORD", "CAPTURE_APP_KEY_ALIAS", "CAPTURE_APP_KEY_PASSWORD",
+        "COMPANION_APP_KEYSTORE_BASE64", "COMPANION_APP_KEYSTORE_PASSWORD", "COMPANION_APP_KEY_ALIAS", "COMPANION_APP_KEY_PASSWORD",
     ).filter { signingEnv(it) == null }
     if (missing.isNotEmpty()) {
         throw GradleException(
-            "Capture app signing is required but these are missing or empty: ${missing.joinToString()}. " +
-                "Pass them to the image build as BuildKit secrets (see README, \"Capture app releases\").",
+            "Companion app signing is required but these are missing or empty: ${missing.joinToString()}. " +
+                "Pass them to the image build as BuildKit secrets (see README, \"Companion app releases\").",
         )
     }
 }
 val keystoreFile: File = layout.buildDirectory.file("signing/release.keystore").get().asFile
 
 android {
-    namespace = "app.tallybadger.capture"
+    namespace = "app.tallybadger.companion"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.tallybadger.capture"
+        applicationId = "app.tallybadger.companion"
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode
@@ -58,9 +58,9 @@ android {
         if (keystoreBase64 != null) {
             create("release") {
                 storeFile = keystoreFile
-                storePassword = signingEnv("CAPTURE_APP_KEYSTORE_PASSWORD")
-                keyAlias = signingEnv("CAPTURE_APP_KEY_ALIAS")
-                keyPassword = signingEnv("CAPTURE_APP_KEY_PASSWORD")
+                storePassword = signingEnv("COMPANION_APP_KEYSTORE_PASSWORD")
+                keyAlias = signingEnv("COMPANION_APP_KEY_ALIAS")
+                keyPassword = signingEnv("COMPANION_APP_KEY_PASSWORD")
             }
         }
     }
@@ -112,9 +112,9 @@ dependencies {
 
 tasks.withType<Test> { useJUnitPlatform() }
 
-// The same shape as `GET /capture-app/version`, published next to the APK so the Instance image (#375) and the
+// The same shape as `GET /companion-app/version`, published next to the APK so the Instance image (#375) and the
 // Release can carry it.
-val versionMetadata = layout.buildDirectory.file("outputs/capture-app-version.json")
+val versionMetadata = layout.buildDirectory.file("outputs/companion-app-version.json")
 tasks.register("writeVersionMetadata") {
     val json = """{"version_name":"$appVersionName","version_code":$appVersionCode}""" + "\n"
     outputs.file(versionMetadata)

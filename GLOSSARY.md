@@ -63,12 +63,12 @@ _Avoid_: Bill, receivable, sales invoice
 
 ## Capture
 
-**Capture app**:
-The Android app that photographs a **Bill** away from home and holds it until it can reach the owner's **Instance**.
-_Avoid_: Mobile app, phone app, Android client
+**Companion app** (TallyBadger Companion):
+The Android app that pairs with the owner's **Instance**. Today it photographs **Bills** away from home as **Captures** and holds them until it can reach the **Instance**; later phone features belong in it too.
+_Avoid_: Capture app, mobile app, phone app, Android client
 
 **Capture**:
-One **Bill** photographed in the **Capture app**, together with the details entered for it, from the moment it is taken until it is posted or discarded.
+One **Bill** photographed in the **Companion app**, together with the details entered for it, from the moment it is taken until it is posted or discarded.
 _Avoid_: Scan, upload, submission
 
 **Capture review**:

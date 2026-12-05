@@ -2,10 +2,10 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { PHONE_PRESET, createApiKey, type CreatedApiKey } from "../api/apiKeys";
 import { errorText } from "../api/errors";
-import { captureAppApkUrl, getCaptureAppVersion, type CaptureAppVersion } from "../api/captureApp";
+import { companionAppApkUrl, getCompanionAppVersion, type CompanionAppVersion } from "../api/companionApp";
 import { CreatedApiKeyNotice, QrImage } from "./CreatedApiKeyNotice";
 
-const DEFAULT_KEY_NAME = "Phone (Capture app)";
+const DEFAULT_KEY_NAME = "Phone (Companion app)";
 
 interface Props {
   /** Start folded away (the owner has already onboarded a phone); the person can still open it. */
@@ -16,9 +16,9 @@ type VersionState =
   | { state: "loading" }
   | { state: "none" }
   | { state: "error"; message: string }
-  | { state: "ready"; version: CaptureAppVersion };
+  | { state: "ready"; version: CompanionAppVersion };
 
-/** Walks the owner through onboarding a phone: install the Capture app, then pair it with a phone-preset key. */
+/** Walks the owner through onboarding a phone: install the Companion app, then pair it with a phone-preset key. */
 export function SetUpPhone({ collapsed = false }: Props) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = toggled ?? !collapsed;
@@ -30,9 +30,9 @@ export function SetUpPhone({ collapsed = false }: Props) {
 
   useEffect(() => {
     let live = true;
-    getCaptureAppVersion().then(
+    getCompanionAppVersion().then(
       (v) => live && setVersion(v ? { state: "ready", version: v } : { state: "none" }),
-      (err) => live && setVersion({ state: "error", message: `Could not check for the Capture app: ${errorText(err, "unknown error")}` }),
+      (err) => live && setVersion({ state: "error", message: `Could not check for the Companion app: ${errorText(err, "unknown error")}` }),
     );
     return () => {
       live = false;
@@ -69,7 +69,7 @@ export function SetUpPhone({ collapsed = false }: Props) {
       {open && (
         <div id="set-up-phone-body">
           <h4>1. Install the app</h4>
-          {version.state === "loading" && <p className="muted">Checking for the Capture app…</p>}
+          {version.state === "loading" && <p className="muted">Checking for the Companion app…</p>}
           {version.state === "error" && <p className="error-text" role="alert">{version.message}</p>}
           {version.state === "none" && (
             <p className="muted">This Instance has no bundled app (it runs from source, not from an image), so there is nothing to install from here.</p>
@@ -77,9 +77,9 @@ export function SetUpPhone({ collapsed = false }: Props) {
           {version.state === "ready" && (
             <>
               <p>
-                Scan this with the phone to download the Capture app, version {version.version.version_name}.
+                Scan this with the phone to download the Companion app, version {version.version.version_name}.
               </p>
-              <QrImage className="api-key-qr" payload={captureAppApkUrl()} alt="Capture app download QR code" />
+              <QrImage className="api-key-qr" payload={companionAppApkUrl()} alt="Companion app download QR code" />
               <p className="muted">
                 The phone's browser will warn about the self-signed certificate; continue past it. Android will also
                 ask you to allow installs from the browser.

@@ -143,7 +143,7 @@ function CreateApiKeyForm({ grantable, onCreated }: { grantable: string[]; onCre
         className="button-secondary"
         onClick={() => setChosen(PHONE_PRESET.filter((p) => grantable.includes(p)))}
       >
-        Phone (Capture app)
+        Phone (Companion app)
       </button>
       <fieldset>
         <legend>Permissions (only those your Role grants)</legend>
