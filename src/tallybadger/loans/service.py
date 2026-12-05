@@ -36,7 +36,7 @@ from tallybadger.loans.calc import (
     unposted_interest,
 )
 from tallybadger.loans.models import (
-    ActualRowOut, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationCreate,
+    ActualRowOut, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPayoutIn, LoanPreviewOut, LoanReconciliationCreate,
     LoanReconciliationOut, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
 )
 
@@ -53,6 +53,14 @@ class LoanOpeningDifferenceError(LedgerValidationError):
         self.account_balance = account_balance
         self.opening_balance = opening_balance
         self.difference = opening_balance - account_balance
+
+
+class LoanPayoutBalanceError(LedgerValidationError):
+    """Closing a Loan to zero at its payout would leave a balance and no account absorbs it (#388)."""
+
+    def __init__(self, message: str, *, remaining_balance: Decimal) -> None:
+        super().__init__(message)
+        self.remaining_balance = remaining_balance
 
 
 def _status_sql(today_param: str = "%(today)s") -> str:
@@ -526,8 +534,9 @@ class LoanService(ActsAs):
     def remove_reconciliation(self, loan_id: int, reconciliation_id: int) -> None:
         """Remove the Loan's latest reconciliation and its adjustment, unfreezing its period.
 
-        Never the opening one. Charges after its date are recomputed without the adjustment;
-        the charge dated on it stays, as an on-demand one would.
+        Never the opening one, nor a paid-out Loan's closing one (#388). Charges after its date
+        are recomputed without the adjustment; the charge dated on it stays, as an on-demand one
+        would.
         """
         with self._transaction() as tx:
             tx._lock(loan_id)
@@ -549,6 +558,13 @@ class LoanService(ActsAs):
                         raise LedgerConflictError(
                             f'the opening Loan reconciliation of Loan "{loan["name"]}" can\'t be removed'
                         )
+                    if loan["payout_date"] is not None and target["reconciled_on"] == loan["payout_date"]:
+                        # Pay out has no undo yet: removing its closing reconciliation would leave a
+                        # paid-out Loan unfrozen with its charges and penalty in place (#388).
+                        raise LedgerConflictError(
+                            f'Loan "{loan["name"]}" was paid out on {loan["payout_date"]}: its closing '
+                            "Loan reconciliation can't be removed"
+                        )
                     if target is not rows[-1]:
                         raise LedgerConflictError(
                             f'only the latest Loan reconciliation of Loan "{loan["name"]}" '
@@ -558,6 +574,79 @@ class LoanService(ActsAs):
                     if target["adjustment_entry_id"] is not None:
                         cur.execute("DELETE FROM journal_entries WHERE id = %s", (target["adjustment_entry_id"],))
             tx.recompute_charges(loan_id, after=target["reconciled_on"])
+
+    # --- Pay out (#388) -------------------------------------------------------------------------
+
+    def payout(self, loan_id: int, payload: LoanPayoutIn) -> LoanOut:
+        """End the Loan on ``payout_date``: charge interest to it, post the penalty, close to zero.
+
+        In one transaction under the Loan's lock: the Interest charges due up to the payout date
+        (with one dated on it), then the Loan-owned ``prepayment_penalty`` entry (Dr the penalty
+        account, Cr the liability), then the Loan records its payout date and a closing Loan
+        reconciliation to zero. If the account still owes (or is overpaid) after the penalty, the
+        request must name ``adjustment_account_id``, else ``LoanPayoutBalanceError`` with the
+        remaining balance and nothing is written: usually the payout payment isn't posted yet.
+        """
+        day = payload.payout_date
+        with self._transaction() as tx:
+            tx._lock(loan_id)
+            loan = tx._charge_basis(loan_id)
+            name = loan["name"]
+            if loan["payout_date"] is not None:
+                raise LedgerConflictError(f'Loan "{name}" was already paid out on {loan["payout_date"]}')
+            if day > loan["maturity_date"]:
+                raise LedgerValidationError(
+                    f'Loan "{name}" matures {loan["maturity_date"]}: it can\'t be paid out on {day}, after maturity'
+                )
+            if day > self._today():
+                raise LedgerValidationError(f'Loan "{name}" can\'t be paid out on {day}, after today')
+            if day <= loan["reconciled_on"]:
+                raise LedgerValidationError(
+                    f'Loan "{name}" is reconciled to {loan["reconciled_on"]}: it can only be paid out after then, '
+                    f"not on {day}"
+                )
+            with tx._connection_factory() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    if payload.penalty_account_id is not None:
+                        tx._check_penalty_account(cur, payload.penalty_account_id)
+                    if payload.adjustment_account_id is not None:
+                        tx._check_adjustment_account(cur, payload.adjustment_account_id, loan["liability_account_id"])
+            tx.recompute_charges(loan_id, after=day, through=day, charge_on_through=True)
+            if payload.penalty_amount is not None:
+                tx._ledger.create_loan_entry(JournalEntryWrite(
+                    entry_date=day,
+                    summary=f"Prepayment penalty: {name}"[:200],
+                    lines=[
+                        JournalLineIn(account_id=payload.penalty_account_id, amount=payload.penalty_amount),
+                        JournalLineIn(account_id=loan["liability_account_id"], amount=-payload.penalty_amount),
+                    ],
+                ), loan_id=loan_id, kind="prepayment_penalty")
+            with tx._connection_factory() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    remaining = tx._balance_owed(cur, loan["liability_account_id"], day)
+                    if remaining != 0 and payload.adjustment_account_id is None:
+                        raise LoanPayoutBalanceError(
+                            f'Loan "{name}": liability account "{loan["liability_account_name"]}" still owes '
+                            f"{remaining} at {day} after the Interest charges and penalty; post the payout "
+                            "payment first, or name an account to absorb it",
+                            remaining_balance=remaining,
+                        )
+                    # The Loan now ends on the payout date: lines after it are no longer the Loan's.
+                    cur.execute("UPDATE loans SET payout_date = %s WHERE id = %s", (day, loan_id))
+            tx.record_reconciliation(
+                loan_id, reconciled_on=day, lender_balance=Decimal("0"),
+                adjustment_account_id=payload.adjustment_account_id,
+            )
+        return self.get(loan_id)
+
+    def _check_penalty_account(self, cur, account_id: int) -> None:
+        account = self._account(cur, account_id)
+        if account["type"] != "expense":
+            raise LedgerValidationError(
+                f'penalty account "{account["name"]}" is a {account["type"]} account, not an expense account'
+            )
+        if not account["is_active"]:
+            raise LedgerValidationError(f'penalty account "{account["name"]}" is inactive')
 
     # --- Interest charges (#381) ---------------------------------------------------------------
 

@@ -153,6 +153,25 @@ class LoanReconciliationCreate(BaseModel):
     """Absorbs any difference; omitted, the Loan's interest expense account."""
 
 
+class LoanPayoutIn(BaseModel):
+    """``POST /loans/{id}/payout`` (#388): end the Loan early, on or before maturity."""
+
+    payout_date: date
+    penalty_amount: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=18, decimal_places=2)
+    """A prepayment penalty the lender charged, posted as its own Loan-owned entry on the payout date."""
+    penalty_account_id: int | None = Field(default=None, gt=0)
+    """The expense account the penalty is charged to; required with ``penalty_amount``."""
+    adjustment_account_id: int | None = Field(default=None, gt=0)
+    """Absorbs whatever is still owed (or overpaid) when the Loan closes to zero; without it a
+    non-zero remaining balance refuses the payout."""
+
+    @model_validator(mode="after")
+    def _penalty_has_an_account(self) -> LoanPayoutIn:
+        if (self.penalty_amount is None) != (self.penalty_account_id is None):
+            raise ValueError("a prepayment penalty needs both its amount and its expense account")
+        return self
+
+
 class LoanReconciliationOut(Audited):
     id: int
     reconciled_on: date
