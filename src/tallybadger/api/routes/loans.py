@@ -1,4 +1,4 @@
-"""Loans API (#380): preview, create, list and read Loans; the schedule view and its CSV (#384)."""
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from tallybadger.ledger.service import (
     LedgerValidationError,
 )
 from tallybadger.loans.models import (
-    LoanCreate, LoanListOut, LoanOut, LoanPreviewOut, LoanScheduleOut, LoanStatus, LoanTermsIn,
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384)."""
 )
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
 
@@ -58,24 +58,7 @@ def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> 
         return service.get(loan_id)
 
 
-@router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)
-def get_loan_schedule(
-    loan_id: int,
-    format: Literal["json", "csv"] = "json",
-    service: LoanService = Depends(get_loan_service),
-):
-    """Actual rows to today, unposted interest, projected rows, interest by year, balance at maturity."""
-    with _http_errors():
-        view = service.schedule(loan_id)
-        if format == "json":
-            return view
-        loan = service.get(loan_id)
-    filename = loan_schedule_filename(loan.name, view.as_of)
-    return Response(
-        content=loan_schedule_csv_bytes(view, maturity_date=loan.maturity_date),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": _attachment_content_disposition(filename)},
-    )
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384)."""
 
 
 @contextmanager

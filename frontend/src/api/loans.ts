@@ -211,3 +211,8 @@ export async function getLoanSchedule(id: number): Promise<LoanSchedule> {
 export function loanScheduleCsvUrl(id: number): string {
   return `${getApiBase()}/loans/${id}/schedule?format=csv`;
 }
+
+/** Post the Loan's Interest charges up to `asOf` (not after today), with a partial one on it (#382). */
+export async function postInterestToDate(id: number, asOf: string): Promise<Loan> {
+  return json(await send(`/${id}/interest-charges`, { as_of: asOf }));
+}
