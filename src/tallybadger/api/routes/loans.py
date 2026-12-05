@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.responses import Response
 
 from tallybadger.api.loan_schedule_export import loan_schedule_csv_bytes, loan_schedule_filename
-
 from tallybadger.api.routes.ledger import _attachment_content_disposition, get_ledger_service
 from tallybadger.auth.access import needs
 from tallybadger.ledger.service import (
@@ -20,7 +19,14 @@ from tallybadger.ledger.service import (
     LedgerValidationError,
 )
 from tallybadger.loans.models import (
-"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384)."""
+    InterestChargesIn,
+    LoanCreate,
+    LoanListOut,
+    LoanOut,
+    LoanPreviewOut,
+    LoanScheduleOut,
+    LoanStatus,
+    LoanTermsIn,
 )
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
 
@@ -58,7 +64,33 @@ def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> 
         return service.get(loan_id)
 
 
-"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384)."""
+@router.post("/loans/{loan_id}/interest-charges", dependencies=needs("loans:manage"), response_model=LoanOut)
+def post_interest_charges(
+    loan_id: int, payload: InterestChargesIn, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    """Post the Loan's Interest charges up to ``as_of`` on demand (#382)."""
+    with _http_errors():
+        return service.post_interest_to(loan_id, payload.as_of)
+
+
+@router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)
+def get_loan_schedule(
+    loan_id: int,
+    format: Literal["json", "csv"] = "json",
+    service: LoanService = Depends(get_loan_service),
+):
+    """Actual rows to today, unposted interest, projected rows, interest by year, balance at maturity."""
+    with _http_errors():
+        view = service.schedule(loan_id)
+        if format == "json":
+            return view
+        loan = service.get(loan_id)
+    filename = loan_schedule_filename(loan.name, view.as_of)
+    return Response(
+        content=loan_schedule_csv_bytes(view, maturity_date=loan.maturity_date),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": _attachment_content_disposition(filename)},
+    )
 
 
 @contextmanager
