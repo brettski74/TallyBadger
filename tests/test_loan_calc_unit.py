@@ -16,6 +16,7 @@ import pytest
 from tallybadger.loans.calc import (
     LoanTerms,
     daily_rate,
+    interest_charges,
     payments_per_year,
     periodic_rate,
     project_schedule,
@@ -248,3 +249,122 @@ def test_projection_from_a_date_mid_life_starts_from_that_balance() -> None:
         (date(2026, 6, 15), Decimal("490.96"), Decimal("99263.02")),
     ]
     assert projection.balance_at_maturity == Decimal("99263.02")
+
+
+# --- Interest charges from actual activity (#381) ------------------------------------------
+#
+# Activity is the change to the balance owed on a date (payments negative). Expected daily-basis
+# figures are worked by hand from the spec's formula: the daily equivalent of 6% compounded
+# semi-annually is 1.03^(2/365) - 1, so a balance held for n days earns balance x (1.03^(2n/365) - 1).
+
+
+def _elm_terms(**overrides) -> LoanTerms:
+    return _terms(
+        start_date=date(2026, 1, 15), first_payment_date=date(2026, 2, 15), maturity_date=date(2031, 1, 15),
+        **overrides,
+    )
+
+
+SIX = [(date(2026, 1, 15), Decimal("6"))]
+
+
+def _on_time_payments(terms: LoanTerms, until: date, amount: str = "639.81") -> list[tuple[date, Decimal]]:
+    return [(d, -Decimal(amount)) for d in scheduled_payment_dates(terms, after=terms.start_date, until=until)]
+
+
+def test_an_on_time_history_reproduces_the_lenders_schedule_interest_to_the_cent() -> None:
+    terms = _elm_terms()
+    charges = interest_charges(
+        terms, since=date(2026, 1, 15), balance=Decimal("100000.00"),
+        activity=_on_time_payments(terms, date(2031, 1, 15)), rates=SIX, until=date(2031, 1, 15),
+    )
+    assert len(charges) == 60
+    assert [(c.date, c.amount) for c in charges[:3]] == [
+        (date(2026, 2, 15), Decimal("493.86")),
+        (date(2026, 3, 15), Decimal("493.14")),
+        (date(2026, 4, 15), Decimal("492.42")),
+    ]
+    assert [(c.date, c.amount) for c in charges[-2:]] == [
+        (date(2030, 12, 15), Decimal("445.59")),
+        (date(2031, 1, 15), Decimal("444.63")),
+    ]
+
+
+def test_charges_stop_at_until_and_are_worked_out_before_activity_on_their_own_date() -> None:
+    terms = _elm_terms()
+    charges = interest_charges(
+        terms, since=date(2026, 1, 15), balance=Decimal("100000.00"),
+        activity=[(date(2026, 2, 15), Decimal("-50000.00"))], rates=SIX, until=date(2026, 3, 14),
+    )
+    # The payment on February 15th doesn't reduce February 15th's charge.
+    assert [(c.date, c.amount) for c in charges] == [(date(2026, 2, 15), Decimal("493.86"))]
+
+
+def _march_and_april(activity: list[tuple[date, Decimal]]) -> list[tuple[date, Decimal]]:
+    """Charges to April 15th after an on-time February payment and the given March activity."""
+    terms = _elm_terms()
+    charges = interest_charges(
+        terms, since=date(2026, 1, 15), balance=Decimal("100000.00"),
+        activity=[(date(2026, 2, 15), Decimal("-639.81")), *activity], rates=SIX, until=date(2026, 4, 15),
+    )
+    return [(c.date, c.amount) for c in charges[1:]]
+
+
+def test_a_late_payment_charges_the_next_period_daily_over_each_balance() -> None:
+    # March's payment arrives on the 20th: March 15th's charge is still a whole quiet period;
+    # April's runs 5 days at 100347.19 and 26 days at 99707.38.
+    assert _march_and_april([(date(2026, 3, 20), Decimal("-639.81"))]) == [
+        (date(2026, 3, 15), Decimal("493.14")),
+        (date(2026, 4, 15), Decimal("502.06")),
+    ]
+
+
+def test_a_double_up_partway_through_a_period_falls_back_to_the_daily_basis() -> None:
+    # An extra payment on March 1st: 14 days at 99854.05, then 14 days at 99214.24.
+    charges = _march_and_april([(date(2026, 3, 1), Decimal("-639.81")), (date(2026, 3, 15), Decimal("-639.81"))])
+    assert charges[0] == (date(2026, 3, 15), Decimal("451.90"))
+
+
+def test_a_lump_sum_partway_through_a_period_falls_back_to_the_daily_basis() -> None:
+    charges = _march_and_april([(date(2026, 3, 1), Decimal("-10000.00")), (date(2026, 3, 15), Decimal("-639.81"))])
+    assert charges[0] == (date(2026, 3, 15), Decimal("430.66"))
+
+
+def test_a_missed_payment_leaves_a_quiet_period_charged_at_the_periodic_rate_on_the_higher_balance() -> None:
+    assert _march_and_april([]) == [
+        (date(2026, 3, 15), Decimal("493.14")),
+        (date(2026, 4, 15), Decimal("495.58")),
+    ]
+
+
+def test_the_interest_adjustment_period_is_one_charge_dated_the_interest_adjustment_date() -> None:
+    terms = _terms(
+        start_date=date(2026, 1, 10), interest_adjustment_date=date(2026, 2, 1),
+        interest_adjustment_mode="separate", first_payment_date=date(2026, 3, 1),
+    )
+    charges = interest_charges(
+        terms, since=date(2026, 1, 10), balance=Decimal("100000.00"),
+        activity=[(date(2026, 2, 1), Decimal("-356.96"))], rates=[(date(2026, 1, 10), Decimal("6"))],
+        until=date(2026, 3, 1),
+    )
+    # 22 days from the advance on the daily basis; then the regular cycle at the periodic rate.
+    assert [(c.date, c.amount) for c in charges] == [
+        (date(2026, 2, 1), Decimal("356.96")),
+        (date(2026, 3, 1), Decimal("493.86")),
+    ]
+
+
+def test_an_extra_charge_date_splits_the_period_and_the_next_charge_covers_only_the_days_after_it() -> None:
+    terms = _elm_terms()
+    charges = interest_charges(
+        terms, since=date(2026, 1, 15), balance=Decimal("100000.00"), rates=SIX,
+        activity=[(date(2026, 2, 15), Decimal("-639.81"))], until=date(2026, 3, 15),
+        extra_dates=[date(2026, 3, 1)],
+    )
+    # 14 days on 99854.05 to March 1st; then 14 days on that plus March 1st's charge.
+    first = Decimal("226.68")
+    assert [(c.date, c.amount) for c in charges] == [
+        (date(2026, 2, 15), Decimal("493.86")),
+        (date(2026, 3, 1), first),
+        (date(2026, 3, 15), Decimal("227.19")),
+    ]

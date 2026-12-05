@@ -12,7 +12,7 @@ any other interval (a partial first period, the interest adjustment period) is c
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -269,3 +269,108 @@ def project_schedule(
         rows.append(ScheduleRow(due, "payment", to_cents(paid), interest, to_cents(principal), to_cents(balance)))
         since = due
     return Projection(rows=rows, balance_at_maturity=to_cents(balance))
+
+
+# --- Interest charges from actual activity (#381) ------------------------------------------
+
+
+@dataclass(frozen=True)
+class InterestCharge:
+    date: date
+    amount: Decimal
+
+
+def _rate_on(rates: Sequence[tuple[date, Decimal]], day: date) -> Decimal:
+    """The nominal annual rate in effect on ``day``: the latest change effective on or before it."""
+    current = None
+    for effective, rate in rates:
+        if effective > day:
+            break
+        current = rate
+    if current is None:
+        raise ValueError(f"no rate in effect on {day}")
+    return Decimal(current)
+
+
+def charge_dates(terms: LoanTerms, *, after: date, until: date, extra_dates: Iterable[date] = ()) -> list[date]:
+    """The dates Interest charges fall on, strictly after ``after`` and on or before ``until``.
+
+    The interest adjustment date, every scheduled payment date, and any ``extra_dates`` (an
+    on-demand charge's date, say).
+    """
+    dates = set(scheduled_payment_dates(terms, after=after, until=until))
+    iad = terms.interest_adjustment_date
+    if iad is not None and after < iad <= until:
+        dates.add(iad)
+    dates.update(d for d in extra_dates if after < d <= until)
+    return sorted(dates)
+
+
+def interest_charge(
+    terms: LoanTerms,
+    *,
+    since: date,
+    on: date,
+    balance: Decimal,
+    activity: Sequence[tuple[date, Decimal]],
+    rates: Sequence[tuple[date, Decimal]],
+) -> Decimal:
+    """The Interest charge dated ``on`` for the interval from ``since``, rounded to the cent half up.
+
+    ``balance`` is owed at the end of ``since``; ``activity`` (date, change to the balance owed)
+    strictly inside the interval moves it. Activity on ``on`` itself doesn't count. Exactly one
+    scheduled period with no activity or rate change strictly inside it is charged at the
+    periodic rate; anything else is the sum over each run of days at one balance and rate of
+    ``balance x ((1 + daily)^days - 1)``. A balance at or below zero earns nothing.
+    """
+    if on <= since:
+        return Decimal("0.00")
+    inside = sorted((d, Decimal(a)) for d, a in activity if since < d < on)
+    rate_breaks = [d for d, _ in rates if since < d < on]
+    with localcontext() as ctx:
+        ctx.prec = _PRECISION
+        if (
+            not inside and not rate_breaks and on >= terms.first_payment_date
+            and _is_scheduled(terms, on) and period_start(terms, on) == since
+        ):
+            if balance <= 0:
+                return Decimal("0.00")
+            rate = periodic_rate(_rate_on(rates, since), terms.compounding, terms.payment_frequency)
+            return to_cents(balance * rate)
+        breaks = sorted({since, on, *(d for d, _ in inside), *rate_breaks})
+        total = Decimal(0)
+        running = Decimal(balance)
+        for start, end in zip(breaks, breaks[1:]):
+            running += sum((a for d, a in inside if d == start), Decimal(0))
+            if running > 0:
+                total += interest_over_days(running, _rate_on(rates, start), terms.compounding, (end - start).days)
+        return to_cents(total)
+
+
+def interest_charges(
+    terms: LoanTerms,
+    *,
+    since: date,
+    balance: Decimal,
+    until: date,
+    rates: Sequence[tuple[date, Decimal]],
+    activity: Sequence[tuple[date, Decimal]] = (),
+    extra_dates: Iterable[date] = (),
+) -> list[InterestCharge]:
+    """Every Interest charge due after ``since`` up to ``until``, each compounding into the next.
+
+    ``since`` is the previous charge's date (or the start date or latest Loan reconciliation),
+    ``balance`` what is owed at the end of it, ``activity`` the account's other dated changes to
+    the balance owed after it (payments negative), ``rates`` the (effective date, nominal annual
+    rate) changes in date order. Charges of zero are left out.
+    """
+    charges: list[InterestCharge] = []
+    balance = Decimal(balance)
+    previous = since
+    for on in charge_dates(terms, after=since, until=until, extra_dates=extra_dates):
+        amount = interest_charge(terms, since=previous, on=on, balance=balance, activity=activity, rates=rates)
+        balance += sum((Decimal(a) for d, a in activity if previous < d <= on), Decimal(0)) + amount
+        if amount != 0:
+            charges.append(InterestCharge(on, amount))
+        previous = on
+    return charges
