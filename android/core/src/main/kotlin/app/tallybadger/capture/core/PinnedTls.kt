@@ -9,12 +9,13 @@ import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-/** The server presented a certificate other than the one the phone paired with. */
+/** The server presented a public key other than the one the phone paired with. */
 class PinMismatchException(val presented: String) :
-    CertificateException("Server certificate $presented is not the pinned certificate")
+    CertificateException("Server certificate $presented is not the pinned public key")
 
 /**
- * Trusts exactly one certificate: the leaf whose SHA-256 fingerprint was paired. Neither the system CA store
+ * Trusts exactly one public key: the leaf whose SubjectPublicKeyInfo SHA-256 was paired, so a renewal that
+ * keeps the key is accepted and a new key is not. Neither the system CA store
  * nor the rest of the chain matters, so a CA-signed certificate is no more trusted than a self-signed one.
  */
 class PinnedTrustManager(pinnedSha256: String) : X509TrustManager {
@@ -33,14 +34,14 @@ class PinnedTrustManager(pinnedSha256: String) : X509TrustManager {
 
     companion object {
         fun fingerprint(cert: X509Certificate): String =
-            MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+            MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded).joinToString("") { "%02x".format(it) }
     }
 }
 
 object PinnedHttp {
     /**
-     * An HTTP client that only talks to a server presenting the pinned leaf certificate. Host names are not
-     * checked: a self-signed certificate is identified by its fingerprint, not by the name it was issued for.
+     * An HTTP client that only talks to a server presenting the pinned public key. Host names are not
+     * checked: a self-signed certificate is identified by its key hash, not by the name it was issued for.
      */
     fun client(pinnedSha256: String): OkHttpClient {
         val trust = PinnedTrustManager(pinnedSha256)

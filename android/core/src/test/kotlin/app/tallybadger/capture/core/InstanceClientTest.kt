@@ -39,7 +39,7 @@ class InstanceClientTest {
     fun `parses the pairing QR payload`() {
         val hex = "ab".repeat(32)
         val colons = hex.uppercase().chunked(2).joinToString(":")
-        val pairing = Pairing.parse("""{"v":1,"url":"https://tally.lan:8443/","key":"tbk_a.b","sha256":"$colons"}""")
+        val pairing = Pairing.parse("""{"v":2,"url":"https://tally.lan:8443/","key":"tbk_a.b","sha256":"$colons"}""")
         assertEquals("https://tally.lan:8443", pairing.url)
         assertEquals("tbk_a.b", pairing.key)
         assertEquals(hex, pairing.sha256)
@@ -48,9 +48,10 @@ class InstanceClientTest {
     @Test
     fun `rejects pairing payloads that are not ours`() {
         val hex = "ab".repeat(32)
-        for (bad in listOf("not json", """{"v":2,"url":"https://x","key":"k","sha256":"$hex"}""",
-            """{"v":1,"url":"http://x","key":"k","sha256":"$hex"}""", """{"v":1,"url":"https://x","key":"k"}""",
-            """{"v":1,"url":"https://x","key":"k","sha256":"abcd"}""")) {
+        for (bad in listOf("not json", """{"v":1,"url":"https://x","key":"k","sha256":"$hex"}""",
+            """{"v":3,"url":"https://x","key":"k","sha256":"$hex"}""",
+            """{"v":2,"url":"http://x","key":"k","sha256":"$hex"}""", """{"v":2,"url":"https://x","key":"k"}""",
+            """{"v":2,"url":"https://x","key":"k","sha256":"abcd"}""")) {
             assertTrue(runCatching { Pairing.parse(bad) }.exceptionOrNull() is InvalidPairingException, bad)
         }
     }
@@ -58,7 +59,7 @@ class InstanceClientTest {
     // --- certificate pinning ---------------------------------------------------------------
 
     @Test
-    fun `accepts a self-signed certificate that matches the pinned fingerprint`() {
+    fun `accepts a self-signed certificate that matches the pinned public key`() {
         TestInstance().use { instance ->
             instance.server.enqueue(json("""{"status":"ok","instance_name":"Home","instance_kind":"prod","release":"r1"}"""))
             val result = InstanceClient(instance.pairing()).health()
@@ -68,12 +69,39 @@ class InstanceClientTest {
     }
 
     @Test
-    fun `rejects a certificate that does not match the pinned fingerprint`() {
+    fun `rejects a certificate whose key does not match the pinned public key`() {
         TestInstance().use { instance ->
             val otherFingerprint = TestInstance.fingerprintOf(TestInstance.selfSigned())
             val result = InstanceClient(instance.pairing(pinned = otherFingerprint)).health()
             assertEquals(ApiResult.Failure(ApiError.CertificateChanged), result)
             assertEquals(0, instance.server.requestCount)
+        }
+    }
+
+    @Test
+    fun `a pairing code with an unsupported version says so`() {
+        val hex = "ab".repeat(32)
+        val e = runCatching { Pairing.parse("""{"v":1,"url":"https://x","key":"k","sha256":"$hex"}""") }.exceptionOrNull()
+        assertTrue(e is InvalidPairingException && e.message!!.contains("version 1"), e.toString())
+    }
+
+    @Test
+    fun `a renewed certificate with the same key is accepted`() {
+        val original = TestInstance.selfSigned()
+        val renewed = HeldCertificate.Builder().keyPair(original.keyPair).commonName("renewed.lan").build()
+        assertTrue(original.certificate.encoded.toList() != renewed.certificate.encoded.toList())
+        TestInstance(renewed).use { instance ->
+            instance.server.enqueue(json("""{"status":"ok","instance_name":"Home","instance_kind":"prod","release":"r1"}"""))
+            val result = InstanceClient(instance.pairing(pinned = TestInstance.fingerprintOf(original))).health()
+            assertIs<ApiResult.Success<InstanceInfo>>(result)
+        }
+    }
+
+    @Test
+    fun `a certificate with a different key is reported as certificate changed`() {
+        TestInstance().use { instance ->
+            val result = InstanceClient(instance.pairing(pinned = TestInstance.fingerprintOf(TestInstance.selfSigned()))).health()
+            assertEquals(ApiResult.Failure(ApiError.CertificateChanged), result)
         }
     }
 
@@ -88,10 +116,10 @@ class InstanceClientTest {
         try {
             server.enqueue(json("""{"status":"ok","instance_name":"Home","instance_kind":"uat","release":"r1"}"""))
             val url = server.url("/").toString().trimEnd('/')
-            val wrongPin = TestInstance.fingerprintOf(root)
-            val rejected = InstanceClient(Pairing(1, url, "k", wrongPin)).health()
+            val wrongPin = TestInstance.fingerprintOf(root) // valid CA, but not the leaf key
+            val rejected = InstanceClient(Pairing(2, url, "k", wrongPin)).health()
             assertEquals(ApiResult.Failure(ApiError.CertificateChanged), rejected)
-            val accepted = InstanceClient(Pairing(1, url, "k", TestInstance.fingerprintOf(leaf))).health()
+            val accepted = InstanceClient(Pairing(2, url, "k", TestInstance.fingerprintOf(leaf))).health()
             assertIs<ApiResult.Success<InstanceInfo>>(accepted)
             assertEquals(InstanceKind.UAT, accepted.value.kind)
         } finally {

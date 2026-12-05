@@ -18,7 +18,7 @@ export type ApiKey = {
 export type CreatedApiKey = ApiKey & {
   secret: string;
   /** Lowercase hex SHA-256 of the certificate the Instance serves; null when it serves none (proxy, dev). */
-  certificate_sha256: string | null;
+  public_key_sha256: string | null;
 };
 
 /** What a phone needs and no more: upload Captures and read the pickers' Accounts and Parties. */

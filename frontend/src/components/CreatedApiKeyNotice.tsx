@@ -5,13 +5,13 @@ import QRCode from "qrcode";
 import { getApiBase } from "../api/baseUrl";
 import type { CreatedApiKey } from "../api/apiKeys";
 
-/** Pairing payload the Capture app scans: Instance URL, the key's secret and the certificate it pins. */
+/** Pairing payload the Capture app scans: Instance URL, the key's secret and the public key it pins (SPKI SHA-256). */
 function pairingPayload(key: CreatedApiKey): string {
   return JSON.stringify({
-    v: 1,
+    v: 2,
     url: getApiBase() || window.location.origin,
     key: key.secret,
-    sha256: key.certificate_sha256,
+    sha256: key.public_key_sha256,
   });
 }
 
@@ -43,7 +43,7 @@ export function CreatedApiKeyNotice({ created, onDone }: { created: CreatedApiKe
       </p>
       <code>{created.secret}</code>
       {created.permissions.includes("captures:create") && (
-        created.certificate_sha256 ? (
+        created.public_key_sha256 ? (
           <>
             <p>Scan this with the Capture app to pair the phone. It carries the secret, so don't share a screenshot.</p>
             <QrImage className="api-key-qr" payload={pairingPayload(created)} alt="Pairing QR code" />
