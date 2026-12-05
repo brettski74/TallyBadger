@@ -48,9 +48,28 @@ class CaptureDetails(BaseModel):
         return value.strip()
 
 
+ReviewCode = Literal[
+    "unknown_party", "inactive_party", "inactive_account", "invalid_cash_account",
+    "possible_duplicate", "not_permitted", "post_failed",
+]
+
+
+class DuplicateMatch(BaseModel):
+    """An existing journal entry (and its open payable obligation, if any) a Capture may duplicate."""
+
+    journal_entry_id: int
+    obligation_id: int | None = None
+    entry_date: date
+    amount: Decimal
+    summary: str
+
+
 class ReviewReason(BaseModel):
-    code: str
+    """Why a Capture waits in Capture review (#365); ``matches`` is set for ``possible_duplicate``."""
+
+    code: ReviewCode
     message: str
+    matches: list[DuplicateMatch] = []
 
 
 class CaptureOut(Audited):

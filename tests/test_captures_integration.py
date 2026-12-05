@@ -19,7 +19,10 @@ from tallybadger.audit import Actor
 from tallybadger.auth.access import request_actor
 from tallybadger.auth.permissions import ALL_PERMISSIONS
 from tallybadger.auth.service import AuthService, SignedInUser
-from tallybadger.ledger.models import AccountCreate, LedgerSettingsUpdate, PartyCreate, PartyUpdate
+from tallybadger.ledger.models import (
+    AccountCreate, AccountUpdate, JournalEntryWrite, JournalLineIn, LedgerSettingsUpdate, PartyCreate,
+    PartyUpdate,
+)
 from tallybadger.ledger.service import LedgerService
 from tallybadger.main import app
 from conftest import KEY_TESTER
@@ -31,7 +34,7 @@ PHONE = ["captures:create", "accounts:read", "parties:read"]
 FULL_ROLE = [
     "captures:create", "captures:read", "accounts:read", "parties:read",
     "journal-entries:read", "accrual-plans:read", "obligations:read", "attachments:read",
-    "ledger-settings:read",
+    "ledger-settings:read", "accrual-plans:create", "attachments:create",
 ]
 
 
@@ -172,15 +175,6 @@ def test_cash_capture_settles_from_the_chosen_cash_account(client_with_api_key, 
     assert rows[0]["entry_date"] == "2026-05-30"
 
 
-def test_cash_capture_needs_a_valid_cash_account(client_with_api_key, chart) -> None:
-    c = phone(client_with_api_key)
-    missing = upload(c, details(chart, payment_kind="cash"))
-    assert missing.status_code == 422 and "cash account" in missing.json()["detail"]
-    wrong = upload(c, details(chart, payment_kind="cash", cash_account_id=chart["expense"]))
-    assert wrong.status_code == 422 and "Utilities" in wrong.json()["detail"]
-    assert plans_of(c) == []
-
-
 def test_repeating_a_client_id_returns_the_same_capture_and_no_second_bill(client_with_api_key, chart) -> None:
     c = phone(client_with_api_key)
     body = details(chart)
@@ -233,8 +227,6 @@ def test_non_pdf_and_oversized_uploads_are_rejected(client_with_api_key, chart, 
 def test_invalid_details_are_rejected_without_storing_anything(client_with_api_key, chart, integration_db_url) -> None:
     c = phone(client_with_api_key)
     cases = [
-        details(chart, party_id=None, party_name="Brand New Contractor"),
-        details(chart, party_id=99999),
         details(chart, expense_account_id=99999),
         details(chart, amount="0"),
         details(chart, payment_kind="barter"),
@@ -245,12 +237,6 @@ def test_invalid_details_are_rejected_without_storing_anything(client_with_api_k
     assert c.post("/captures", files={"file": ("s.pdf", PDF, "application/pdf")}).status_code == 422
     with connect(integration_db_url) as conn:
         assert conn.execute("SELECT COUNT(*) FROM captures").fetchone()[0] == 0
-
-
-def test_inactive_party_is_rejected_with_its_name(client_with_api_key, chart, ledger) -> None:
-    ledger.update_party(chart["party"], PartyUpdate(is_active=False))
-    r = upload(phone(client_with_api_key), details(chart))
-    assert r.status_code == 422 and "Acme Plumbing" in r.json()["detail"]
 
 
 def test_status_lists_only_the_callers_own_uploads(client_with_api_key, chart, api_key_auth: AuthService, new_client) -> None:
@@ -341,3 +327,216 @@ def test_built_in_roles_grant_the_capture_permissions(api_key_auth: AuthService)
     assert captures <= roles["Administrator"] and captures <= roles["Bookkeeper"]
     assert roles["Viewer"] & captures == {"captures:read"}
     assert roles["System"] & captures == set()
+
+
+# --- Capture review rules (#365) ---
+
+
+def codes(capture: dict) -> list[str]:
+    return sorted(r["code"] for r in capture["review_reasons"])
+
+
+def assert_in_review(client: TestClient, response, *expected: str) -> dict:
+    """The upload answered 201 pending_review with exactly ``expected`` reasons, and posted nothing."""
+    assert response.status_code == 201, response.text
+    capture = response.json()
+    assert capture["status"] == "pending_review"
+    assert codes(capture) == sorted(expected)
+    assert all(r["message"] for r in capture["review_reasons"])
+    assert capture["has_document"] is True
+    assert capture["journal_entry_id"] is None
+    assert plans_of(client) == []
+    return capture
+
+
+def test_free_text_party_goes_to_review_and_creates_no_party(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    body = details(chart, party_id=None, party_name="Bob the Builder")
+    capture = assert_in_review(c, upload(c, body), "unknown_party")
+    assert capture["party_name"] == "Bob the Builder" and capture["party_id"] is None
+    assert [p["name"] for p in c.get("/parties").json()] == ["Acme Plumbing"]
+
+
+def test_party_id_that_does_not_exist_goes_to_review(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    assert_in_review(c, upload(c, details(chart, party_id=9999)), "unknown_party")
+
+
+def test_inactive_party_goes_to_review(client_with_api_key, chart, ledger) -> None:
+    ledger.update_party(chart["party"], PartyUpdate(is_active=False))
+    c = phone(client_with_api_key)
+    capture = assert_in_review(c, upload(c, details(chart)), "inactive_party")
+    assert "Acme Plumbing" in capture["review_reasons"][0]["message"]
+
+
+def test_inactive_expense_account_goes_to_review(client_with_api_key, chart, ledger) -> None:
+    ledger.update_account(chart["expense"], AccountUpdate(is_active=False))
+    c = phone(client_with_api_key)
+    capture = assert_in_review(c, upload(c, details(chart)), "inactive_account")
+    assert "Utilities" in capture["review_reasons"][0]["message"]
+
+
+def test_inactive_cash_account_goes_to_review(client_with_api_key, chart, ledger) -> None:
+    ledger.update_account(chart["cash"], AccountUpdate(is_active=False))
+    c = phone(client_with_api_key)
+    body = details(chart, payment_kind="cash", cash_account_id=chart["cash"])
+    assert_in_review(c, upload(c, body), "inactive_account")
+
+
+def test_cash_payment_with_missing_or_wrong_cash_account_goes_to_review(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    missing = assert_in_review(c, upload(c, details(chart, payment_kind="cash")), "invalid_cash_account")
+    assert "cash account" in missing["review_reasons"][0]["message"]
+    wrong = upload(c, details(chart, payment_kind="cash", cash_account_id=chart["expense"]))
+    assert_in_review(c, wrong, "invalid_cash_account")
+    absent = upload(c, details(chart, payment_kind="cash", cash_account_id=9999))
+    assert_in_review(c, absent, "invalid_cash_account")
+
+
+def test_unpaid_capture_ignores_a_stray_cash_account(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    r = upload(c, details(chart, payment_kind="unpaid", cash_account_id=chart["expense"]))
+    assert r.status_code == 201 and r.json()["status"] == "posted"
+
+
+def test_an_expense_account_that_is_not_an_expense_ends_in_review(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    assert_in_review(c, upload(c, details(chart, expense_account_id=chart["cash"])), "post_failed")
+
+
+def test_an_unknown_expense_account_is_rejected_and_stores_nothing(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    r = upload(c, details(chart, expense_account_id=9999))
+    assert r.status_code == 422 and "expense account 9999" in r.json()["detail"]
+    assert plans_of(c) == []
+
+
+def test_a_role_that_cannot_create_bills_sends_the_capture_to_review(client_with_api_key, chart) -> None:
+    role = [p for p in FULL_ROLE if p not in ("accrual-plans:create", "attachments:create")]
+    c = client_with_api_key(PHONE + READS, role)
+    assert_in_review(c, upload(c, details(chart)), "not_permitted")
+
+
+def test_a_role_that_cannot_attach_names_the_missing_permission(client_with_api_key, chart) -> None:
+    c = client_with_api_key(PHONE + READS, [p for p in FULL_ROLE if p != "attachments:create"])
+    capture = assert_in_review(c, upload(c, details(chart)), "not_permitted")
+    assert "attachments:create" in capture["review_reasons"][0]["message"]
+
+
+def test_the_keys_own_permissions_do_not_count_for_not_permitted(client_with_api_key, chart) -> None:
+    # The key lists only the phone preset, but its User's Role can create Bills: it still posts.
+    c = client_with_api_key(PHONE + READS, FULL_ROLE)
+    assert upload(c, details(chart)).json()["status"] == "posted"
+
+
+def test_several_reasons_are_all_listed(client_with_api_key, chart, ledger) -> None:
+    ledger.update_account(chart["expense"], AccountUpdate(is_active=False))
+    c = client_with_api_key(PHONE + READS, [p for p in FULL_ROLE if p != "accrual-plans:create"])
+    body = details(chart, party_id=None, party_name="Nobody", payment_kind="cash")
+    assert_in_review(c, upload(c, body), "unknown_party", "inactive_account", "invalid_cash_account", "not_permitted")
+
+
+def test_a_clean_capture_still_posts_automatically(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    r = upload(c, details(chart, payment_kind="cash", cash_account_id=chart["cash"]))
+    assert r.status_code == 201 and r.json()["status"] == "posted" and r.json()["review_reasons"] == []
+
+
+def test_repeating_a_pending_review_client_id_returns_its_status_and_reasons_unchanged(
+    client_with_api_key, chart, ledger,
+) -> None:
+    c = phone(client_with_api_key)
+    body = details(chart, party_id=None, party_name="Bob")
+    first = upload(c, body)
+    ledger.create_party(PartyCreate(name="Bob", role="vendor", is_active=True))
+    again = upload(c, body)
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json()["status"] == "pending_review"
+    assert again.json()["review_reasons"] == first.json()["review_reasons"]
+    statuses = c.get("/captures/status", params={"client_ids": body["client_id"]}).json()
+    assert statuses == [{
+        "client_id": body["client_id"], "status": "pending_review",
+        "review_reasons": first.json()["review_reasons"],
+    }]
+    assert plans_of(c) == []
+
+
+def post_prior_bill(c: TestClient, chart, **overrides) -> dict:
+    r = upload(c, details(chart, **overrides))
+    assert r.status_code == 201 and r.json()["status"] == "posted", r.text
+    return r.json()
+
+
+def test_same_amount_open_bill_within_14_days_is_a_possible_duplicate(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    prior = post_prior_bill(c, chart, bill_date="2026-05-30")
+    obligation = c.get(f"/obligations/{chart['party']}").json()[0]
+
+    second = upload(c, details(chart, bill_date="2026-06-13"))
+    assert second.status_code == 201 and second.json()["status"] == "pending_review"
+    assert codes(second.json()) == ["possible_duplicate"]
+    (match,) = second.json()["review_reasons"][0]["matches"]
+    assert match["journal_entry_id"] == prior["journal_entry_id"] == obligation["source_entry_id"]
+    assert match["obligation_id"] == obligation["id"]
+    assert match["entry_date"] == "2026-05-30" and Decimal(match["amount"]) == Decimal("125.50")
+    assert len(plans_of(c)) == 1
+
+
+def test_duplicate_window_is_14_days_either_side(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    post_prior_bill(c, chart, bill_date="2026-05-30")
+    assert upload(c, details(chart, bill_date="2026-06-14")).json()["status"] == "posted"  # 15 days after 05-30
+    # Now on file: 05-30 and 06-14. 05-16 is 14 days before 05-30 (inside) and 29 before 06-14.
+    inside = upload(c, details(chart, bill_date="2026-05-16")).json()
+    assert [m["entry_date"] for m in inside["review_reasons"][0]["matches"]] == ["2026-05-30"]
+    # 05-15 is 15 days before 05-30 and 30 before 06-14: outside both.
+    assert upload(c, details(chart, bill_date="2026-05-15")).json()["status"] == "posted"
+
+
+def test_a_different_amount_or_party_is_not_a_duplicate(client_with_api_key, chart, ledger) -> None:
+    c = phone(client_with_api_key)
+    post_prior_bill(c, chart)
+    assert upload(c, details(chart, amount="125.51")).json()["status"] == "posted"
+    other = ledger.create_party(PartyCreate(name="Other Co", role="vendor", is_active=True))
+    assert upload(c, details(chart, party_id=other.id)).json()["status"] == "posted"
+
+
+def test_a_journal_entry_line_of_the_same_absolute_amount_is_a_possible_duplicate(
+    client_with_api_key, chart, ledger,
+) -> None:
+    bank = ledger.create_account(AccountCreate(name="Bank", type="asset"))
+    entry = ledger.create_entry(JournalEntryWrite(
+        entry_date=date(2026, 5, 25), summary="Card payment Acme",
+        lines=[
+            JournalLineIn(account_id=chart["expense"], party_id=chart["party"], amount=Decimal("125.50")),
+            JournalLineIn(account_id=bank.id, amount=Decimal("-125.50")),
+        ],
+    ))
+    c = phone(client_with_api_key)
+    capture = upload(c, details(chart, bill_date="2026-05-30")).json()
+    assert capture["status"] == "pending_review" and codes(capture) == ["possible_duplicate"]
+    (match,) = capture["review_reasons"][0]["matches"]
+    assert match["journal_entry_id"] == entry.id and match["obligation_id"] is None
+    assert plans_of(c) == []
+
+
+def test_a_settled_bill_is_still_found_through_its_journal_entry(client_with_api_key, chart) -> None:
+    c = phone(client_with_api_key)
+    post_prior_bill(c, chart, payment_kind="cash", cash_account_id=chart["cash"])
+    assert codes(upload(c, details(chart)).json()) == ["possible_duplicate"]
+
+
+def test_an_unexpected_posting_error_ends_in_review_as_post_failed(
+    client_with_api_key, chart, integration_db_url,
+) -> None:
+    with connect(integration_db_url) as conn:
+        conn.execute("UPDATE ledger_settings SET accounts_payable_account_id = NULL")
+    c = phone(client_with_api_key)
+    r = upload(c, details(chart))
+    assert r.status_code == 201, r.text
+    assert r.json()["status"] == "pending_review" and codes(r.json()) == ["post_failed"]
+    assert r.json()["review_reasons"][0]["message"]
+    assert r.json()["has_document"] is True
+    again = upload(c, {**details(chart), "client_id": r.json()["client_id"]})
+    assert again.status_code == 200 and again.json()["id"] == r.json()["id"]
+    assert plans_of(c) == []

@@ -1,4 +1,4 @@
-"""Capture API (#364): phone uploads that post a Bill, and the phone's status lookup."""
+"""Capture API (#364, #365): phone uploads that post a Bill or wait for review, and the phone's status lookup."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from tallybadger.api.upload_limits import (
     reject_oversize_content_length,
 )
 from tallybadger.audit import Actor
-from tallybadger.auth.access import needs, request_actor
+from tallybadger.auth.access import authenticate, needs, request_actor
+from tallybadger.auth.service import SignedInUser
 from tallybadger.captures.models import CaptureDetails, CaptureOut, CaptureStatusOut
 from tallybadger.captures.service import CaptureOwnedByAnotherUserError, CaptureService
 from tallybadger.ledger.service import (
@@ -46,6 +47,7 @@ async def upload_capture(
     service: CaptureService = Depends(get_capture_service),
     ledger: LedgerService = Depends(get_ledger_service),
     actor: Actor = Depends(request_actor),
+    user: SignedInUser = Depends(authenticate),
 ) -> CaptureOut:
     try:
         max_bytes = ledger.get_ledger_settings().max_attachment_upload_bytes
@@ -69,7 +71,7 @@ async def upload_capture(
                 status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                 detail=f"capture document must be a PDF (file {getattr(upload, 'filename', None)!r})",
             )
-        capture, created = service.upload(details, document, actor)
+        capture, created = service.upload(details, document, actor, user.role_grants)
     except UploadTooLargeError as exc:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=exc.detail) from exc
     except LedgerNotFoundError as exc:
