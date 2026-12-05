@@ -24,6 +24,7 @@ Double-entry accounting for a **small set of rental properties**: journals, char
 | Tests | `pytest` with one shared `http_client` fixture (`TestClient`) in `tests/conftest.py` (health, ledger, import rules, …); reports under `test-results/` |
 | Container | `Dockerfile` + `docker-compose.yml` (`api` + `db`) |
 | Front end | React + TypeScript + Vite: chart of accounts, journal entries, accrual plans, settlements |
+| Capture app ([#114](https://github.com/brettski74/TallyBadger/issues/114)) | Android app that photographs Bills and uploads them as Captures; Instance auto-posts or queues them for Capture review — **see [Capture app](#capture-app-photograph-bills-from-a-phone) and [docs/capture-app.md](docs/capture-app.md)** |
 
 ---
 
@@ -318,6 +319,30 @@ files at startup, and refuses to start if only one of them is present.
 While an Instance uses the self-signed certificate, pass `--insecure` (or
 `--cacert <instance>/tls/cert.pem`) to the `curl` examples below.
 
+### Capture app (photograph Bills from a phone)
+
+The **Capture app** is an Android app that photographs a **Bill** away from home and uploads it to your Instance when the phone can reach it. The Instance posts the Bill itself when nothing is in doubt; anything doubtful waits in **Capture review** (the **Captures** tab) for a User to post, merge or discard. It handles Bills only, never Invoices. Troubleshooting is in [docs/capture-app.md](docs/capture-app.md); the design is in [ARCH.md](ARCH.md) and [ADR-0006](docs/adr/0006-phone-captures-are-staged.md).
+
+#### Set up a phone
+
+You need a User whose Role grants `captures:create` (Administrator and Bookkeeper do), and a Release image: the app is bundled into each Release, so a development build has nothing to install. The phone must be on the same LAN (or VPN) as the Instance.
+
+1. Open the **Captures** tab and expand **Set up phone**.
+2. **Install the app.** Scan the download QR with the phone's camera and open the link. The phone's browser warns about the Instance's self-signed certificate; that is expected, so continue past it. Android then asks you to allow installs from that browser (Chrome, say) for this one install; allow it, open the downloaded file and tap **Install**. Play Protect may ask to scan the app; see [docs/capture-app.md](docs/capture-app.md#installing-the-app).
+3. **Pair the phone.** Back in **Set up phone**, accept the suggested key name (or type your own, such as `Pixel`) and press **Pair phone**. This creates an API key with the phone's Permissions (`captures:create`, `accounts:read`, `parties:read`) for your own User and shows a pairing QR once. In the app, tap **Scan pairing code** and scan it. The QR carries the key's secret, so don't share a screenshot of it.
+
+The app stores the key in Android's secure key storage and **pins the Instance's certificate public key**: from then on it trusts only that key, so no CA needs installing on the phone and a self-signed certificate is fine. A certificate renewal that keeps the same key (Let's Encrypt with `--reuse-key`, or your own CA re-issuing for the same key) keeps working. `tbad install-cert --self-signed`, or any new key, means the phone must be paired again (see [docs/capture-app.md](docs/capture-app.md#certificate-changed)). The app shows which Instance it is paired with, with its name and Prod or UAT kind, so you don't send real Bills to UAT.
+
+The app lists your Captures from the last 90 days with their status (waiting, uploaded, posted, in review, discarded). You can capture with no network at all, and edit or delete a Capture until it uploads. **Unpair** deletes the key and the cached accounts and parties from the phone.
+
+#### Sync
+
+Background sync runs about hourly, when the app starts and after you save a Capture, but only while the phone is on an unmetered network (normally home Wi-Fi). Nothing is tied to a particular Wi-Fi name; the phone just tries, and "not reachable" means you are not home yet. **Sync now** uploads straight away. Android may delay background work, so the times are approximate. The account and party pick lists refresh after each upload and about once a day. Uploads go oldest first, a Capture interrupted mid-upload is safely sent again without creating a second Bill, and the phone deletes its copy of the photo once the Instance has the Capture. A notification reports uploads and any that went to review.
+
+#### Update the app
+
+When the Instance bundles a newer app than the one installed, the app shows an update-available banner. Tap **Update app** (on the paired screen, it downloads from your Instance through the pinned connection, so there is no certificate warning; on the unpaired screen, **Update app (scan download code)** scans the download QR instead). Android then asks you to confirm the install. The app never installs anything without your tap, and updates install over the old app, keeping its Captures and pairing. Upgrade your Instance first (`tbad upgrade <tag>`), since the app comes from the Instance's image.
+
 ### Backups and restoring a Snapshot
 
 Backups are `complete` **Snapshots** (`.tar.gz`) exported through the app's own
@@ -494,7 +519,40 @@ If `main` changes before publication or its latest CI is not green, the workflow
 refuses to publish. Once CI passes for the new head, run the workflow again.
 The Release's UTC timestamp (`YYYYMMDD-HHMM`) is the git tag, the GHCR image tag,
 and the release reported by TallyBadger. The published GitHub Release includes
-`install.sh` under **Assets**, unchanged from the repository root.
+`install.sh`, `tallybadger-capture.apk` and `tallybadger-capture-version.json` under **Assets**; the same app is bundled into the image (see [Capture app releases](#capture-app-releases-maintainers)).
+
+### Capture app releases (maintainers)
+
+The Release workflow builds the Capture app with JDK 17, signs it, attaches `tallybadger-capture.apk` and `tallybadger-capture-version.json` to the GitHub Release, and bundles both into the Release image (`TALLYBADGER_CAPTURE_APP_DIR`), where the Instance serves them at `/capture-app/apk` and `/capture-app/version`. The app's version code comes from the Release timestamp, so every Release upgrades the one before.
+
+**Release signing key.** Android only upgrades an app in place when the new APK is signed with the same key, so one owner-generated keystore signs every Release and **must never change**: if it is lost or replaced, every phone must uninstall the app (losing waiting Captures) and pair again. Keep it outside the repository (the owner keeps it under `~/.config/tallybadger/`), never commit it, and back it up somewhere safe along with its passwords. To create one:
+
+```sh
+keytool -genkeypair -v -keystore release.jks -alias capture \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 release.jks   # for the first secret below
+```
+
+Add four repository secrets (**Settings → Secrets and variables → Actions**):
+
+| Secret | Value |
+|--------|-------|
+| `CAPTURE_APP_KEYSTORE_BASE64` | The keystore file, base64-encoded |
+| `CAPTURE_APP_KEYSTORE_PASSWORD` | The keystore password |
+| `CAPTURE_APP_KEY_ALIAS` | The key alias (`capture` above) |
+| `CAPTURE_APP_KEY_PASSWORD` | The key password |
+
+Without the secrets (local builds, PRs, or a Release run before they are set) the app is signed with the **debug key** and the Release workflow prints a warning. Debug-signed and release-signed builds can't upgrade each other, so a phone running one must uninstall before installing the other. Don't cut a Release without the secrets once phones are using the owner's key.
+
+**Building locally.** You need JDK 17 and the Android SDK (`ANDROID_HOME`, or `sdk.dir` in `android/local.properties`):
+
+```sh
+cd android
+./gradlew :core:test            # core module unit tests
+./gradlew :app:assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
+```
+
+Local builds are version `dev` (version code 1), so they never outrank a Release, and a development Instance (no bundled app) offers nothing to install.
 
 ## Docker (local development)
 
@@ -562,6 +620,7 @@ When started via `make up`, service logs are written to `local/logs/` and pid fi
 ├── tests/                  # Pytest
 ├── sql/                    # SQL migrations / reference DDL
 ├── frontend/               # React + TypeScript + Vite UI
+├── android/                # Capture app (Kotlin; `core` module + Android shell)
 ├── Dockerfile
 └── docker-compose.yml
 ```
