@@ -65,6 +65,12 @@ function mockApi(respond: (call: Call) => Response | undefined = () => undefined
       current = loan({ ...(call.body as Partial<Loan>) });
       return Response.json(current);
     }
+    if (call.path.endsWith("/loans/1/schedule")) {
+      return Response.json({
+        loan_id: 1, as_of: "2026-04-01", actual_rows: [], unposted_interest: "0.00", projected_rows: [],
+        interest_by_year: [], balance_at_maturity: "89836.47",
+      });
+    }
     if (call.path.endsWith("/loans/1")) return Response.json(current);
     if (call.path.endsWith("/loans")) return Response.json({ loans: [current] });
     return Response.json({ detail: "not found" }, { status: 404 });

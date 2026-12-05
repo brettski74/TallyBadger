@@ -2411,3 +2411,34 @@ tr.row-selected {
 .loan-terms-form {
   margin: 0.75rem 0;
 }
+
+/* Loans (#384): the schedule view. Projected rows are a forecast, never the books: italic and muted on a tinted ground. */
+.loan-schedule {
+  margin-top: 1.25rem;
+}
+
+.loan-schedule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.loan-schedule-scroll {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.loan-schedule-projected {
+  font-style: italic;
+  color: var(--muted, #666);
+}
+
+tr.loan-schedule-projected {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.loan-schedule-years {
+  margin-top: 0.75rem;
+  max-width: 28rem;
+}

@@ -27,11 +27,19 @@ from tallybadger.ledger.service import (
     LedgerValidationError,
 )
 from tallybadger.loans.calc import (
-    LoanChange, LoanTerms, charge_dates, interest_charges, project_schedule, standard_payment, to_cents,
+    LoanChange,
+    LoanTerms,
+    Projection,
+    charge_dates,
+    interest_charges,
+    project_schedule,
+    standard_payment,
+    to_cents,
+    unposted_interest,
 )
 from tallybadger.loans.models import (
-    LoanChangeCreate, LoanChangeOut, LoanCreate, LoanPatch, LoanListOut, LoanOut, LoanPreviewOut, LoanReconciliationOut, LoanStatus,
-    LoanTermsIn, ScheduleRowOut,
+    ActualRowOut, LoanChangeCreate, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPatch, LoanPreviewOut,
+    LoanReconciliationOut, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
 )
 
 # Advisory-lock key base: one lock per Loan for operations that post or recompute (#381 on).
@@ -178,6 +186,103 @@ class LoanService(ActsAs):
             })
             for row in rows
         ]
+
+    def schedule(self, loan_id: int) -> LoanScheduleOut:
+        """The Loan's schedule view: actual rows to ``as_of``, unposted interest, then the projection.
+
+        ``as_of`` is today, kept within the Loan (its start date to its payout or maturity date).
+        The projection starts at ``as_of`` from the balance owed plus the interest built up and not
+        yet posted, so each year's projected interest includes the unposted interest.
+        """
+        loan = self._charge_basis(loan_id)
+        terms = _calc_terms(loan)
+        as_of = max(loan["start_date"], min(self._today(), loan["end_date"]))
+        with self._connection_factory() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                balance = self._balance_owed(cur, loan["liability_account_id"], loan["start_date"] - timedelta(days=1))
+                cur.execute(
+                    """
+                    SELECT je.id, je.entry_date, je.summary, je.loan_entry_kind, -SUM(jl.amount) AS owed
+                    FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+                    WHERE jl.account_id = %s AND je.entry_date BETWEEN %s AND %s
+                    GROUP BY je.id
+                    ORDER BY je.entry_date, (je.loan_entry_kind IS DISTINCT FROM 'interest_charge'), je.id
+                    """,
+                    (loan["liability_account_id"], loan["start_date"], as_of),
+                )
+                entries = cur.fetchall()
+                cur.execute(
+                    """
+                    SELECT effective_date, annual_rate, payment FROM loan_changes
+                    WHERE loan_id = %s ORDER BY effective_date
+                    """,
+                    (loan_id,),
+                )
+                changes = cur.fetchall()
+        opening = balance
+        actual: list[ActualRowOut] = []
+        for entry in entries:
+            amount = to_cents(Decimal(entry["owed"]))
+            balance += amount
+            kind = entry["loan_entry_kind"] or ("payment" if amount < 0 else "other")
+            actual.append(ActualRowOut(
+                date=entry["entry_date"], kind=kind, entry_id=entry["id"], description=entry["summary"],
+                amount=amount, balance=balance,
+            ))
+
+        rates = [(c["effective_date"], Decimal(c["annual_rate"])) for c in changes if c["annual_rate"] is not None]
+        last_charge = max((r.date for r in actual if r.kind == "interest_charge"), default=None)
+        reconciled = loan["reconciled_on"] if loan["reconciled_on"] <= as_of else None
+        since = max(d for d in (loan["start_date"], reconciled, last_charge) if d is not None)
+        unposted = unposted_interest(
+            terms, since=since, rates=rates, on=as_of,
+            balance=next((r.balance for r in reversed(actual) if r.date <= since), opening),
+            activity=[(r.date, r.amount) for r in actual if r.date > since],
+        )
+        owed_now = balance + unposted
+
+        projection = None
+        if loan["payout_date"] is None and as_of < loan["maturity_date"]:
+            projection = self._projection(terms, as_of=as_of, balance=owed_now, changes=changes)
+        projected = projection.rows if projection else []
+
+        years: dict[int, list[Decimal]] = {}
+        for row in actual:
+            if row.kind == "interest_charge":
+                years.setdefault(row.date.year, [Decimal("0.00"), Decimal("0.00")])[0] += row.amount
+        if unposted:
+            years.setdefault(as_of.year, [Decimal("0.00"), Decimal("0.00")])[1] += unposted
+        for row in projected:
+            years.setdefault(row.date.year, [Decimal("0.00"), Decimal("0.00")])[1] += row.interest
+        return LoanScheduleOut(
+            loan_id=loan_id,
+            as_of=as_of,
+            actual_rows=actual,
+            unposted_interest=unposted,
+            projected_rows=[ScheduleRowOut.model_validate(row, from_attributes=True) for row in projected],
+            interest_by_year=[
+                YearInterestOut(year=year, posted_interest=posted, projected_interest=forecast)
+                for year, (posted, forecast) in sorted(years.items())
+            ],
+            balance_at_maturity=projection.balance_at_maturity if projection else owed_now,
+        )
+
+    @staticmethod
+    def _projection(terms: LoanTerms, *, as_of: date, balance: Decimal, changes: list[dict]) -> Projection:
+        """The projected Amortization schedule from ``as_of``, applying known future changes (#385).
+
+        Starts at the rate and payment in effect at ``as_of``. Stored changes are already resolved:
+        a ``recalculated`` rate change was stored with its derived payment, so a NULL payment means
+        the payment in effect carries on (``held``).
+        """
+        def latest(field: str) -> Decimal:
+            return Decimal([c[field] for c in changes if c[field] is not None and c["effective_date"] <= as_of][-1])
+
+        return project_schedule(
+            terms, from_date=as_of, balance=balance, annual_rate=latest("annual_rate"), payment=latest("payment"),
+            changes=[LoanChange(c["effective_date"], c["annual_rate"], c["payment"]) for c in changes],
+            policy="held",
+        )
 
     # --- create ----------------------------------------------------------------------------
 

@@ -30,6 +30,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { LoanScheduleView } from "./LoanScheduleView";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
@@ -422,6 +423,8 @@ function LoanDialog({ loan, canManage, onChanged, onClose }: LoanDialogProps) {
         )}
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
+        {/* Posting interest changes the balance: remount to reload the schedule. */}
+        <LoanScheduleView key={loan.current_balance} loanId={loan.id} />
       </div>
     </dialog>
   );

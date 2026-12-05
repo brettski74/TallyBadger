@@ -1,13 +1,16 @@
-"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); correct terms and record changes (#385)."""
+"""Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382); the schedule view and its CSV (#384); correct terms and record changes (#385)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.responses import Response
 
-from tallybadger.api.routes.ledger import get_ledger_service
+from tallybadger.api.loan_schedule_export import loan_schedule_csv_bytes, loan_schedule_filename
+from tallybadger.api.routes.ledger import _attachment_content_disposition, get_ledger_service
 from tallybadger.auth.access import needs
 from tallybadger.ledger.service import (
     LedgerConflictError,
@@ -23,6 +26,7 @@ from tallybadger.loans.models import (
     LoanOut,
     LoanPatch,
     LoanPreviewOut,
+    LoanScheduleOut,
     LoanStatus,
     LoanTermsIn,
 )
@@ -62,15 +66,60 @@ def get_loan(loan_id: int, service: LoanService = Depends(get_loan_service)) -> 
         return service.get(loan_id)
 
 
-    InterestChargesIn,
-    LoanChangeCreate,
-    LoanCreate,
-    LoanListOut,
-    LoanOut,
-    LoanPatch,
-    LoanPreviewOut,
-    LoanStatus,
-    LoanTermsIn,
+@router.post("/loans/{loan_id}/interest-charges", dependencies=needs("loans:manage"), response_model=LoanOut)
+def post_interest_charges(
+    loan_id: int, payload: InterestChargesIn, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    """Post the Loan's Interest charges up to ``as_of`` on demand (#382)."""
+    with _http_errors():
+        return service.post_interest_to(loan_id, payload.as_of)
+
+
+@router.patch("/loans/{loan_id}", dependencies=needs("loans:manage"), response_model=LoanOut)
+def patch_loan(loan_id: int, payload: LoanPatch, service: LoanService = Depends(get_loan_service)) -> LoanOut:
+    with _http_errors():
+        return service.patch(loan_id, payload)
+
+
+@router.post(
+    "/loans/{loan_id}/changes", dependencies=needs("loans:manage"), response_model=LoanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_loan_change(
+    loan_id: int, payload: LoanChangeCreate, service: LoanService = Depends(get_loan_service),
+) -> LoanOut:
+    with _http_errors():
+        return service.add_change(loan_id, payload)
+
+
+@router.delete(
+    "/loans/{loan_id}/changes/{change_id}", dependencies=needs("loans:manage"),
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_loan_change(loan_id: int, change_id: int, service: LoanService = Depends(get_loan_service)) -> Response:
+    with _http_errors():
+        service.delete_change(loan_id, change_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)
+def get_loan_schedule(
+    loan_id: int,
+    format: Literal["json", "csv"] = "json",
+    service: LoanService = Depends(get_loan_service),
+):
+    """Actual rows to today, unposted interest, projected rows, interest by year, balance at maturity."""
+    with _http_errors():
+        view = service.schedule(loan_id)
+        if format == "json":
+            return view
+        loan = service.get(loan_id)
+    filename = loan_schedule_filename(loan.name, view.as_of)
+    return Response(
+        content=loan_schedule_csv_bytes(view, maturity_date=loan.maturity_date),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": _attachment_content_disposition(filename)},
+    )
 
 
 @contextmanager

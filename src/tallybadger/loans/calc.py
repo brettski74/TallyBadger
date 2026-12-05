@@ -436,3 +436,23 @@ def interest_charges(
             charges.append(InterestCharge(on, amount))
         previous = on
     return charges
+
+
+def unposted_interest(
+    terms: LoanTerms,
+    *,
+    since: date,
+    balance: Decimal,
+    on: date,
+    rates: Sequence[tuple[date, Decimal]],
+    activity: Sequence[tuple[date, Decimal]] = (),
+) -> Decimal:
+    """Interest built up from the last Interest charge (``since``) to the end of ``on``, not yet posted.
+
+    What the charges due after ``since`` plus an on-demand charge on ``on`` would come to:
+    scheduled charges in between compound into the rest, as they would when posted.
+    """
+    charges = interest_charges(
+        terms, since=since, balance=balance, until=on, rates=rates, activity=activity, extra_dates=[on],
+    )
+    return sum((c.amount for c in charges), Decimal("0.00"))

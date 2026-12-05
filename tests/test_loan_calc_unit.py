@@ -23,6 +23,7 @@ from tallybadger.loans.calc import (
     project_schedule,
     scheduled_payment_dates,
     standard_payment,
+    unposted_interest,
 )
 
 COMPOUNDINGS = {"monthly": 12, "semi_annual": 2, "annual": 1}
@@ -471,3 +472,35 @@ def test_an_on_demand_charge_and_the_next_regular_charge_together_are_the_whole_
     # independently as 99854.05 x (1.03^(2/365))^28 - 1) = 453.8714..., with nothing counted twice.
     assert on_demand + regular == Decimal("453.87")
     assert (on_demand, regular) == (Decimal("210.47"), Decimal("243.40"))
+
+
+# --- unposted interest (#384) -----------------------------------------------------------------
+
+
+def test_unposted_interest_between_charges_is_the_daily_interest_since_the_last_charge() -> None:
+    # 14 days on 100000 at the daily equivalent of 6% semi-annual: 100000 x (1.03^(28/365) - 1).
+    assert unposted_interest(
+        _elm_terms(), since=date(2026, 2, 15), balance=Decimal("100000.00"), on=date(2026, 3, 1), rates=SIX,
+    ) == Decimal("227.01")
+
+
+def test_unposted_interest_runs_at_each_balance_after_activity_since_the_last_charge() -> None:
+    # 14 days on 100000, then 9 days on 99360.19 after a payment on March 1st.
+    assert unposted_interest(
+        _elm_terms(), since=date(2026, 2, 15), balance=Decimal("100000.00"), on=date(2026, 3, 10), rates=SIX,
+        activity=[(date(2026, 3, 1), Decimal("-639.81"))],
+    ) == Decimal("371.95")
+
+
+def test_unposted_interest_includes_charges_due_but_not_posted_compounding_into_the_rest() -> None:
+    # March 15th's charge was never posted (no payment arrived): 493.86 for the whole quiet
+    # period, then 10 days on 100493.86.
+    assert unposted_interest(
+        _elm_terms(), since=date(2026, 2, 15), balance=Decimal("100000.00"), on=date(2026, 3, 25), rates=SIX,
+    ) == Decimal("493.86") + Decimal("162.90")
+
+
+def test_no_interest_is_unposted_on_the_day_of_the_last_charge() -> None:
+    assert unposted_interest(
+        _elm_terms(), since=date(2026, 2, 15), balance=Decimal("100000.00"), on=date(2026, 2, 15), rates=SIX,
+    ) == Decimal("0.00")
