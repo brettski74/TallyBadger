@@ -1,0 +1,112 @@
+import java.time.LocalDateTime
+import java.util.Base64
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+
+plugins {
+    id("com.android.application")
+    kotlin("android")
+    kotlin("plugin.serialization")
+    kotlin("plugin.compose")
+    id("com.google.devtools.ksp")
+}
+
+// ADR-0002: a Release is named by its UTC time, YYYYMMDD-HHMM. The app reports that string as its version name,
+// and its version code is the whole minutes since 2020-01-01 UTC, so each later Release upgrades the earlier one.
+// Local builds without CAPTURE_APP_RELEASE are "dev" with code 1 (debug builds never outrank a Release).
+val releaseName: String? = providers.environmentVariable("CAPTURE_APP_RELEASE").orNull?.takeIf { it.isNotBlank() }
+val appVersionName: String = releaseName ?: "dev"
+val appVersionCode: Int = releaseName?.let {
+    val at = LocalDateTime.parse(it, DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    val minutes = ChronoUnit.MINUTES.between(LocalDateTime.of(2020, 1, 1, 0, 0), at)
+    require(minutes in 2..Int.MAX_VALUE.toLong()) { "Release $it is outside the version code range" }
+    minutes.toInt()
+} ?: 1
+
+// Release signing: the owner's keystore from the environment (CI secrets); otherwise the debug key.
+fun signingEnv(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+val keystoreFile: File? = signingEnv("CAPTURE_APP_KEYSTORE_BASE64")?.let { encoded ->
+    layout.buildDirectory.file("signing/release.keystore").get().asFile.also { file ->
+        file.parentFile.mkdirs()
+        file.writeBytes(Base64.getMimeDecoder().decode(encoded))
+    }
+}
+
+android {
+    namespace = "app.tallybadger.capture"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "app.tallybadger.capture"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    signingConfigs {
+        if (keystoreFile != null) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = signingEnv("CAPTURE_APP_KEYSTORE_PASSWORD")
+                keyAlias = signingEnv("CAPTURE_APP_KEY_ALIAS")
+                keyPassword = signingEnv("CAPTURE_APP_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    lint { abortOnError = false }
+    testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+kotlin { jvmToolchain(17) }
+
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+dependencies {
+    implementation(project(":core"))
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+
+    implementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+
+    implementation("androidx.room:room-runtime:2.8.1")
+    implementation("androidx.room:room-ktx:2.8.1")
+    ksp("androidx.room:room-compiler:2.8.1")
+
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+
+    testImplementation(kotlin("test"))
+}
+
+tasks.withType<Test> { useJUnitPlatform() }
+
+// The same shape as `GET /capture-app/version`, published next to the APK so the Instance image (#375) and the
+// Release can carry it.
+val versionMetadata = layout.buildDirectory.file("outputs/capture-app-version.json")
+tasks.register("writeVersionMetadata") {
+    val json = """{"version_name":"$appVersionName","version_code":$appVersionCode}""" + "\n"
+    outputs.file(versionMetadata)
+    doLast { versionMetadata.get().asFile.also { it.parentFile.mkdirs() }.writeText(json) }
+}
