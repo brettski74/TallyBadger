@@ -15,7 +15,6 @@ from decimal import Decimal
 from typing import Any, Self
 
 from psycopg import errors
-from pydantic import ValidationError
 from psycopg.rows import dict_row
 from pydantic import ValidationError
 
@@ -403,12 +402,14 @@ class LoanService(ActsAs):
 
     def _insert_loan(
         self, payload: LoanCreate, *, predecessor_loan_id: int | None = None, transfer_from: int | None = None,
+        inherited: dict[str, int] | None = None,
     ) -> int:
         """Insert the Loan, its opening change and its opening reconciliation; returns its id.
 
         ``transfer_from`` (Renew onto a new account, #387) names the maturing Loan's account:
         the opening balance moves from it in a ``balance_transfer`` the new Loan owns, dated the
-        start date, before the opening balance is checked.
+        start date, before the opening balance is checked. ``inherited`` (Renew) maps the lender
+        and account fields to the maturing Loan's ids, which carry over without a fresh check.
         """
         payment = payload.payment
         if payment is None:
@@ -418,8 +419,8 @@ class LoanService(ActsAs):
             )
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                self._check_parties_and_accounts(cur, payload)
-                liability_name = self._account(cur, payload.liability_account_id)["name"]
+                self._check_parties_and_accounts(cur, payload, existing=inherited)
+                liability_name = self._account(cur, payload.liability_account_id, payload.name)["name"]
                 self._refuse_overlap(cur, payload, liability_name)
                 try:
                     cur.execute(
@@ -446,7 +447,7 @@ class LoanService(ActsAs):
                 except errors.ExclusionViolation as exc:
                     # A concurrent create won the account between our check and the insert.
                     raise LedgerConflictError(
-                        f'liability account "{liability_name}" already belongs to another Loan '
+                        f'Loan "{payload.name}": liability account "{liability_name}" already belongs to another Loan '
                         f"between {payload.start_date} and {payload.maturity_date}"
                     ) from exc
                 loan_id = cur.fetchone()["id"]
@@ -500,42 +501,53 @@ class LoanService(ActsAs):
         return loan_id
 
     @staticmethod
-    def _account(cur, account_id: int) -> dict:
+    def _account(cur, account_id: int, loan_name: str) -> dict:
         cur.execute("SELECT id, name, type, is_active FROM accounts WHERE id = %s", (account_id,))
         row = cur.fetchone()
         if row is None:
-            raise LedgerValidationError(f"account {account_id} not found")
+            raise LedgerValidationError(f'Loan "{loan_name}": account {account_id} not found')
         return row
 
-    def _check_parties_and_accounts(self, cur, payload: LoanCreate) -> None:
-        cur.execute("SELECT name, is_active FROM parties WHERE id = %s", (payload.lender_party_id,))
-        lender = cur.fetchone()
-        if lender is None:
-            raise LedgerValidationError(f"lender party {payload.lender_party_id} not found")
-        if not lender["is_active"]:
-            raise LedgerValidationError(f'lender "{lender["name"]}" is inactive')
+    def _check_parties_and_accounts(self, cur, payload: LoanCreate, *, existing: dict[str, int] | None = None) -> None:
+        """Check the lender and accounts ``payload`` names (STYLE "Inactive objects").
+
+        Only references that are new are checked: a field whose id equals ``existing[field]``
+        (the Loan's current or inherited id) keeps its association even if since deactivated.
+        """
+        existing = existing or {}
+        name = payload.name
+        if payload.lender_party_id != existing.get("lender_party_id"):
+            cur.execute("SELECT name, is_active FROM parties WHERE id = %s", (payload.lender_party_id,))
+            lender = cur.fetchone()
+            if lender is None:
+                raise LedgerValidationError(f'Loan "{name}": lender party {payload.lender_party_id} not found')
+            if not lender["is_active"]:
+                raise LedgerValidationError(f'Loan "{name}": lender "{lender["name"]}" is inactive')
         roles = [
-            (payload.liability_account_id, "liability", "liability account"),
-            (payload.interest_account_id, "expense", "interest expense account"),
+            ("liability_account_id", "liability", "liability account"),
+            ("interest_account_id", "expense", "interest expense account"),
         ]
-        for account_id, wanted, role in roles:
-            account = self._account(cur, account_id)
+        for field, wanted, role in roles:
+            account_id = getattr(payload, field)
+            if account_id == existing.get(field):
+                continue
+            account = self._account(cur, account_id, name)
             if account["type"] != wanted:
                 raise LedgerValidationError(
-                    f'{role} "{account["name"]}" is a {account["type"]} account, not a {wanted} account'
+                    f'Loan "{name}": {role} "{account["name"]}" is a {account["type"]} account, not a {wanted} account'
                 )
             if not account["is_active"]:
-                raise LedgerValidationError(f'{role} "{account["name"]}" is inactive')
+                raise LedgerValidationError(f'Loan "{name}": {role} "{account["name"]}" is inactive')
         if payload.adjustment_account_id is not None:
-            self._check_adjustment_account(cur, payload.adjustment_account_id, payload.liability_account_id)
+            self._check_adjustment_account(cur, payload.adjustment_account_id, payload.liability_account_id, name)
 
-    def _check_adjustment_account(self, cur, account_id: int, liability_account_id: int) -> None:
-        account = self._account(cur, account_id)
+    def _check_adjustment_account(self, cur, account_id: int, liability_account_id: int, loan_name: str) -> None:
+        account = self._account(cur, account_id, loan_name)
         if not account["is_active"]:
-            raise LedgerValidationError(f'adjustment account "{account["name"]}" is inactive')
+            raise LedgerValidationError(f'Loan "{loan_name}": adjustment account "{account["name"]}" is inactive')
         if account["id"] == liability_account_id:
             raise LedgerValidationError(
-                f'adjustment account "{account["name"]}" can\'t be the Loan\'s own liability account'
+                f'Loan "{loan_name}": adjustment account "{account["name"]}" can\'t be its own liability account'
             )
 
     @staticmethod
@@ -554,7 +566,7 @@ class LoanService(ActsAs):
         other = cur.fetchone()
         if other is not None:
             raise LedgerConflictError(
-                f'liability account "{liability_name}" belongs to Loan "{other["name"]}" '
+                f'Loan "{payload.name}": liability account "{liability_name}" belongs to Loan "{other["name"]}" '
                 f"from {other['start_date']} to {other['end_date']}, which overlaps "
                 f"{payload.start_date} to {payload.maturity_date}"
             )
@@ -613,7 +625,7 @@ class LoanService(ActsAs):
         account_id = adjustment_account_id or loan["interest_account_id"]
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                self._check_adjustment_account(cur, account_id, loan["liability_account_id"])
+                self._check_adjustment_account(cur, account_id, loan["liability_account_id"], name)
         self.recompute_charges(loan_id, after=reconciled_on, through=reconciled_on, charge_on_through=True)
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -669,7 +681,7 @@ class LoanService(ActsAs):
                     target = next((r for r in rows if r["id"] == reconciliation_id), None)
                     if target is None:
                         raise LedgerNotFoundError(
-                            f"Loan reconciliation {reconciliation_id} of loan {loan_id} not found"
+                            f'Loan "{loan["name"]}" has no Loan reconciliation {reconciliation_id}'
                         )
                     if target is rows[0]:
                         raise LedgerConflictError(
@@ -769,6 +781,11 @@ class LoanService(ActsAs):
             renewal_id = tx._insert_loan(
                 renewal, predecessor_loan_id=loan_id,
                 transfer_from=old.liability_account_id if account == "new" else None,
+                inherited={
+                    "lender_party_id": old.lender_party_id,
+                    "liability_account_id": old.liability_account_id,
+                    "interest_account_id": old.interest_account_id,
+                },
             )
         return self.get(renewal_id)
 
@@ -813,9 +830,11 @@ class LoanService(ActsAs):
             with tx._connection_factory() as conn:
                 with conn.cursor(row_factory=dict_row) as cur:
                     if payload.penalty_account_id is not None:
-                        tx._check_penalty_account(cur, payload.penalty_account_id)
+                        tx._check_penalty_account(cur, payload.penalty_account_id, name)
                     if payload.adjustment_account_id is not None:
-                        tx._check_adjustment_account(cur, payload.adjustment_account_id, loan["liability_account_id"])
+                        tx._check_adjustment_account(
+                            cur, payload.adjustment_account_id, loan["liability_account_id"], name,
+                        )
             tx.recompute_charges(loan_id, after=day, through=day, charge_on_through=True)
             if payload.penalty_amount is not None:
                 tx._ledger.create_loan_entry(JournalEntryWrite(
@@ -844,14 +863,15 @@ class LoanService(ActsAs):
             )
         return self.get(loan_id)
 
-    def _check_penalty_account(self, cur, account_id: int) -> None:
-        account = self._account(cur, account_id)
+    def _check_penalty_account(self, cur, account_id: int, loan_name: str) -> None:
+        account = self._account(cur, account_id, loan_name)
         if account["type"] != "expense":
             raise LedgerValidationError(
-                f'penalty account "{account["name"]}" is a {account["type"]} account, not an expense account'
+                f'Loan "{loan_name}": penalty account "{account["name"]}" is a {account["type"]} account, '
+                "not an expense account"
             )
         if not account["is_active"]:
-            raise LedgerValidationError(f'penalty account "{account["name"]}" is inactive')
+            raise LedgerValidationError(f'Loan "{loan_name}": penalty account "{account["name"]}" is inactive')
 
     # --- Interest charges (#381) ---------------------------------------------------------------
 
@@ -899,10 +919,12 @@ class LoanService(ActsAs):
             tx._lock(loan_id)
             loan = tx._charge_basis(loan_id)
             if as_of > self._today():
-                raise LedgerValidationError(f"Interest can't be posted to {as_of}: that is after today")
+                raise LedgerValidationError(
+                    f'Interest on Loan "{loan["name"]}" can\'t be posted to {as_of}: that is after today'
+                )
             if as_of > loan["end_date"]:
                 raise LedgerValidationError(
-                    f'Interest can\'t be posted to {as_of}: Loan "{loan["name"]}" ends on {loan["end_date"]}'
+                    f'Interest on Loan "{loan["name"]}" can\'t be posted to {as_of}: it ends on {loan["end_date"]}'
                 )
             tx.refuse_frozen(loan_id, as_of)
             tx.recompute_charges(loan_id, after=as_of, through=as_of, charge_on_through=True)
@@ -1159,8 +1181,15 @@ class LoanService(ActsAs):
         loan_columns = {k: v for k, v in fields.items() if k not in ("annual_rate", "payment")}
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                if {"lender_party_id", "interest_account_id"} & fields.keys():
-                    self._check_parties_and_accounts(cur, merged)
+                # Only a lender or interest account that actually changes is checked; the
+                # others keep their association even if since deactivated.
+                existing = {
+                    "lender_party_id": current.lender_party_id,
+                    "liability_account_id": current.liability_account_id,
+                    "interest_account_id": current.interest_account_id,
+                }
+                if any(getattr(merged, field) != existing[field] for field in existing):
+                    self._check_parties_and_accounts(cur, merged, existing=existing)
                 if loan_columns:
                     assignments = ", ".join(f"{column} = %({column})s" for column in loan_columns)
                     try:
