@@ -16,10 +16,11 @@ const TYPES: { value: AccountType; label: string }[] = [
 
 /**
  * The state behind an adjustment account choice: an existing account, nothing (the form's default),
- * or a new account to be created when the form is submitted. `resolve()` creates the new account
+ * or a new account to be created when the form is submitted.
+ * `onAccountCreated` hands the created account to the app's shared accounts list. `resolve()` creates the new account
  * (once, even if the Loan request that follows fails and is retried) and gives the id to send.
  */
-export function useAdjustmentAccount(defaultType: AccountType) {
+export function useAdjustmentAccount(defaultType: AccountType, onAccountCreated?: (account: Account) => void) {
   const [choice, setChoice] = useState("");
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<AccountType>(defaultType);
@@ -41,6 +42,8 @@ export function useAdjustmentAccount(defaultType: AccountType) {
         throw new Error(`Could not create the account "${newName.trim()}": ${reason}`);
       }
       created.current = { key, id: account.id };
+      // Tell the app, so its accounts list (and every other account picker) has the new account.
+      onAccountCreated?.(account);
     }
     return created.current.id;
   }

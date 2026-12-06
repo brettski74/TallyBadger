@@ -53,8 +53,11 @@ function mockApi(respond: (call: Call) => Response) {
   return calls;
 }
 
-function show(permissions: string[], l: Loan, onChanged = vi.fn()) {
-  renderSignedInAs(permissions, <LoanReconciliationsSection loan={l} accounts={accounts} onChanged={onChanged} />);
+function show(permissions: string[], l: Loan, onChanged = vi.fn(), onAccountCreated?: (a: Account) => void) {
+  renderSignedInAs(
+    permissions,
+    <LoanReconciliationsSection loan={l} accounts={accounts} onChanged={onChanged} onAccountCreated={onAccountCreated} />,
+  );
   return onChanged;
 }
 
@@ -178,6 +181,22 @@ describe("Reconcile: new adjustment account", () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(calls[0].body).toEqual({ name: "Lender fees", type: "expense", is_active: true });
     expect(calls[1].body).toMatchObject({ adjustment_account_id: 77 });
+  });
+
+  it("tells the app about the account it created, so account lists refresh", async () => {
+    const user = userEvent.setup();
+    const made = { id: 77, name: "Lender fees", type: "expense", is_active: true };
+    mockApi((call) => (call.path.includes("/loans") ? Response.json(loan([opening])) : Response.json(made, { status: 201 })));
+    const onAccountCreated = vi.fn();
+    const onChanged = show(BOOKKEEPER, loan([opening]), vi.fn(), onAccountCreated);
+    await user.type(screen.getByLabelText("Statement date"), "2026-03-15");
+    await user.type(screen.getByLabelText("Lender balance"), "100000.00");
+    await user.selectOptions(screen.getByLabelText("Adjustment account"), "New account…");
+    await user.type(screen.getByLabelText("New adjustment account name"), "Lender fees");
+    await user.click(screen.getByRole("button", { name: "Reconcile" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(onAccountCreated).toHaveBeenCalledTimes(1);
+    expect(onAccountCreated).toHaveBeenCalledWith(made);
   });
 
   it("doesn't offer a new account without accounts:create", () => {

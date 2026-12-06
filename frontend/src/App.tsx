@@ -298,6 +298,7 @@ function App() {
         {tab === "loans" && (
           <LoansSection
             accounts={accounts}
+            onAccountCreated={handleAccountCreated}
             parties={parties}
             openLoanId={loanToOpen}
             onOpenLoanHandled={() => setLoanToOpen(null)}

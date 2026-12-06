@@ -61,6 +61,8 @@ import {
 
 interface Props {
   accounts: Account[];
+  /** An adjustment account was created from a Loan form; the app adds it to its accounts list. */
+  onAccountCreated?: (account: Account) => void;
   parties: Party[];
   /** A Loan to open on arrival, e.g. from a Loan-owned journal entry (#381). */
   openLoanId?: number | null;
@@ -181,7 +183,9 @@ function createInputOf(f: Form, terms: LoanTermsInput, adjustmentAccountId?: num
 }
 
 /** Loans tab: the register of Loans, the New Loan form with its live preview, and a Loan's terms. */
-export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanHandled, onWarningCountChange }: Props) {
+export function LoansSection({
+  accounts, parties, openLoanId = null, onOpenLoanHandled, onWarningCountChange, onAccountCreated,
+}: Props) {
   const can = useCan();
   const canManage = can("loans:manage");
   const isMac = useMemo(() => isMacLikeUserAgent(), []);
@@ -363,6 +367,7 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
       {creating && (
         <NewLoanDialog
           accounts={accounts}
+          onAccountCreated={onAccountCreated}
           parties={parties}
           isMac={isMac}
           onClose={() => setCreating(false)}
@@ -378,6 +383,7 @@ export function LoansSection({ accounts, parties, openLoanId = null, onOpenLoanH
           loan={viewing}
           canManage={canManage}
           accounts={accounts}
+          onAccountCreated={onAccountCreated}
           parties={parties}
           onOpenLoan={(id) => void openView(id, null)}
           onChanged={(changed) => {
@@ -413,6 +419,7 @@ function useModal(onClose: () => void) {
 }
 
 interface LoanDialogProps {
+  onAccountCreated?: (account: Account) => void;
   loan: Loan;
   canManage: boolean;
   accounts: Account[];
@@ -424,7 +431,7 @@ interface LoanDialogProps {
   onClose: () => void;
 }
 
-function LoanDialog({ loan, canManage, accounts, parties, onOpenLoan, onChanged, onClose }: LoanDialogProps) {
+function LoanDialog({ loan, canManage, accounts, onAccountCreated, parties, onOpenLoan, onChanged, onClose }: LoanDialogProps) {
   const ref = useModal(onClose);
   const [editing, setEditing] = useState(false);
   const opening = loan.changes[0];
@@ -498,9 +505,9 @@ function LoanDialog({ loan, canManage, accounts, parties, onOpenLoan, onChanged,
         <LoanWarningsSection loan={loan} onChanged={onChanged} />
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanPayOut loan={loan} accounts={accounts} onChanged={onChanged} />
-        <LoanRenewSection loan={loan} accounts={accounts} parties={parties} onRenewed={onChanged} />
+        <LoanRenewSection loan={loan} accounts={accounts} onAccountCreated={onAccountCreated} parties={parties} onRenewed={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
-        <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
+        <LoanReconciliationsSection loan={loan} accounts={accounts} onAccountCreated={onAccountCreated} onChanged={onChanged} />
         {/* Posting interest, a reconciliation, a rate change or a payout changes the Loan: remount to reload the schedule. */}
         <LoanScheduleView
           key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.updated_at}:${loan.changes.length}:${loan.payout_date}`}
@@ -526,6 +533,7 @@ function LoanLink(props: { label: string; id: number; name: string | null; onOpe
 
 interface NewLoanDialogProps {
   accounts: Account[];
+  onAccountCreated?: (account: Account) => void;
   parties: Party[];
   isMac: boolean;
   onClose: () => void;
@@ -585,7 +593,7 @@ function FirstPaymentCheckPanel({
   );
 }
 
-function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoanDialogProps) {
+function NewLoanDialog({ accounts, onAccountCreated, parties, isMac, onClose, onCreated }: NewLoanDialogProps) {
   const ref = useModal(onClose);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
   // The form as of the last field left (or choice made): the preview follows it, not each keystroke.
@@ -603,7 +611,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [difference, setDifference] = useState<OpeningDifferenceError | null>(null);
-  const adjustment = useAdjustmentAccount("equity");
+  const adjustment = useAdjustmentAccount("equity", onAccountCreated);
 
   const terms = useMemo(() => termsOf(form), [form]);
   const previewTerms = useMemo(() => termsOf(withPayment(committed, paymentManual)), [committed, paymentManual]);

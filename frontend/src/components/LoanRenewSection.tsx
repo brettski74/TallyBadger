@@ -12,6 +12,8 @@ import { LoanRenewalGuide } from "./LoanRenewalGuide";
 interface Props {
   loan: Loan;
   accounts: Account[];
+  /** A new adjustment account was created (so the app can refresh its accounts list). */
+  onAccountCreated?: (account: Account) => void;
   parties: Party[];
   /** The Renewal, once created. */
   onRenewed: (renewal: Loan) => void;
@@ -39,7 +41,7 @@ function rateText(rate: string | null): string {
  * until the user picks one. Hidden without `loans:manage`, before maturity, and once renewed or
  * paid out.
  */
-export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) {
+export function LoanRenewSection({ loan, accounts, parties, onRenewed, onAccountCreated }: Props) {
   const canManage = useCan()("loans:manage");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(loan.name);
@@ -52,7 +54,7 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
   const [firstPayment, setFirstPayment] = useState(defaults.first_payment_date);
   const [chosenAccount, setChosenAccount] = useState<"reuse" | "new" | null>(null);
   const [newAccountName, setNewAccountName] = useState(defaults.new_account_name);
-  const adjustment = useAdjustmentAccount("expense");
+  const adjustment = useAdjustmentAccount("expense", onAccountCreated);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

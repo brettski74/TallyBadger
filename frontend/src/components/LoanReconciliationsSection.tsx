@@ -13,16 +13,18 @@ import { TableRowIconButton } from "./TableRowIconButton";
 interface Props {
   loan: Loan;
   accounts: Account[];
+  /** A new adjustment account was created (so the app can refresh its accounts list). */
+  onAccountCreated?: (account: Account) => void;
   /** The Loan after a reconciliation was recorded or removed. */
   onChanged: (loan: Loan) => void;
 }
 
 /** A Loan's reconciliations (#383): list, record one from a lender statement, remove the latest. */
-export function LoanReconciliationsSection({ loan, accounts, onChanged }: Props) {
+export function LoanReconciliationsSection({ loan, accounts, onChanged, onAccountCreated }: Props) {
   const canManage = useCan()("loans:manage");
   const [reconciledOn, setReconciledOn] = useState("");
   const [lenderBalance, setLenderBalance] = useState("");
-  const adjustment = useAdjustmentAccount("expense");
+  const adjustment = useAdjustmentAccount("expense", onAccountCreated);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

@@ -131,10 +131,17 @@ function mockApi(
   return calls;
 }
 
-function show(permissions: string[], onWarningCountChange?: (count: number) => void) {
+function show(
+  permissions: string[],
+  onWarningCountChange?: (count: number) => void,
+  onAccountCreated?: (account: Account) => void,
+) {
   renderSignedInAs(
     permissions,
-    <LoansSection accounts={accounts} parties={parties} onWarningCountChange={onWarningCountChange} />,
+    <LoansSection
+      accounts={accounts} parties={parties} onWarningCountChange={onWarningCountChange}
+      onAccountCreated={onAccountCreated}
+    />,
   );
 }
 
@@ -582,11 +589,15 @@ describe("New Loan form", () => {
       },
     }, { status: 422 });
 
-    async function reachPrompt(user: ReturnType<typeof userEvent.setup>, perms = BOOKKEEPER) {
+    async function reachPrompt(
+      user: ReturnType<typeof userEvent.setup>,
+      perms = BOOKKEEPER,
+      onAccountCreated?: (account: Account) => void,
+    ) {
       const calls: Call[] = mockApi({
         create: (body) => (body.adjustment_account_id ? Response.json(loan({ id: 9 }), { status: 201 }) : difference.clone()),
       });
-      show(perms);
+      show(perms, undefined, onAccountCreated);
       await user.click(await screen.findByRole("button", { name: /New loan/ }));
       const dialog = await screen.findByRole("dialog", { name: "New Loan" });
       await fillTerms(user, dialog);
@@ -617,6 +628,27 @@ describe("New Loan form", () => {
       const created = posts.findIndex((c) => c.path.endsWith("/accounts"));
       expect(posts[created].body).toEqual({ name: "Opening equity", type: "equity", is_active: true });
       expect(posts[posts.length - 1].body).toMatchObject({ adjustment_account_id: 77 });
+    });
+
+    it("tells the app about the account it created, so account lists refresh", async () => {
+      const user = userEvent.setup();
+      const onAccountCreated = vi.fn();
+      const { calls, prompt } = await reachPrompt(user, BOOKKEEPER, onAccountCreated);
+      const made = { id: 77, name: "Opening equity", type: "equity", is_active: true };
+      const fetchSpy = vi.mocked(globalThis.fetch);
+      const base = fetchSpy.getMockImplementation()!;
+      fetchSpy.mockImplementation(async (input, init) =>
+        new URL(String(input), "http://test").pathname.endsWith("/accounts") && init?.method === "POST"
+          ? Response.json(made, { status: 201 })
+          : base(input, init),
+      );
+      await user.selectOptions(within(prompt).getByLabelText("Account to absorb the difference"), "New account…");
+      await user.type(within(prompt).getByLabelText("New adjustment account name"), "Opening equity");
+      await user.click(within(prompt).getByRole("button", { name: "Create with adjustment" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Loan" })).not.toBeInTheDocument());
+      expect(onAccountCreated).toHaveBeenCalledTimes(1);
+      expect(onAccountCreated).toHaveBeenCalledWith(made);
+      expect(calls.length).toBeGreaterThan(0);
     });
 
     it("shows the error and sends no Loan request when the account can't be created", async () => {

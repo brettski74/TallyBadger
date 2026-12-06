@@ -36,9 +36,12 @@ function loan(over: Partial<Loan> = {}): Loan {
   } as Loan;
 }
 
-function show(permissions: string[], l: Loan, onRenewed = vi.fn()) {
+function show(permissions: string[], l: Loan, onRenewed = vi.fn(), onAccountCreated?: (a: Account) => void) {
   renderSignedInAs(
-    permissions, <LoanRenewSection loan={l} accounts={accounts} parties={parties} onRenewed={onRenewed} />,
+    permissions,
+    <LoanRenewSection
+      loan={l} accounts={accounts} parties={parties} onRenewed={onRenewed} onAccountCreated={onAccountCreated}
+    />,
   );
   return onRenewed;
 }
@@ -160,6 +163,21 @@ describe("Renew: closing adjustment account", () => {
     expect(calls[0].body).toEqual({ name: "Renewal fees", type: "expense", is_active: true });
     expect(calls[1].path).toMatch(/\/loans\/1\/renew$/);
     expect(calls[1].body).toMatchObject({ adjustment_account_id: 77 });
+  });
+
+  it("tells the app about the account it created, so account lists refresh", async () => {
+    const user = userEvent.setup();
+    const made = { id: 77, name: "Renewal fees", type: "expense", is_active: true };
+    mockFetch(() => new Response(JSON.stringify(made), { status: 201 }));
+    const onAccountCreated = vi.fn();
+    const onRenewed = show(BOOKKEEPER, loan(), vi.fn(), onAccountCreated);
+    await user.click(screen.getByRole("button", { name: "Renew…" }));
+    await user.selectOptions(screen.getByLabelText("Closing adjustment account"), "New account…");
+    await user.type(screen.getByLabelText("New adjustment account name"), "Renewal fees");
+    await user.click(screen.getByRole("button", { name: "Renew" }));
+    await waitFor(() => expect(onRenewed).toHaveBeenCalled());
+    expect(onAccountCreated).toHaveBeenCalledTimes(1);
+    expect(onAccountCreated).toHaveBeenCalledWith(made);
   });
 
   it("shows the error and does not renew when the account can't be created", async () => {
