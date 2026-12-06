@@ -230,13 +230,39 @@ class Projection:
     """The changes applied after ``from_date``, a recalculated payment filled in where the policy derived one."""
 
 
+def whole_months(start: date, end: date) -> int:
+    """Whole calendar months from ``start`` to ``end`` (a month from the 31st ends on a shorter month's last day)."""
+    elapsed = (end.year - start.year) * 12 + (end.month - start.month)
+    if add_months(start, elapsed, anchor_day=start.day) > end:
+        elapsed -= 1
+    return elapsed
+
+
 def remaining_amortization_months(terms: LoanTerms, on: date) -> int:
     """Months of the amortization period left on ``on``: whole months since the start date are used up."""
-    start = terms.start_date
-    elapsed = (on.year - start.year) * 12 + (on.month - start.month)
-    if add_months(start, elapsed, anchor_day=start.day) > on:
-        elapsed -= 1
-    return max(terms.amortization_months - max(elapsed, 0), 1)
+    return max(terms.amortization_months - max(whole_months(terms.start_date, on), 0), 1)
+
+
+@dataclass(frozen=True)
+class RenewalDefaults:
+    maturity_date: date
+    first_payment_date: date
+    amortization_months: int
+
+
+def renewal_defaults(terms: LoanTerms) -> RenewalDefaults:
+    """What a Renewal of this Loan starts from (#387): the same term again, the first payment one
+    period after maturity, over the amortization left at maturity."""
+    maturity = terms.maturity_date
+    term = max(1, whole_months(terms.start_date, maturity))
+    step = _STEP_DAYS.get(terms.payment_frequency)
+    return RenewalDefaults(
+        maturity_date=add_months(maturity, term, anchor_day=maturity.day),
+        first_payment_date=(
+            maturity + timedelta(days=step) if step else add_months(maturity, 1, anchor_day=maturity.day)
+        ),
+        amortization_months=remaining_amortization_months(terms, maturity),
+    )
 
 
 def recalculated_payment(terms: LoanTerms, *, on: date, balance: Decimal, annual_rate: Decimal) -> Decimal:

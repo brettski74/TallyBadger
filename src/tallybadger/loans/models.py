@@ -6,10 +6,12 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from tallybadger.audit import Audited
-from tallybadger.loans.calc import Compounding, InterestAdjustmentMode, LoanTerms, PaymentFrequency, RowKind
+from tallybadger.loans.calc import (
+    Compounding, InterestAdjustmentMode, LoanTerms, PaymentFrequency, RowKind, renewal_defaults,
+)
 from tallybadger.loans.warnings import WarningKind
 
 LoanStatus = Literal["active", "matured", "paid_out"]
@@ -235,6 +237,22 @@ class LoanWarningOut(BaseModel):
     acknowledged_at: datetime | None = None
 
 
+class LoanRenewalDefaultsOut(BaseModel):
+    """What Renew fills in when the request leaves it out, for the Renew form to start from (#387)."""
+
+    maturity_date: date
+    """The same term again from the maturity date (the request must still send one)."""
+    first_payment_date: date
+    """One payment period after the maturity date (the request must still send one)."""
+    amortization_months: int
+    new_account_name: str
+
+
+def renewal_account_name(liability_account_name: str, maturity_date: date) -> str:
+    """The default name of a Renewal's new liability account."""
+    return f"{liability_account_name} from {maturity_date}"[:120]
+
+
 class LoanOut(Audited):
     id: int
     name: str
@@ -276,6 +294,17 @@ class LoanOut(Audited):
     """Unacknowledged warnings."""
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def renewal_defaults(self) -> LoanRenewalDefaultsOut:
+        defaults = renewal_defaults(self.calc_terms())
+        return LoanRenewalDefaultsOut(
+            maturity_date=defaults.maturity_date,
+            first_payment_date=defaults.first_payment_date,
+            amortization_months=defaults.amortization_months,
+            new_account_name=renewal_account_name(self.liability_account_name, self.maturity_date),
+        )
 
     def calc_terms(self) -> LoanTerms:
         return LoanTerms(

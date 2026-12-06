@@ -14,50 +14,9 @@ interface Props {
   onRenewed: (renewal: Loan) => void;
 }
 
-function parse(iso: string): [number, number, number] {
-  const [y, m, d] = iso.split("-").map(Number);
-  return [y, m, d];
-}
-
 function iso(y: number, m: number, d: number): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${y}-${pad(m)}-${pad(d)}`;
-}
-
-/** `date` plus `months` calendar months, the day clamped to the month's last day. */
-function addMonths(date: string, months: number): string {
-  const [y, m, d] = parse(date);
-  const index = y * 12 + (m - 1) + months;
-  const year = Math.floor(index / 12);
-  const month = (index % 12) + 1;
-  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return iso(year, month, Math.min(d, last));
-}
-
-function addDays(date: string, days: number): string {
-  const [y, m, d] = parse(date);
-  const t = new Date(Date.UTC(y, m - 1, d + days));
-  return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
-}
-
-function wholeMonths(start: string, end: string): number {
-  const [y1, m1, d1] = parse(start);
-  const [y2, m2, d2] = parse(end);
-  return (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0);
-}
-
-/** The first payment one period after maturity, at the maturing Loan's frequency. */
-function firstPaymentAfter(loan: Loan): string {
-  switch (loan.payment_frequency) {
-    case "weekly":
-    case "accelerated_weekly":
-      return addDays(loan.maturity_date, 7);
-    case "fortnightly":
-    case "accelerated_fortnightly":
-      return addDays(loan.maturity_date, 14);
-    default:
-      return addMonths(loan.maturity_date, 1);
-  }
 }
 
 /** Today in the browser's time zone, as YYYY-MM-DD. */
@@ -85,12 +44,11 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
   const [lenderBalance, setLenderBalance] = useState(loan.current_balance);
   const [rate, setRate] = useState(rateText(loan.current_rate));
   const [payment, setPayment] = useState(loan.current_payment ?? "");
-  const [maturity, setMaturity] = useState(() =>
-    addMonths(loan.maturity_date, Math.max(1, wholeMonths(loan.start_date, loan.maturity_date))),
-  );
-  const [firstPayment, setFirstPayment] = useState(() => firstPaymentAfter(loan));
+  const defaults = loan.renewal_defaults;
+  const [maturity, setMaturity] = useState(defaults.maturity_date);
+  const [firstPayment, setFirstPayment] = useState(defaults.first_payment_date);
   const [chosenAccount, setChosenAccount] = useState<"reuse" | "new" | null>(null);
-  const [newAccountName, setNewAccountName] = useState(`${loan.liability_account_name} from ${loan.maturity_date}`);
+  const [newAccountName, setNewAccountName] = useState(defaults.new_account_name);
   const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

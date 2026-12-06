@@ -27,7 +27,12 @@ function loan(over: Partial<Loan> = {}): Loan {
     interest_account_name: "Mortgage interest", start_date: "2021-04-15", maturity_date: "2026-04-15",
     payment_frequency: "monthly", first_payment_date: "2021-05-15", current_rate: "6.000000",
     current_payment: "639.81", current_balance: "99000.00", payout_date: null, renewal_loan_id: null,
-    renewal_loan_name: null, ...over,
+    renewal_loan_name: null,
+    renewal_defaults: {
+      maturity_date: "2031-04-15", first_payment_date: "2026-05-15", amortization_months: 240,
+      new_account_name: "Mortgage - 12 Elm St from 2026-04-15",
+    },
+    ...over,
   } as Loan;
 }
 
@@ -54,7 +59,7 @@ describe("Loan Renew dialog", () => {
     expect(screen.getByLabelText("Lender balance at maturity")).toHaveValue("99000.00");
     expect(screen.getByLabelText("Annual rate (%)")).toHaveValue("6");
     expect(screen.getByLabelText("Payment")).toHaveValue("639.81");
-    // The same term again, and the first payment one period after maturity.
+    // The server's defaults: the same term again, and the first payment one period after maturity.
     expect(screen.getByLabelText("New maturity date")).toHaveValue("2031-04-15");
     expect(screen.getByLabelText("First payment date")).toHaveValue("2026-05-15");
     expect(screen.getByLabelText("Reuse Mortgage - 12 Elm St")).toBeChecked();

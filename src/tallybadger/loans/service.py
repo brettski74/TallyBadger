@@ -747,10 +747,9 @@ class LoanService(ActsAs):
             account = payload.account or ("reuse" if lender_party_id == old.lender_party_id else "new")
             liability_account_id = old.liability_account_id
             if account == "new":
-                name = payload.new_account_name or f"{old.liability_account_name} from {old.maturity_date}"
-                liability_account_id = tx._ledger.create_account(
-                    AccountCreate(name=name[:120], type="liability"),
-                ).id
+                liability_account_id = tx._ledger.create_account(AccountCreate(
+                    name=payload.new_account_name or old.renewal_defaults.new_account_name, type="liability",
+                )).id
             frequency = payload.payment_frequency or old.payment_frequency
             second_day = payload.second_payment_day
             if second_day is None and frequency == "semi_monthly" == old.payment_frequency:
@@ -763,9 +762,7 @@ class LoanService(ActsAs):
                     interest_account_id=payload.interest_account_id or old.interest_account_id,
                     start_date=old.maturity_date,
                     maturity_date=payload.maturity_date,
-                    amortization_months=payload.amortization_months or max(
-                        1, old.amortization_months - _whole_months(old.start_date, old.maturity_date),
-                    ),
+                    amortization_months=payload.amortization_months or old.renewal_defaults.amortization_months,
                     compounding=payload.compounding or old.compounding,
                     payment_frequency=frequency,
                     first_payment_date=payload.first_payment_date,
@@ -1241,11 +1238,6 @@ class LoanService(ActsAs):
                 f'Loan "{loan["name"]}" is reconciled to {loan["reconciled_on"]}: nothing dated on or before '
                 f"then can change ({what})"
             )
-
-
-def _whole_months(start: date, end: date) -> int:
-    """Whole calendar months from ``start`` to ``end``."""
-    return (end.year - start.year) * 12 + end.month - start.month - (end.day < start.day)
 
 
 def _calc_terms(loan: dict) -> LoanTerms:

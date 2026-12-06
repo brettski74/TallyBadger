@@ -31,6 +31,10 @@ function loan(over: Partial<Loan> = {}): Loan {
     payment_frequency: "monthly", first_payment_date: "2026-02-15", second_payment_day: null,
     rate_change_policy: "held", grace_days: 5, predecessor_loan_id: null, predecessor_loan_name: null,
     renewal_loan_id: null, renewal_loan_name: null, payout_date: null,
+    renewal_defaults: {
+      maturity_date: "2036-01-15", first_payment_date: "2031-02-15", amortization_months: 240,
+      new_account_name: "Mortgage - 12 Elm St from 2031-01-15",
+    },
     current_rate: "6.000000", current_payment: "639.81", current_balance: "98765.43",
     changes: [{ id: 1, effective_date: "2026-01-15", annual_rate: "6.000000", payment: "639.81", ...audit }],
     reconciliations: [{

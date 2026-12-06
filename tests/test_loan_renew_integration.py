@@ -69,6 +69,17 @@ def get(api, loan_id: int) -> dict:
     return r.json()
 
 
+def test_a_loan_offers_its_renewal_defaults(api, chart, ledger) -> None:
+    loan = matured_elm_st(api, chart, ledger)
+
+    assert get(api, loan["id"])["renewal_defaults"] == {
+        "maturity_date": "2026-07-15",  # the same three-month term again
+        "first_payment_date": "2026-05-15",
+        "amortization_months": 297,
+        "new_account_name": "Mortgage - 12 Elm St from 2026-04-15",
+    }
+
+
 def test_renew_reusing_the_account_closes_the_maturing_loan_and_opens_the_renewal_after_it(
     api, chart, ledger, today,
 ) -> None:

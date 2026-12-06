@@ -22,6 +22,7 @@ from tallybadger.loans.calc import (
     period_start,
     periodic_rate,
     project_schedule,
+    renewal_defaults,
     scheduled_payment_dates,
     standard_payment,
     unposted_interest,
@@ -525,3 +526,37 @@ def test_period_start_is_the_scheduled_date_one_period_before(frequency, first, 
         second_payment_day=second_day,
     )
     assert period_start(terms, scheduled) == expected
+
+
+# --- renewal defaults (#387) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("frequency, first_payment", [
+    ("monthly", date(2031, 2, 15)),
+    ("semi_monthly", date(2031, 2, 15)),
+    ("weekly", date(2031, 1, 22)),
+    ("accelerated_fortnightly", date(2031, 1, 29)),
+])
+def test_a_renewal_defaults_to_the_same_term_one_period_on_over_the_amortization_left(frequency, first_payment) -> None:
+    terms = LoanTerms(
+        start_date=date(2026, 1, 15), maturity_date=date(2031, 1, 15), amortization_months=300,
+        compounding="semi_annual", payment_frequency=frequency, first_payment_date=date(2026, 2, 15),
+        second_payment_day=1 if frequency == "semi_monthly" else None,
+    )
+
+    defaults = renewal_defaults(terms)
+
+    assert (defaults.maturity_date, defaults.first_payment_date, defaults.amortization_months) == (
+        date(2036, 1, 15), first_payment, 240,
+    )
+
+
+def test_a_renewal_of_a_loan_shorter_than_a_month_defaults_to_a_one_month_term() -> None:
+    terms = LoanTerms(
+        start_date=date(2026, 1, 15), maturity_date=date(2026, 2, 1), amortization_months=1,
+        compounding="monthly", payment_frequency="monthly", first_payment_date=date(2026, 2, 1),
+    )
+
+    defaults = renewal_defaults(terms)
+
+    assert (defaults.maturity_date, defaults.amortization_months) == (date(2026, 3, 1), 1)

@@ -116,6 +116,17 @@ export interface Loan extends AuditFields {
   warnings: LoanWarning[];
   /** Unacknowledged warnings. */
   warning_count: number;
+  /** What Renew starts from (#387), worked out by the server. */
+  renewal_defaults: LoanRenewalDefaults;
+}
+
+export interface LoanRenewalDefaults {
+  /** The same term again from the maturity date. */
+  maturity_date: string;
+  /** One payment period after the maturity date. */
+  first_payment_date: string;
+  amortization_months: number;
+  new_account_name: string;
 }
 
 export type LoanWarningKind =
