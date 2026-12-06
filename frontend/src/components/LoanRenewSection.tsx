@@ -5,6 +5,7 @@ import { errorText } from "../api/errors";
 import { type Loan, type LoanRenewInput, renewLoan } from "../api/loans";
 import type { Party } from "../api/parties";
 import { useCan } from "../auth/permissions";
+import { formChordKeyDown } from "../lib/keyboardChords";
 
 interface Props {
   loan: Loan;
@@ -106,7 +107,12 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
         creates the Renewal from it. Amortization, payment frequency, compounding and the rate-change policy carry
         over.
       </p>
-      <form className="loan-renew-form" aria-label="Renew Loan" onSubmit={(e) => void submit(e)}>
+      <form
+        className="loan-renew-form"
+        aria-label="Renew Loan"
+        onSubmit={(e) => void submit(e)}
+        onKeyDown={formChordKeyDown()}
+      >
         <label>
           Name
           <input required value={name} onChange={(e) => setName(e.target.value)} />

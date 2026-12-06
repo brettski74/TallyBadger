@@ -99,6 +99,17 @@ describe("Loan Renew dialog", () => {
     });
   });
 
+  it("renews with Ctrl+S", async () => {
+    const user = userEvent.setup();
+    const renewal = loan({ id: 9, status: "active" });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(renewal), { status: 201 }));
+    const onRenewed = show(BOOKKEEPER, loan());
+    await user.click(screen.getByRole("button", { name: "Renew…" }));
+    await user.click(screen.getByLabelText("Annual rate (%)"));
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(onRenewed).toHaveBeenCalledWith(renewal));
+  });
+
   it("is hidden without loans:manage", () => {
     show(VIEWER, loan());
     expect(screen.queryByRole("button", { name: "Renew…" })).not.toBeInTheDocument();

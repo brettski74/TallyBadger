@@ -21,7 +21,7 @@ import {
 } from "../api/loans";
 import type { Party } from "../api/parties";
 import { useCan } from "../auth/permissions";
-import { isNewChord } from "../lib/keyboardChords";
+import { isNewChord, isSaveChord } from "../lib/keyboardChords";
 import {
   newActionTooltip,
   newAriaKeyShortcuts,
@@ -577,7 +577,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   saveRef.current = save;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+      if (isSaveChord(e)) {
         e.preventDefault();
         void saveRef.current();
       }

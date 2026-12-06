@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Trash2 } from "lucide-react";
 
 import { errorText } from "../api/errors";
+import { formChordKeyDown } from "../lib/keyboardChords";
 import {
   Compounding,
   Loan,
@@ -249,6 +250,7 @@ export function LoanTermsForm({ loan, onSaved, onCancel }: TermsProps) {
       aria-label="Edit loan terms"
       className="loan-terms-form"
       noValidate
+      onKeyDown={formChordKeyDown(() => setForm(initial))}
       onSubmit={(e) => {
         e.preventDefault();
         void save();

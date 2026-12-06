@@ -98,6 +98,17 @@ describe("Loan Pay out", () => {
     }]);
   });
 
+  it("pays out with Ctrl+S", async () => {
+    const paidOut = loan({ status: "paid_out", payout_date: "2026-04-01" });
+    const calls = mockApi(() => Response.json(paidOut));
+    const onChanged = show(BOOKKEEPER, loan());
+    const dialog = await openDialog();
+    await userEvent.type(within(dialog).getByLabelText("Payout date"), "2026-04-01");
+    await userEvent.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(paidOut));
+    expect(calls).toEqual([{ method: "POST", path: "/loans/1/payout", body: { payout_date: "2026-04-01" } }]);
+  });
+
   it("shows the remaining balance before anything is adjusted, then pays out against a chosen account", async () => {
     const paidOut = loan({ status: "paid_out", payout_date: "2026-04-01" });
     const calls = mockApi((c) => (

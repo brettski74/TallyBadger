@@ -5,6 +5,7 @@ import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
 import { type Loan, type LoanReconciliationInput, getLoan, reconcileLoan, removeLoanReconciliation } from "../api/loans";
 import { useCan } from "../auth/permissions";
+import { formChordKeyDown } from "../lib/keyboardChords";
 import { formatMoney } from "./loanLabels";
 import { TableRowIconButton } from "./TableRowIconButton";
 
@@ -111,7 +112,7 @@ export function LoanReconciliationsSection({ loan, accounts, onChanged }: Props)
         </tbody>
       </table>
       {canManage && (
-        <form className="loan-reconcile-form" onSubmit={(e) => void submit(e)}>
+        <form className="loan-reconcile-form" onSubmit={(e) => void submit(e)} onKeyDown={formChordKeyDown()}>
           <label>
             Statement date
             <input type="date" required value={reconciledOn} onChange={(e) => setReconciledOn(e.target.value)} />

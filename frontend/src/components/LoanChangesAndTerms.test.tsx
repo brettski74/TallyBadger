@@ -189,6 +189,26 @@ describe("Correcting a Loan's terms", () => {
     expect(await within(form).findByRole("alert")).toHaveTextContent("is reconciled to 2026-03-20");
   });
 
+  it("saves with Ctrl+S and discards the corrections with Ctrl+Shift+D", async () => {
+    const calls = mockApi();
+    const user = userEvent.setup();
+    const dialog = await openLoan(BOOKKEEPER);
+    await user.click(within(dialog).getByRole("button", { name: "Edit terms" }));
+    const form = within(dialog).getByRole("form", { name: "Edit loan terms" });
+    const grace = within(form).getByLabelText("Grace period (days)");
+    await user.clear(grace);
+    await user.type(grace, "9");
+    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+    expect(grace).toHaveValue("5");
+    expect(within(form).getByRole("button", { name: "Save terms" })).toBeDisabled();
+
+    await user.clear(grace);
+    await user.type(grace, "7");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(within(dialog).queryByRole("form", { name: "Edit loan terms" })).not.toBeInTheDocument());
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ grace_days: 7 });
+  });
+
   it("hides Edit terms without loans:manage", async () => {
     mockApi();
     const dialog = await openLoan(VIEWER);

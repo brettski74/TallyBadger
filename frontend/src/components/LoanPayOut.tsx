@@ -4,6 +4,7 @@ import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
 import { type Loan, type LoanPayoutInput, PayoutBalanceError, payOutLoan } from "../api/loans";
 import { useCan } from "../auth/permissions";
+import { formChordKeyDown } from "../lib/keyboardChords";
 import { formatMoney } from "./loanLabels";
 
 interface Props {
@@ -106,7 +107,13 @@ function PayOutDialog({ loan, accounts, onClose, onPaidOut }: DialogProps) {
   }
 
   return (
-    <dialog ref={ref} className="cheque-dialog" aria-labelledby="loan-payout-title" onClose={onClose}>
+    <dialog
+      ref={ref}
+      className="cheque-dialog"
+      aria-labelledby="loan-payout-title"
+      onClose={onClose}
+      onKeyDown={formChordKeyDown()}
+    >
       <form className="cheque-dialog-inner loan-payout-form" onSubmit={(e) => void submit(e)}>
         <h2 id="loan-payout-title">Pay out {loan.name}</h2>
         <p className="muted">

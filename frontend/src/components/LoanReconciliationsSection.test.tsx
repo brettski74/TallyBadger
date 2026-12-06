@@ -115,6 +115,15 @@ describe("Loan reconciliations section", () => {
     }]);
   });
 
+  it("records a reconciliation with Ctrl+S", async () => {
+    const calls = mockApi(() => Response.json(loan([opening, march]), { status: 201 }));
+    show(BOOKKEEPER, loan([opening]));
+    await userEvent.type(screen.getByLabelText("Statement date"), "2026-03-15");
+    await userEvent.type(screen.getByLabelText("Lender balance"), "100372.19");
+    await userEvent.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(calls).toHaveLength(1));
+  });
+
   it("records a reconciliation against a chosen adjustment account", async () => {
     const calls = mockApi(() => Response.json(loan([opening, march]), { status: 201 }));
     show(BOOKKEEPER, loan([opening]));
