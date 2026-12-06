@@ -1,4 +1,11 @@
-import type { Compounding, InterestAdjustmentMode, LoanStatus, PaymentFrequency, RateChangePolicy } from "../api/loans";
+import type {
+  Compounding,
+  InterestAdjustmentMode,
+  LoanStatus,
+  OddDaysMethod,
+  PaymentFrequency,
+  RateChangePolicy,
+} from "../api/loans";
 
 // Display labels and formats shared by the Loans tab's components.
 
@@ -7,6 +14,10 @@ export const COMPOUNDING_LABELS: Record<Compounding, string> = {
   monthly: "Monthly",
   semi_annual: "Semi-annual",
   annual: "Annual",
+};
+export const ODD_DAYS_LABELS: Record<OddDaysMethod, string> = {
+  simple: "Simple",
+  compound: "Compound",
 };
 export const FREQUENCY_LABELS: Record<PaymentFrequency, string> = {
   monthly: "Monthly",

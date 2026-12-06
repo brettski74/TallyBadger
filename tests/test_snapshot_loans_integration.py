@@ -38,7 +38,7 @@ def seeded(api, chart, ledger) -> dict:
         chart, name="Oak Ave mortgage", liability_account_id=chart["mortgage2"], start_date="2025-06-01",
         maturity_date="2028-06-01", first_payment_date="2025-06-15", opening_balance="80000.00",
         payment_frequency="semi_monthly", second_payment_day=30, interest_adjustment_date=None,
-        adjustment_account_id=chart["equity"], payment="420.00",
+        adjustment_account_id=chart["equity"], payment="420.00", odd_days_method="compound",
     ))
     assert oak.status_code == 201, oak.text
     assert oak.json()["reconciliations"][0]["adjustment_entry_id"] is not None
@@ -89,6 +89,23 @@ def _without_loan_entry_columns(archive: bytes) -> bytes:
         row.pop("loan_entry_kind", None)
     members["journal_entries.json"] = json.dumps(envelope).encode()
     return _pack({i["path"]: members[i["path"]] for i in meta["member_manifest"]}, meta)
+
+
+def test_loan_rows_without_an_odd_days_method_import_as_simple(integration_db_url: str, api, seeded) -> None:
+    # A 2.4.0 archive exported before migration 045 added the column.
+    archive = _export(integration_db_url, "data")
+    members = _members(archive)
+    meta = json.loads(members.pop("metadata.json"))
+    envelope = json.loads(members["loans.json"])
+    for row in envelope["rows"]:
+        row.pop("odd_days_method")
+    members["loans.json"] = json.dumps(envelope).encode()
+
+    _import(integration_db_url, _pack({i["path"]: members[i["path"]] for i in meta["member_manifest"]}, meta))
+
+    assert {r["name"]: r["odd_days_method"] for r in _table(integration_db_url, "loans")} == {
+        "Elm St mortgage": "simple", "Oak Ave mortgage": "simple",
+    }
 
 
 def test_an_archive_from_before_loans_still_imports(integration_db_url: str, seeded) -> None:

@@ -3,11 +3,16 @@
 Rates are nominal annual percentages (``Decimal("4.99")`` is 4.99%). The equivalent periodic
 rate for ``f`` payments a year from nominal rate ``j`` compounded ``m`` times a year is
 ``(1 + j/m)^(m/f) - 1``; the equivalent daily rate uses ``f = 365`` (365-day years; other
-day counts are #379). Money is rounded to the cent, half up.
+day counts are #379). Interest is rounded to the cent, half up; standard payments are rounded
+up to the next cent, so they always repay the balance within the amortization period.
 
-An interest period that is exactly one scheduled period is charged ``balance x periodic``;
-any other interval (a partial first period, the interest adjustment period) is charged
-``balance x ((1 + daily)^days - 1)``.
+An interest period that is exactly one scheduled period is charged ``balance x periodic``.
+Any other interval (a partial first period, the interest adjustment period, a period with
+off-schedule activity) is an odd-days interval, charged by the Loan's odd-days method on the
+effective annual rate ``e = (1 + j/m)^m - 1``:
+
+- ``simple``: ``balance x e x days / 365``
+- ``compound``: ``balance x ((1 + e)^(days / 365) - 1)``, i.e. ``balance x ((1 + daily)^days - 1)``
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, localcontext
 from typing import Literal, get_args
 
 from tallybadger.ledger.schedule import add_months, safe_day
@@ -25,10 +30,12 @@ PaymentFrequency = Literal[
     "monthly", "semi_monthly", "fortnightly", "weekly", "accelerated_fortnightly", "accelerated_weekly",
 ]
 InterestAdjustmentMode = Literal["separate", "deducted_from_advance"]
+OddDaysMethod = Literal["simple", "compound"]
 RowKind = Literal["payment", "interest_adjustment"]
 
 COMPOUNDINGS: tuple[str, ...] = get_args(Compounding)
 PAYMENT_FREQUENCIES: tuple[str, ...] = get_args(PaymentFrequency)
+ODD_DAYS_METHODS: tuple[str, ...] = get_args(OddDaysMethod)
 
 _COMPOUNDS_PER_YEAR: dict[str, int] = {"monthly": 12, "semi_annual": 2, "annual": 1}
 _PAYMENTS_PER_YEAR: dict[str, int] = {
@@ -46,6 +53,11 @@ DAYS_PER_YEAR = 365
 
 def to_cents(value: Decimal) -> Decimal:
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _payment_cents(value: Decimal) -> Decimal:
+    """A payment rounded up to the next cent: rounding down would leave the Loan short at the end."""
+    return value.quantize(CENT, rounding=ROUND_CEILING)
 
 
 def payments_per_year(frequency: str) -> int:
@@ -75,12 +87,12 @@ def daily_rate(annual_rate: Decimal, compounding: str) -> Decimal:
 
 def _level_payment(balance: Decimal, rate: Decimal, periods: int) -> Decimal:
     if periods < 1:
-        return to_cents(balance)
+        return _payment_cents(balance)
     with localcontext() as ctx:
         ctx.prec = _PRECISION
         if rate == 0:
-            return to_cents(balance / periods)
-        return to_cents(balance * rate / (1 - (1 + rate) ** -periods))
+            return _payment_cents(balance / periods)
+        return _payment_cents(balance * rate / (1 - (1 + rate) ** -periods))
 
 
 def standard_payment(
@@ -93,17 +105,26 @@ def standard_payment(
     divisor = _ACCELERATED_DIVISOR.get(frequency)
     if divisor is not None:
         monthly = standard_payment(balance, annual_rate, compounding, "monthly", amortization_months)
-        return to_cents(monthly / divisor)
+        return _payment_cents(monthly / divisor)
     periods = round(Decimal(amortization_months) * payments_per_year(frequency) / 12)
     return _level_payment(Decimal(balance), periodic_rate(annual_rate, compounding, frequency), periods)
 
 
-def interest_over_days(balance: Decimal, annual_rate: Decimal, compounding: str, days: int) -> Decimal:
-    """Interest on a constant ``balance`` for ``days`` days at the daily equivalent rate, unrounded."""
+def interest_over_days(
+    balance: Decimal, annual_rate: Decimal, compounding: str, days: int, method: OddDaysMethod = "simple",
+) -> Decimal:
+    """Interest on a constant ``balance`` for an odd ``days`` days by ``method``, unrounded.
+
+    ``simple`` charges the effective annual rate pro rata over a 365-day year; ``compound``
+    compounds it over the days (the equivalent daily rate, compounded daily).
+    """
     if days <= 0:
         return Decimal(0)
     with localcontext() as ctx:
         ctx.prec = _PRECISION
+        if method == "simple":
+            effective = _equivalent_rate(annual_rate, compounding, 1)
+            return balance * effective * days / DAYS_PER_YEAR
         return balance * ((1 + daily_rate(annual_rate, compounding)) ** days - 1)
 
 
@@ -123,6 +144,7 @@ class LoanTerms:
     second_payment_day: int | None = None
     interest_adjustment_date: date | None = None
     interest_adjustment_mode: str | None = None
+    odd_days_method: OddDaysMethod = "simple"
 
 
 def _semi_monthly_days(terms: LoanTerms) -> tuple[int, int]:
@@ -422,7 +444,9 @@ def interest_charge(
         for start, end in zip(breaks, breaks[1:]):
             running += sum((a for d, a in inside if d == start), Decimal(0))
             if running > 0:
-                total += interest_over_days(running, _rate_on(rates, start), terms.compounding, (end - start).days)
+                total += interest_over_days(
+                    running, _rate_on(rates, start), terms.compounding, (end - start).days, terms.odd_days_method,
+                )
         return to_cents(total)
 
 

@@ -5,6 +5,8 @@ import { messageFromErrorBody } from "./errors";
 
 export type LoanStatus = "active" | "matured" | "paid_out";
 export type Compounding = "monthly" | "semi_annual" | "annual";
+/** How interest is charged for an interval that isn't exactly one scheduled period. */
+export type OddDaysMethod = "simple" | "compound";
 export type PaymentFrequency =
   | "monthly"
   | "semi_monthly"
@@ -21,6 +23,7 @@ export interface LoanTermsInput {
   maturity_date: string;
   amortization_months: number;
   compounding: Compounding;
+  odd_days_method: OddDaysMethod;
   payment_frequency: PaymentFrequency;
   first_payment_date: string;
   second_payment_day?: number | null;
@@ -96,6 +99,7 @@ export interface Loan extends AuditFields {
   maturity_date: string;
   amortization_months: number;
   compounding: Compounding;
+  odd_days_method: OddDaysMethod;
   payment_frequency: PaymentFrequency;
   first_payment_date: string;
   second_payment_day: number | null;
@@ -279,6 +283,7 @@ export type LoanPatchInput = Partial<
     | "maturity_date"
     | "amortization_months"
     | "compounding"
+    | "odd_days_method"
     | "payment_frequency"
     | "first_payment_date"
     | "second_payment_day"

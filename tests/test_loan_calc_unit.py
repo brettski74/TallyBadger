@@ -81,13 +81,13 @@ def test_standard_monthly_payment_matches_published_canadian_examples() -> None:
 
 
 def test_accelerated_payments_are_the_monthly_payment_halved_or_quartered() -> None:
-    # $639.81 / 2 = 319.905 and / 4 = 159.9525, rounded half up to the cent.
+    # $639.81 / 2 = 319.905 and / 4 = 159.9525, rounded up to the next cent.
     assert standard_payment(
         Decimal("100000"), Decimal("6"), "semi_annual", "accelerated_fortnightly", 300,
     ) == Decimal("319.91")
     assert standard_payment(
         Decimal("100000"), Decimal("6"), "semi_annual", "accelerated_weekly", 300,
-    ) == Decimal("159.95")
+    ) == Decimal("159.96")
 
 
 def test_non_accelerated_fortnightly_and_weekly_amortize_over_the_same_period() -> None:
@@ -95,9 +95,18 @@ def test_non_accelerated_fortnightly_and_weekly_amortize_over_the_same_period() 
     weekly = standard_payment(Decimal("100000"), Decimal("6"), "semi_annual", "weekly", 300)
     semi_monthly = standard_payment(Decimal("100000"), Decimal("6"), "semi_annual", "semi_monthly", 300)
     # Less than the accelerated figure: a year of them pays exactly what 12 monthly payments do, less interest saved.
-    assert fortnightly == Decimal("294.90")
+    assert fortnightly == Decimal("294.91")
     assert weekly == Decimal("147.37")
     assert semi_monthly == Decimal("319.51")
+
+
+def test_standard_payments_round_up_to_the_next_cent_so_the_loan_is_repaid_within_its_amortization() -> None:
+    # The level payment is $294.9037... a fortnight and $147.3680... a week: rounding to the
+    # nearest cent would fall short of repaying the balance over the amortization period.
+    assert standard_payment(Decimal("100000"), Decimal("6"), "semi_annual", "fortnightly", 300) == Decimal("294.91")
+    assert standard_payment(Decimal("100000"), Decimal("6"), "semi_annual", "weekly", 300) == Decimal("147.37")
+    # Already a whole number of cents: nothing to round.
+    assert standard_payment(Decimal("1200"), Decimal("0"), "semi_annual", "monthly", 12) == Decimal("100.00")
 
 
 def test_standard_payment_at_zero_rate_is_the_balance_spread_evenly() -> None:
@@ -118,6 +127,9 @@ def _terms(**overrides) -> LoanTerms:
         second_payment_day=None,
         interest_adjustment_date=None,
         interest_adjustment_mode=None,
+        # The daily-basis expectations below are worked out with the compounding odd-days
+        # formula; the simple one has its own tests.
+        odd_days_method="compound",
     )
     base.update(overrides)
     return LoanTerms(**base)
@@ -560,3 +572,64 @@ def test_a_renewal_of_a_loan_shorter_than_a_month_defaults_to_a_one_month_term()
     defaults = renewal_defaults(terms)
 
     assert (defaults.maturity_date, defaults.amortization_months) == (date(2026, 3, 1), 1)
+
+
+# --- odd-days interest: simple or compound ---------------------------------------------------
+#
+# 5% compounded semi-annually has an effective annual rate of 1.025^2 - 1 = 5.0625%. On
+# $250,000 for 10 days the simple odd-days formula gives 250000 x 0.050625 x 10/365 = $346.7466
+# and the compounding one 250000 x (1.050625^(10/365) - 1) = $338.4839.
+
+def _odd_days_terms(**overrides) -> LoanTerms:
+    # A first payment 10 days after the start date: the first charge is an odd period.
+    return _terms(
+        start_date=date(2026, 1, 22), first_payment_date=date(2026, 2, 1), compounding="semi_annual", **overrides,
+    )
+
+
+def _first_charge(terms: LoanTerms) -> Decimal:
+    charges = interest_charges(
+        terms, since=terms.start_date, balance=Decimal("250000"), until=terms.first_payment_date,
+        rates=[(terms.start_date, Decimal("5"))],
+    )
+    assert [c.date for c in charges] == [terms.first_payment_date]
+    return charges[0].amount
+
+
+def test_the_simple_odd_days_method_charges_the_effective_annual_rate_pro_rata_over_365_days() -> None:
+    assert _first_charge(_odd_days_terms(odd_days_method="simple")) == Decimal("346.75")
+
+
+def test_the_compound_odd_days_method_compounds_the_effective_annual_rate_over_the_days() -> None:
+    assert _first_charge(_odd_days_terms(odd_days_method="compound")) == Decimal("338.48")
+
+
+def test_loan_terms_default_to_the_simple_odd_days_method() -> None:
+    terms = LoanTerms(
+        start_date=date(2026, 1, 22), maturity_date=date(2031, 1, 1), amortization_months=300,
+        compounding="semi_annual", payment_frequency="monthly", first_payment_date=date(2026, 2, 1),
+    )
+    assert terms.odd_days_method == "simple"
+    assert _first_charge(terms) == Decimal("346.75")
+
+
+@pytest.mark.parametrize("method", ["simple", "compound"])
+def test_a_regular_period_is_charged_at_the_periodic_rate_whichever_odd_days_method(method) -> None:
+    # One whole month at 6% compounded semi-annually: 100000 x 0.4938622% = $493.86.
+    terms = _terms(odd_days_method=method)
+    charges = interest_charges(
+        terms, since=date(2026, 2, 1), balance=Decimal("100000"), until=date(2026, 3, 1),
+        rates=[(terms.start_date, Decimal("6"))],
+    )
+    assert [(c.date, c.amount) for c in charges] == [(date(2026, 3, 1), Decimal("493.86"))]
+
+
+def test_the_simple_method_charges_each_run_of_days_at_its_own_balance() -> None:
+    # $10,000 paid down 4 days into the 10-day odd period: 250000 x 0.050625 x 4/365
+    # + 240000 x 0.050625 x 6/365 = 138.6986 + 199.7260 = $338.42.
+    terms = _odd_days_terms(odd_days_method="simple")
+    charges = interest_charges(
+        terms, since=terms.start_date, balance=Decimal("250000"), until=terms.first_payment_date,
+        rates=[(terms.start_date, Decimal("5"))], activity=[(date(2026, 1, 26), Decimal("-10000"))],
+    )
+    assert charges[0].amount == Decimal("338.42")

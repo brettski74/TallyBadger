@@ -5,6 +5,7 @@ import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
 import {
   Compounding,
+  OddDaysMethod,
   InterestAdjustmentMode,
   Loan,
   LoanCreateInput,
@@ -42,6 +43,7 @@ import { LoanChangesSection, LoanTermsForm } from "./LoanChangesAndTerms";
 import {
   ADJUSTMENT_MODE_LABELS,
   COMPOUNDING_LABELS,
+  ODD_DAYS_LABELS,
   FREQUENCY_LABELS,
   POLICY_LABELS,
   STATUS_LABELS,
@@ -76,6 +78,7 @@ interface Form {
   maturity_date: string;
   amortization_months: string;
   compounding: Compounding;
+  odd_days_method: OddDaysMethod;
   payment_frequency: PaymentFrequency;
   first_payment_date: string;
   second_payment_day: string;
@@ -99,6 +102,7 @@ const EMPTY_FORM: Form = {
   maturity_date: "",
   amortization_months: "",
   compounding: "semi_annual",
+  odd_days_method: "simple",
   payment_frequency: "monthly",
   first_payment_date: "",
   second_payment_day: "",
@@ -120,6 +124,7 @@ function termsOf(f: Form): LoanTermsInput | null {
     maturity_date: f.maturity_date,
     amortization_months: months,
     compounding: f.compounding,
+    odd_days_method: f.odd_days_method,
     payment_frequency: f.payment_frequency,
     first_payment_date: f.first_payment_date,
     second_payment_day: f.payment_frequency === "semi_monthly" ? Number(f.second_payment_day) : null,
@@ -408,6 +413,7 @@ function LoanDialog({ loan, canManage, accounts, parties, onOpenLoan, onChanged,
     ["Maturity date", loan.maturity_date],
     ["Amortization", `${loan.amortization_months} months`],
     ["Compounding", COMPOUNDING_LABELS[loan.compounding]],
+    ["Odd-days interest", ODD_DAYS_LABELS[loan.odd_days_method]],
     ["Payment frequency", FREQUENCY_LABELS[loan.payment_frequency]],
     ["First payment date", loan.first_payment_date],
     ["Second payment day", loan.second_payment_day == null ? "—" : String(loan.second_payment_day)],
@@ -694,6 +700,19 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
               {(Object.keys(COMPOUNDING_LABELS) as Compounding[]).map((c) => (
                 <option key={c} value={c}>
                   {COMPOUNDING_LABELS[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="cheque-form-col">
+            Odd-days interest
+            <select
+              value={form.odd_days_method}
+              onChange={(e) => field("odd_days_method", e.target.value as OddDaysMethod)}
+            >
+              {(Object.keys(ODD_DAYS_LABELS) as OddDaysMethod[]).map((m) => (
+                <option key={m} value={m}>
+                  {ODD_DAYS_LABELS[m]}
                 </option>
               ))}
             </select>

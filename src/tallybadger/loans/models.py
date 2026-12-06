@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, computed_field, field_validator, model_va
 
 from tallybadger.audit import Audited
 from tallybadger.loans.calc import (
-    Compounding, InterestAdjustmentMode, LoanTerms, PaymentFrequency, RowKind, renewal_defaults,
+    Compounding, InterestAdjustmentMode, LoanTerms, OddDaysMethod, PaymentFrequency, RowKind, renewal_defaults,
 )
 from tallybadger.loans.warnings import WarningKind
 
@@ -25,6 +25,8 @@ class LoanTermsIn(BaseModel):
     maturity_date: date
     amortization_months: int = Field(gt=0, le=1200)
     compounding: Compounding = "semi_annual"
+    odd_days_method: OddDaysMethod = "simple"
+    """How interest is charged for an interval that isn't exactly one scheduled period."""
     payment_frequency: PaymentFrequency
     first_payment_date: date
     second_payment_day: int | None = Field(default=None, ge=1, le=31)
@@ -80,6 +82,7 @@ class LoanTermsIn(BaseModel):
             second_payment_day=self.second_payment_day,
             interest_adjustment_date=self.interest_adjustment_date,
             interest_adjustment_mode=self.interest_adjustment_mode,
+            odd_days_method=self.odd_days_method,
         )
 
 
@@ -163,8 +166,8 @@ class LoanRenew(BaseModel):
     """``POST /loans/{id}/renew`` (#387): the lender's balance at maturity and what changes.
 
     Omitted fields are filled in from the maturing Loan: name, lender, interest account,
-    remaining amortization, payment frequency (and second day), compounding, payment-change
-    policy and grace period. ``account`` defaults to ``reuse`` for the same lender and ``new``
+    remaining amortization, payment frequency (and second day), compounding, odd-days method,
+    payment-change policy and grace period. ``account`` defaults to ``reuse`` for the same lender and ``new``
     for a different one.
     """
 
@@ -184,6 +187,7 @@ class LoanRenew(BaseModel):
     interest_account_id: int | None = Field(default=None, gt=0)
     amortization_months: int | None = Field(default=None, gt=0, le=1200)
     compounding: Compounding | None = None
+    odd_days_method: OddDaysMethod | None = None
     payment_frequency: PaymentFrequency | None = None
     second_payment_day: int | None = Field(default=None, ge=1, le=31)
     rate_change_policy: RateChangePolicy | None = None
@@ -271,6 +275,7 @@ class LoanOut(Audited):
     maturity_date: date
     amortization_months: int
     compounding: Compounding
+    odd_days_method: OddDaysMethod
     payment_frequency: PaymentFrequency
     first_payment_date: date
     second_payment_day: int | None
@@ -317,6 +322,7 @@ class LoanOut(Audited):
             second_payment_day=self.second_payment_day,
             interest_adjustment_date=self.interest_adjustment_date,
             interest_adjustment_mode=self.interest_adjustment_mode,
+            odd_days_method=self.odd_days_method,
         )
 
 
@@ -361,6 +367,7 @@ class LoanPatch(BaseModel):
     maturity_date: date | None = None
     amortization_months: int | None = Field(default=None, gt=0, le=1200)
     compounding: Compounding | None = None
+    odd_days_method: OddDaysMethod | None = None
     payment_frequency: PaymentFrequency | None = None
     first_payment_date: date | None = None
     second_payment_day: int | None = Field(default=None, ge=1, le=31)

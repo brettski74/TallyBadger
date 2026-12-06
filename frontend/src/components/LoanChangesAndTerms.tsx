@@ -5,6 +5,7 @@ import { errorText } from "../api/errors";
 import { formChordKeyDown } from "../lib/keyboardChords";
 import {
   Compounding,
+  OddDaysMethod,
   Loan,
   LoanChangeInput,
   LoanPatchInput,
@@ -15,7 +16,7 @@ import {
   getLoan,
   patchLoan,
 } from "../api/loans";
-import { COMPOUNDING_LABELS, FREQUENCY_LABELS, POLICY_LABELS, formatMoney, formatRate } from "./loanLabels";
+import { COMPOUNDING_LABELS, FREQUENCY_LABELS, ODD_DAYS_LABELS, POLICY_LABELS, formatMoney, formatRate } from "./loanLabels";
 import { TableRowIconButton } from "./TableRowIconButton";
 
 interface ChangesProps {
@@ -148,6 +149,7 @@ interface TermsForm {
   maturity_date: string;
   amortization_months: string;
   compounding: Compounding;
+  odd_days_method: OddDaysMethod;
   payment_frequency: PaymentFrequency;
   first_payment_date: string;
   second_payment_day: string;
@@ -164,6 +166,7 @@ function formOf(loan: Loan): TermsForm {
     maturity_date: loan.maturity_date,
     amortization_months: String(loan.amortization_months),
     compounding: loan.compounding,
+    odd_days_method: loan.odd_days_method,
     payment_frequency: loan.payment_frequency,
     first_payment_date: loan.first_payment_date,
     second_payment_day: loan.second_payment_day == null ? "" : String(loan.second_payment_day),
@@ -182,6 +185,7 @@ function patchOf(before: TermsForm, after: TermsForm): LoanPatchInput {
   if (changed("maturity_date")) patch.maturity_date = after.maturity_date;
   if (changed("amortization_months")) patch.amortization_months = Number(after.amortization_months);
   if (changed("compounding")) patch.compounding = after.compounding;
+  if (changed("odd_days_method")) patch.odd_days_method = after.odd_days_method;
   if (changed("payment_frequency")) patch.payment_frequency = after.payment_frequency;
   if (changed("first_payment_date")) patch.first_payment_date = after.first_payment_date;
   if (changed("second_payment_day") || (changed("payment_frequency") && after.payment_frequency !== "semi_monthly")) {
@@ -273,6 +277,19 @@ export function LoanTermsForm({ loan, onSaved, onCancel }: TermsProps) {
             {(Object.keys(COMPOUNDING_LABELS) as Compounding[]).map((c) => (
               <option key={c} value={c}>
                 {COMPOUNDING_LABELS[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cheque-form-col">
+          Odd-days interest
+          <select
+            value={form.odd_days_method}
+            onChange={(e) => field("odd_days_method", e.target.value as OddDaysMethod)}
+          >
+            {(Object.keys(ODD_DAYS_LABELS) as OddDaysMethod[]).map((m) => (
+              <option key={m} value={m}>
+                {ODD_DAYS_LABELS[m]}
               </option>
             ))}
           </select>

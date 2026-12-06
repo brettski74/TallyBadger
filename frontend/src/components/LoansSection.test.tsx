@@ -28,7 +28,7 @@ function loan(over: Partial<Loan> = {}): Loan {
     interest_account_name: "Mortgage interest", start_date: "2026-01-15", advance_date: "2026-01-15",
     original_principal: "100000.00", interest_adjustment_date: null, interest_adjustment_mode: null,
     maturity_date: "2031-01-15", amortization_months: 300, compounding: "semi_annual",
-    payment_frequency: "monthly", first_payment_date: "2026-02-15", second_payment_day: null,
+    odd_days_method: "simple", payment_frequency: "monthly", first_payment_date: "2026-02-15", second_payment_day: null,
     rate_change_policy: "held", grace_days: 5, predecessor_loan_id: null, predecessor_loan_name: null,
     renewal_loan_id: null, renewal_loan_name: null, payout_date: null,
     renewal_defaults: {
@@ -177,6 +177,8 @@ describe("Loans register", () => {
     const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
     expect(within(dialog).getByText("First Bank")).toBeInTheDocument();
     expect(within(dialog).getByText("Semi-annual")).toBeInTheDocument();
+    const oddDays = within(dialog).getByText("Odd-days interest").closest("div")!;
+    expect(within(oddDays).getByText("Simple")).toBeInTheDocument();
     expect(within(dialog).getByText("Monthly")).toBeInTheDocument();
     expect(within(dialog).getByText("300 months")).toBeInTheDocument();
     expect(within(dialog).getByText("2026-02-15")).toBeInTheDocument();
@@ -266,6 +268,23 @@ async function fillTerms(user: ReturnType<typeof userEvent.setup>, dialog: HTMLE
 }
 
 describe("New Loan form", () => {
+  it("sends the odd-days method chosen with the preview and the new Loan", async () => {
+    const calls = mockApi();
+    const user = userEvent.setup();
+    show(BOOKKEEPER);
+    await user.click(await screen.findByRole("button", { name: /New loan/ }));
+    const dialog = await screen.findByRole("dialog", { name: "New Loan" });
+    await fillTerms(user, dialog);
+    expect(within(dialog).getByLabelText("Odd-days interest")).toHaveValue("simple");
+    await user.selectOptions(within(dialog).getByLabelText("Odd-days interest"), "compound");
+    const lastPreview = () => calls.filter((c) => c.path.endsWith("/loans/preview")).slice(-1)[0];
+    await waitFor(() => expect(lastPreview().body).toMatchObject({ odd_days_method: "compound" }));
+    await user.click(within(dialog).getByRole("button", { name: /Create loan/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Loan" })).not.toBeInTheDocument());
+    const created = calls.find((c) => c.path.endsWith("/loans") && c.method === "POST")!;
+    expect(created.body).toMatchObject({ odd_days_method: "compound" });
+  });
+
   it("previews the standard payment and schedule, calculates the payment and takes an override", async () => {
     const calls = mockApi();
     const user = userEvent.setup();
@@ -295,7 +314,7 @@ describe("New Loan form", () => {
     expect(created.body).toMatchObject({
       name: "Elm St mortgage", lender_party_id: 10, liability_account_id: 2, interest_account_id: 3,
       start_date: "2026-01-15", opening_balance: "100000.00", payment: "640.00", payment_frequency: "monthly",
-      compounding: "semi_annual", amortization_months: 300,
+      compounding: "semi_annual", odd_days_method: "simple", amortization_months: 300,
     });
     expect(created.body).not.toHaveProperty("adjustment_account_id");
   });

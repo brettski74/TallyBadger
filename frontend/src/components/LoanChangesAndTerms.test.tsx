@@ -21,7 +21,7 @@ function loan(over: Partial<Loan> = {}): Loan {
     interest_account_name: "Mortgage interest", start_date: "2026-01-15", advance_date: "2026-01-15",
     original_principal: "100000.00", interest_adjustment_date: null, interest_adjustment_mode: null,
     maturity_date: "2031-01-15", amortization_months: 300, compounding: "semi_annual",
-    payment_frequency: "monthly", first_payment_date: "2026-02-15", second_payment_day: null,
+    odd_days_method: "simple", payment_frequency: "monthly", first_payment_date: "2026-02-15", second_payment_day: null,
     rate_change_policy: "held", grace_days: 5, predecessor_loan_id: null, predecessor_loan_name: null,
     renewal_loan_id: null, renewal_loan_name: null, payout_date: null,
     renewal_defaults: {
@@ -172,6 +172,19 @@ describe("Correcting a Loan's terms", () => {
     const patched = calls.find((c) => c.method === "PATCH")!;
     expect(patched.body).toEqual({ compounding: "monthly", grace_days: 7 });
     expect(within(dialog).getByText("7 days")).toBeInTheDocument();
+  });
+
+  it("corrects the odd-days method", async () => {
+    const calls = mockApi();
+    const user = userEvent.setup();
+    const dialog = await openLoan(BOOKKEEPER);
+    await user.click(within(dialog).getByRole("button", { name: "Edit terms" }));
+    const form = within(dialog).getByRole("form", { name: "Edit loan terms" });
+    expect(within(form).getByLabelText("Odd-days interest")).toHaveValue("simple");
+    await user.selectOptions(within(form).getByLabelText("Odd-days interest"), "compound");
+    await user.click(within(form).getByRole("button", { name: "Save terms" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ odd_days_method: "compound" });
   });
 
   it("keeps the form open with the reason when the correction is refused", async () => {

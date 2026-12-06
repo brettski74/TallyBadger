@@ -83,6 +83,10 @@ _Avoid_: Payment schedule, repayment plan
 Interest added to a **Loan**'s balance as interest expense on a given date, recorded separately from the payments that pay the **Loan** down.
 _Avoid_: Interest accrual, interest split, interest portion
 
+**Odd-days interest**:
+Interest for an interval that isn't exactly one scheduled payment period (a partial first period, or a period with a late payment or lump sum), charged by the **Loan**'s odd-days method: *simple* (the effective annual rate pro rata over a 365-day year, the default) or *compound* (the effective annual rate compounded over the days).
+_Avoid_: Per diem, stub interest
+
 **Loan reconciliation**:
 The lender's stated balance of a **Loan** on a date, accepted as the truth: TallyBadger's balance is adjusted to match it, and nothing on or before that date changes afterwards.
 _Avoid_: Statement match, true-up, balance correction

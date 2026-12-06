@@ -246,3 +246,21 @@ def test_a_renewed_loans_maturity_cant_be_corrected(api, chart, ledger, today) -
         'Loan "Elm St mortgage" was renewed by Loan "Elm St mortgage 2026" at its maturity: '
         "its maturity date can't change"
     )
+
+
+def test_the_renewal_keeps_the_maturing_loans_odd_days_method_unless_told_otherwise(
+    api, chart, ledger, today,
+) -> None:
+    loan = make_loan(api, chart, ledger, maturity_date="2026-04-15", odd_days_method="compound")
+    for day in ("2026-02-15", "2026-03-15", "2026-04-15"):
+        pay(api, chart, day)
+    today(date(2026, 5, 1))
+    assert renew(api, loan, account="reuse")["odd_days_method"] == "compound"
+
+
+def test_the_renewal_can_change_the_odd_days_method(api, chart, ledger, today) -> None:
+    loan = make_loan(api, chart, ledger, maturity_date="2026-04-15", odd_days_method="compound")
+    for day in ("2026-02-15", "2026-03-15", "2026-04-15"):
+        pay(api, chart, day)
+    today(date(2026, 5, 1))
+    assert renew(api, loan, account="reuse", odd_days_method="simple")["odd_days_method"] == "simple"

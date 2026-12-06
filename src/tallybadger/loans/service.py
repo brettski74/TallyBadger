@@ -83,7 +83,7 @@ _LOAN_SELECT = f"""
            l.interest_account_id, ia.name AS interest_account_name,
            l.start_date, l.advance_date, l.original_principal, l.interest_adjustment_date,
            l.interest_adjustment_mode, l.maturity_date, l.amortization_months, l.compounding,
-           l.payment_frequency, l.first_payment_date, l.second_payment_day, l.rate_change_policy,
+           l.odd_days_method, l.payment_frequency, l.first_payment_date, l.second_payment_day, l.rate_change_policy,
            l.grace_days, l.predecessor_loan_id, pl.name AS predecessor_loan_name,
            rn.id AS renewal_loan_id, rn.name AS renewal_loan_name, l.payout_date, {audit_columns_sql("l")},
            {_status_sql()} AS status,
@@ -430,9 +430,9 @@ class LoanService(ActsAs):
                           name, lender_party_id, liability_account_id, interest_account_id, start_date,
                           advance_date, original_principal, interest_adjustment_date,
                           interest_adjustment_mode, maturity_date, amortization_months, compounding,
-                          payment_frequency, first_payment_date, second_payment_day,
+                          odd_days_method, payment_frequency, first_payment_date, second_payment_day,
                           rate_change_policy, grace_days, predecessor_loan_id
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING id
                         """,
                         (
@@ -440,7 +440,8 @@ class LoanService(ActsAs):
                             payload.interest_account_id, payload.start_date, payload.advance_date,
                             payload.original_principal, payload.interest_adjustment_date,
                             payload.interest_adjustment_mode, payload.maturity_date,
-                            payload.amortization_months, payload.compounding, payload.payment_frequency,
+                            payload.amortization_months, payload.compounding, payload.odd_days_method,
+                            payload.payment_frequency,
                             payload.first_payment_date, payload.second_payment_day,
                             payload.rate_change_policy, payload.grace_days, predecessor_loan_id,
                         ),
@@ -764,6 +765,7 @@ class LoanService(ActsAs):
                     maturity_date=payload.maturity_date,
                     amortization_months=payload.amortization_months or old.renewal_defaults.amortization_months,
                     compounding=payload.compounding or old.compounding,
+                    odd_days_method=payload.odd_days_method or old.odd_days_method,
                     payment_frequency=frequency,
                     first_payment_date=payload.first_payment_date,
                     second_payment_day=second_day,
@@ -1166,7 +1168,11 @@ class LoanService(ActsAs):
         new_dates = set(charge_dates(new_terms, after=current.start_date, until=latest))
         if old_dates != new_dates:
             affected.append(min(old_dates ^ new_dates))
-        if merged.compounding != current.compounding or merged.annual_rate != opening_change.annual_rate:
+        if (
+            merged.compounding != current.compounding
+            or merged.odd_days_method != current.odd_days_method
+            or merged.annual_rate != opening_change.annual_rate
+        ):
             affected.append(current.start_date + timedelta(days=1))
         if merged.maturity_date != current.maturity_date:
             affected.append(min(merged.maturity_date, current.maturity_date) + timedelta(days=1))

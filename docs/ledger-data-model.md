@@ -89,6 +89,7 @@ erDiagram
         bigint interest_account_id FK
         date start_date
         date maturity_date
+        text odd_days_method "simple or compound (045)"
         text payment_frequency
     }
 

@@ -90,6 +90,9 @@ def terms(**overrides) -> dict:
         "maturity_date": "2031-01-15",
         "amortization_months": 300,
         "compounding": "semi_annual",
+        # The Loan tests' hand-checked odd-days figures are worked out with the compounding
+        # formula; the default (simple) has its own tests in test_loan_odd_days_integration.
+        "odd_days_method": "compound",
         "payment_frequency": "monthly",
         "first_payment_date": "2026-02-15",
         "opening_balance": "100000.00",
