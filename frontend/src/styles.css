@@ -2446,13 +2446,10 @@ tr.row-selected {
   border-radius: 50%;
 }
 
+/* Fixed to the window by LoanField (top and left set inline), so a scrolling dialog can't clip it. */
 .field-help-text {
-  display: none;
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  left: 0;
-  z-index: 20;
-  width: min(22rem, 80vw);
+  z-index: 1000;
+  width: min(22rem, calc(100vw - 16px));
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2464,11 +2461,6 @@ tr.row-selected {
   font-weight: 400;
   line-height: 1.4;
   white-space: normal;
-}
-
-.field-help:hover .field-help-text,
-.field-help:focus-within .field-help-text {
-  display: block;
 }
 
 .loan-advanced {
