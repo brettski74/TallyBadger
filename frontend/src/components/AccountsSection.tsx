@@ -88,7 +88,7 @@ interface AccountsSectionProps {
   accounts: Account[];
   loading: boolean;
   error: string | null;
-  onRefresh?: () => void;
+  onRefresh: () => void;
   onAccountCreated: (account: Account) => void;
   onAccountUpdated: (account: Account) => void;
 }
@@ -418,15 +418,15 @@ export function AccountsSection({
             </select>
           </label>
         </div>
-          <TableRowIconButton
-            type="button"
-            aria-label="Refresh list"
-            title="Refresh list"
-            disabled={loading}
-            onClick={onRefresh}
-          >
-            <RefreshCcw size={18} strokeWidth={2} aria-hidden />
-          </TableRowIconButton>
+        <TableRowIconButton
+          type="button"
+          aria-label="Refresh list"
+          title="Refresh list"
+          disabled={loading}
+          onClick={onRefresh}
+        >
+          <RefreshCcw size={18} strokeWidth={2} aria-hidden />
+        </TableRowIconButton>
         {canCreate && (
           <TableRowIconButton
             type="button"
