@@ -4,19 +4,13 @@ import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
 import { type Loan, type LoanPayoutInput, PayoutBalanceError, payOutLoan } from "../api/loans";
 import { useCan } from "../auth/permissions";
+import { formatMoney } from "./loanLabels";
 
 interface Props {
   loan: Loan;
   accounts: Account[];
   /** The Loan after it was paid out. */
   onChanged: (loan: Loan) => void;
-}
-
-const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function formatMoney(value: string): string {
-  const n = Number(value);
-  return Number.isFinite(n) ? money.format(n) : value;
 }
 
 /**

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { errorText } from "../api/errors";
 import { getLoanSchedule, loanScheduleCsvUrl, type ActualRowKind, type LoanSchedule } from "../api/loans";
+import { formatMoney, negateMoney } from "./loanLabels";
 
 const KIND_LABELS: Record<ActualRowKind, string> = {
   payment: "Payment",
@@ -12,17 +13,9 @@ const KIND_LABELS: Record<ActualRowKind, string> = {
   other: "Other",
 };
 
-const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function formatMoney(value: string | null | undefined): string {
-  if (value == null || value === "") return "";
-  const n = Number(value);
-  return Number.isFinite(n) ? money.format(n) : value;
-}
-
 /** A positive amount shown as such; the absolute value for a payment that lowers the balance owed. */
 function paid(amount: string): string {
-  return formatMoney(String(-Number(amount)));
+  return formatMoney(negateMoney(amount));
 }
 
 /**

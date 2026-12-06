@@ -5,6 +5,7 @@ import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
 import { type Loan, type LoanReconciliationInput, getLoan, reconcileLoan, removeLoanReconciliation } from "../api/loans";
 import { useCan } from "../auth/permissions";
+import { formatMoney } from "./loanLabels";
 import { TableRowIconButton } from "./TableRowIconButton";
 
 interface Props {
@@ -12,13 +13,6 @@ interface Props {
   accounts: Account[];
   /** The Loan after a reconciliation was recorded or removed. */
   onChanged: (loan: Loan) => void;
-}
-
-const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function formatMoney(value: string): string {
-  const n = Number(value);
-  return Number.isFinite(n) ? money.format(n) : value;
 }
 
 /** A Loan's reconciliations (#383): list, record one from a lender statement, remove the latest. */

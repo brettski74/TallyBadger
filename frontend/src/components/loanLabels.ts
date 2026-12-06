@@ -25,12 +25,26 @@ export const POLICY_LABELS: Record<RateChangePolicy, string> = {
   recalculated: "Payment recalculated",
 };
 
-const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const DECIMAL = /^(-?)(\d+)(?:\.(\d{1,2}))?$/;
 
+/**
+ * A money amount from the server's decimal string, with thousands separators and two decimals,
+ * worked on the digits so no float rounding creeps in. A dash for nothing; anything that isn't a
+ * decimal of at most two places is shown as it came.
+ */
 export function formatMoney(value: string | null | undefined): string {
   if (value == null || value === "") return "—";
-  const n = Number(value);
-  return Number.isFinite(n) ? money.format(n) : value;
+  const match = DECIMAL.exec(value);
+  if (!match) return value;
+  const [, sign, whole, fraction = ""] = match;
+  const grouped = whole.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign}${grouped}.${fraction.padEnd(2, "0")}`;
+}
+
+/** The decimal string with its sign flipped (zero stays unsigned). */
+export function negateMoney(value: string): string {
+  if (value.startsWith("-")) return value.slice(1);
+  return /^[0.]*$/.test(value) ? value : `-${value}`;
 }
 
 export function formatRate(value: string | null | undefined): string {
