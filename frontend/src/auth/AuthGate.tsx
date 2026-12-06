@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useState } from "react";
 
 import { getSession, signIn, type Identity, type SessionState } from "../api/auth";
 import { onUnauthorized } from "../api/http";
+import sticker from "../assets/branding/TallyBadgerHuge-transparent.png";
 import { AuthContext } from "./AuthContext";
 import { ChangePasswordForm } from "./ChangePasswordForm";
 import { goToLogin, returnFromLogin } from "./returnPath";
@@ -11,7 +12,7 @@ type GateState = { kind: "loading" } | { kind: "error"; message: string } | Sess
 function AuthPage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="auth-page">
-      <h1>TallyBadger</h1>
+      <img className="auth-sticker" src={sticker} alt="TallyBadger" />
       <h2>{title}</h2>
       {children}
     </main>
