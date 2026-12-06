@@ -194,6 +194,24 @@ describe("Correcting a Loan's terms", () => {
     expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ interest_adjustment_mode: "separate" });
   });
 
+  it("tabs through the terms first, then the field help", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const dialog = await openLoan(BOOKKEEPER);
+    await user.click(within(dialog).getByRole("button", { name: "Edit terms" }));
+    const form = within(within(dialog).getByRole("form", { name: "Edit loan terms" }));
+    form.getByLabelText("Name").focus();
+    await user.tab();
+    expect(form.getByLabelText("Maturity date")).toHaveFocus();
+    form.getByLabelText("Opening payment").focus();
+    await user.tab();
+    expect(form.getByText("Advanced")).toHaveFocus();
+    await user.tab();
+    expect(form.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.tab(); // Save terms is disabled until something changes.
+    expect(form.getByRole("button", { name: "About Name" })).toHaveFocus();
+  });
+
   it("corrects the odd-days method", async () => {
     const calls = mockApi();
     const user = userEvent.setup();

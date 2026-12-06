@@ -2463,6 +2463,27 @@ tr.row-selected {
   white-space: normal;
 }
 
+/* New Loan: half as wide again as the other dialogs, its fields three to a row (#378). */
+.cheque-dialog.loan-create-dialog {
+  max-width: min(78rem, calc(100vw - 2rem));
+}
+
+.loan-form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 56rem) {
+  .loan-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 36rem) {
+  .loan-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .loan-advanced {
   margin: 0.75rem 0;
 }

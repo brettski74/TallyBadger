@@ -271,6 +271,7 @@ async function fillTerms(user: ReturnType<typeof userEvent.setup>, dialog: HTMLE
   await user.type(d.getByLabelText("Amortization (months)"), "300");
   await user.type(d.getByLabelText("First payment date"), "2026-02-15");
   await user.type(d.getByLabelText("Annual rate (%)"), "6");
+  await user.tab(); // The preview runs as each field is left.
 }
 
 describe("New Loan form", () => {
@@ -349,6 +350,7 @@ describe("New Loan form", () => {
     const dialog = await openNewLoan(user);
     await fillTerms(user, dialog);
     await user.type(within(dialog).getByLabelText("Balance after first payment"), "99853.27");
+    await user.tab();
 
     const check = await within(dialog).findByRole("status", { name: "First payment check" });
     await waitFor(() => expect(check).toHaveTextContent(/99,854\.05.*99,853\.27.*0\.78/));
@@ -380,38 +382,123 @@ describe("New Loan form", () => {
     expect(created.body).toMatchObject({ odd_days_method: "compound" });
   });
 
-  it("previews the standard payment and schedule, calculates the payment and takes an override", async () => {
-    const calls = mockApi();
+  // The standard payment the mocked preview works out for each annual rate.
+  const STANDARD: Record<string, string> = { "6": "639.81", "7": "700.00", "8": "760.00" };
+  const byRate = (body: Record<string, unknown>) => ({ standard_payment: STANDARD[String(body.annual_rate)] });
+  const lastPreview = (calls: { path: string; body: unknown }[]) =>
+    calls.filter((c) => c.path.endsWith("/loans/preview")).slice(-1)[0];
+
+  it("lays the fields out in rows of three", async () => {
+    mockApi();
     const user = userEvent.setup();
-    show(BOOKKEEPER);
-    await user.click(await screen.findByRole("button", { name: /New loan/ }));
-    const dialog = await screen.findByRole("dialog", { name: "New Loan" });
+    const dialog = await openNewLoan(user);
+    await user.click(within(dialog).getByText("Advanced"));
+    const labels = [...dialog.querySelectorAll(".loan-form-grid label")].map((l) => l.textContent);
+    expect(labels).toEqual([
+      "Lender", "Liability account", "Interest expense account",
+      "Start date", "Maturity date", "Amortization (months)",
+      "Opening balance", "Annual rate (%)", "Payment frequency",
+      "Payment", "First payment date", "Balance after first payment",
+      "Advance date", "Original principal", "Interest adjustment",
+      "Compounding", "Odd-days interest", "Rate change",
+      "Grace period (days)",
+    ]);
+    expect(within(dialog).queryByRole("button", { name: "Calculate payment" })).not.toBeInTheDocument();
+  });
+
+  it("fills in the standard payment, recalculating it as each term is left", async () => {
+    const calls = mockApi({ preview: byRate });
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    const payment = within(dialog).getByLabelText("Payment");
+    expect(payment).toHaveValue("");
     await fillTerms(user, dialog);
 
+    await waitFor(() => expect(payment).toHaveValue("639.81"));
     const schedule = await within(dialog).findByRole("table", { name: "Projected amortization schedule" });
     expect(within(schedule).getByText("493.86")).toBeInTheDocument();
-    expect(within(dialog).getByText(/Standard payment: 639\.81/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Balance at maturity: 89,836\.47/)).toBeInTheDocument();
-    const lastPreview = () => calls.filter((c) => c.path.endsWith("/loans/preview")).slice(-1)[0];
-    expect(lastPreview().body).toMatchObject({ opening_balance: "100000.00", annual_rate: "6", payment: null });
+    expect(lastPreview(calls).body).toMatchObject({ opening_balance: "100000.00", annual_rate: "6", payment: null });
 
-    await user.click(within(dialog).getByRole("button", { name: "Calculate payment" }));
-    expect(within(dialog).getByLabelText("Payment")).toHaveValue("639.81");
-
-    await user.clear(within(dialog).getByLabelText("Payment"));
-    await user.type(within(dialog).getByLabelText("Payment"), "640.00");
-    await waitFor(() => expect(lastPreview().body).toMatchObject({ payment: "640.00" }));
-    await waitFor(() => expect(within(schedule).getAllByText("640.00").length).toBeGreaterThan(0));
+    const rate = within(dialog).getByLabelText("Annual rate (%)");
+    await user.clear(rate);
+    await user.type(rate, "7");
+    await new Promise((r) => setTimeout(r, 400)); // longer than the preview's debounce
+    expect(calls.some((c) => c.path.endsWith("/loans/preview") && (c.body as { annual_rate: string }).annual_rate === "7"))
+      .toBe(false);
+    expect(payment).toHaveValue("639.81");
+    await user.tab();
+    await waitFor(() => expect(payment).toHaveValue("700.00"));
+    expect(lastPreview(calls).body).toMatchObject({ annual_rate: "7", payment: null });
 
     await user.click(within(dialog).getByRole("button", { name: /Create loan/ }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Loan" })).not.toBeInTheDocument());
     const created = calls.find((c) => c.path.endsWith("/loans") && c.method === "POST")!;
     expect(created.body).toMatchObject({
       name: "Elm St mortgage", lender_party_id: 10, liability_account_id: 2, interest_account_id: 3,
-      start_date: "2026-01-15", opening_balance: "100000.00", payment: "640.00", payment_frequency: "monthly",
-      compounding: "semi_annual", odd_days_method: "simple", amortization_months: 300,
+      start_date: "2026-01-15", opening_balance: "100000.00", annual_rate: "7", payment: null,
+      payment_frequency: "monthly", compounding: "semi_annual", odd_days_method: "simple", amortization_months: 300,
     });
     expect(created.body).not.toHaveProperty("adjustment_account_id");
+  });
+
+  it("keeps a payment typed in until it is cleared", async () => {
+    const calls = mockApi({ preview: byRate });
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    await fillTerms(user, dialog);
+    const payment = within(dialog).getByLabelText("Payment");
+    await waitFor(() => expect(payment).toHaveValue("639.81"));
+
+    await user.clear(payment);
+    await user.type(payment, "640.00");
+    await user.tab();
+    await waitFor(() => expect(lastPreview(calls).body).toMatchObject({ payment: "640.00" }));
+    const schedule = await within(dialog).findByRole("table", { name: "Projected amortization schedule" });
+    await waitFor(() => expect(within(schedule).getAllByText("640.00").length).toBeGreaterThan(0));
+
+    const rate = within(dialog).getByLabelText("Annual rate (%)");
+    await user.clear(rate);
+    await user.type(rate, "8");
+    await user.tab();
+    await waitFor(() => expect(lastPreview(calls).body).toMatchObject({ annual_rate: "8", payment: "640.00" }));
+    expect(payment).toHaveValue("640.00");
+
+    await user.clear(payment);
+    await user.tab();
+    expect(payment).toHaveValue("760.00");
+    await waitFor(() => expect(lastPreview(calls).body).toMatchObject({ annual_rate: "8", payment: null }));
+
+    await user.clear(rate);
+    await user.type(rate, "7");
+    await user.tab();
+    await waitFor(() => expect(payment).toHaveValue("700.00"));
+  });
+
+  it("tabs through the fields and buttons first, then the field help, then back to the top", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    const d = within(dialog);
+    d.getByLabelText("Annual rate (%)").focus();
+    await user.tab();
+    expect(d.getByLabelText("Payment frequency")).toHaveFocus();
+    await user.tab();
+    expect(d.getByLabelText("Payment")).toHaveFocus();
+
+    d.getByLabelText("Balance after first payment").focus();
+    await user.tab();
+    expect(d.getByText("Advanced")).toHaveFocus();
+    await user.tab();
+    expect(d.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.tab(); // Create loan is disabled until the form is complete.
+    expect(d.getByRole("button", { name: "About Name" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(d.getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    d.getByRole("button", { name: "About Balance after first payment" }).focus();
+    await user.tab();
+    expect(d.getByRole("button", { name: "Close" })).toHaveFocus();
   });
 
   it("asks which account absorbs an opening difference, then creates with it", async () => {

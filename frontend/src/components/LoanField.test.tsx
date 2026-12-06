@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { helpLastTabOrder } from "../lib/helpLastTabOrder";
 import { LoanField } from "./LoanField";
 
 function field() {
   render(
-    <LoanField label="Start date" help="Required. The date the opening balance is as of.">
-      {(control) => <input {...control} type="date" />}
-    </LoanField>,
+    <form onKeyDown={helpLastTabOrder({ wrap: true })}>
+      <LoanField label="Start date" help="Required. The date the opening balance is as of.">
+        {(control) => <input {...control} type="date" />}
+      </LoanField>
+    </form>,
   );
   return { button: screen.getByRole("button", { name: "About Start date" }), tip: () => screen.getByRole("tooltip", { hidden: true }) };
 }
@@ -36,7 +39,8 @@ describe("LoanField help", () => {
   it("shows the explanation on keyboard focus and hides it on Escape", async () => {
     const user = userEvent.setup();
     const { tip } = field();
-    await user.tab();
+    await user.tab(); // the field
+    await user.tab(); // then its help
     expect(screen.getByRole("button", { name: "About Start date" })).toHaveFocus();
     expect(tip()).toBeVisible();
     await user.keyboard("{Escape}");
@@ -71,5 +75,63 @@ describe("LoanField help", () => {
     await user.hover(button);
     fireEvent.scroll(document);
     expect(tip()).not.toBeVisible();
+  });
+});
+
+describe("Tab order with field help", () => {
+  function form(wrap: boolean) {
+    render(
+      <>
+        <form aria-label="Terms" onKeyDown={helpLastTabOrder({ wrap })}>
+          <LoanField label="Rate" help="Required.">{(c) => <input {...c} />}</LoanField>
+          <LoanField label="Payment" help="Optional.">{(c) => <input {...c} />}</LoanField>
+          <details>
+            <summary>Advanced</summary>
+            <LoanField label="Grace" help="Warnings only.">{(c) => <input {...c} />}</LoanField>
+          </details>
+          <button type="button" disabled>Disabled</button>
+          <button type="submit">Save</button>
+        </form>
+        <button type="button">After</button>
+      </>,
+    );
+  }
+
+  const names = async (user: ReturnType<typeof userEvent.setup>, presses: number, shift = false) => {
+    const seen: string[] = [];
+    for (let i = 0; i < presses; i++) {
+      await user.keyboard(shift ? "{Shift>}{Tab}{/Shift}" : "{Tab}");
+      const el = document.activeElement as HTMLInputElement;
+      seen.push(el.getAttribute("aria-label") ?? (el.labels?.[0]?.textContent || el.textContent || ""));
+    }
+    return seen;
+  };
+
+  it("tabs through the fields and buttons first, then their help, then wraps to the first field", async () => {
+    const user = userEvent.setup();
+    form(true);
+    expect(await names(user, 7)).toEqual(["Rate", "Payment", "Advanced", "Save", "About Rate", "About Payment", "Rate"]);
+    expect(await names(user, 2, true)).toEqual(["About Payment", "About Rate"]);
+  });
+
+  it("goes back from the first field to the last help when it wraps", async () => {
+    const user = userEvent.setup();
+    form(true);
+    await user.tab();
+    expect(await names(user, 1, true)).toEqual(["About Payment"]);
+  });
+
+  it("includes the fields and help of an open Advanced section in display order", async () => {
+    const user = userEvent.setup();
+    form(true);
+    await user.click(screen.getByText("Advanced"));
+    screen.getByText("Advanced").focus();
+    expect(await names(user, 6)).toEqual(["Grace", "Save", "About Rate", "About Payment", "About Grace", "Rate"]);
+  });
+
+  it("moves on past the container after the last help when it doesn't wrap", async () => {
+    const user = userEvent.setup();
+    form(false);
+    expect(await names(user, 7)).toEqual(["Rate", "Payment", "Advanced", "Save", "About Rate", "About Payment", "After"]);
   });
 });

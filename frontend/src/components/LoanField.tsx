@@ -16,6 +16,9 @@ const MARGIN = 8;
  * A labelled Loan form field with its explanation: shown from a help icon beside the label on
  * hover or keyboard focus, and given to the control as its accessible description.
  *
+ * The help button is out of the natural tab order: the form puts it after its fields with
+ * helpLastTabOrder.
+ *
  * The explanation is fixed to the window at the icon's position rather than laid out inside the
  * form, so a dialog that scrolls its content can't clip it. It stays inside the window, opens
  * above the icon when there isn't room below, and closes on scroll, since it wouldn't follow.
@@ -79,6 +82,8 @@ export function LoanField({ label, help, className = "cheque-form-col", children
             ref={buttonRef}
             type="button"
             className="field-help-button"
+            // Reached after the form's other controls: see helpLastTabOrder.
+            tabIndex={-1}
             aria-label={`About ${label}`}
             aria-describedby={helpId}
           >

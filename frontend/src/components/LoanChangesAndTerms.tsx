@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Trash2 } from "lucide-react";
 
 import { errorText } from "../api/errors";
+import { helpLastTabOrder } from "../lib/helpLastTabOrder";
 import { formChordKeyDown } from "../lib/keyboardChords";
 import {
   InterestAdjustmentMode,
@@ -219,6 +220,9 @@ interface TermsProps {
   onCancel: () => void;
 }
 
+// The form sits inside the Loan view, so Tab past its last help moves on rather than wrapping.
+const termsTabOrder = helpLastTabOrder({ wrap: false });
+
 /**
  * Correct a Loan's terms (#385). Interest charges are recomputed from the earliest date a
  * correction affects; the server refuses one that reaches back to the latest Loan reconciliation.
@@ -297,7 +301,10 @@ export function LoanTermsForm({ loan, onSaved, onCancel }: TermsProps) {
       aria-label="Edit loan terms"
       className="loan-terms-form"
       noValidate
-      onKeyDown={formChordKeyDown(() => setForm(initial))}
+      onKeyDown={(e) => {
+        formChordKeyDown(() => setForm(initial))(e);
+        termsTabOrder(e);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         void save();

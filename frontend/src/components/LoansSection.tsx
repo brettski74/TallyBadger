@@ -31,6 +31,7 @@ import {
   saveActionTooltip,
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
+import { helpLastTabOrder } from "../lib/helpLastTabOrder";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
 import { LoanPayOut } from "./LoanPayOut";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
@@ -138,6 +139,11 @@ function termsOf(f: Form): LoanTermsInput | null {
     annual_rate: f.annual_rate.trim(),
     payment: f.payment.trim() || null,
   };
+}
+
+/** The form with its payment blanked unless it is the user's own, so the standard payment applies. */
+function withPayment(f: Form, manual: boolean): Form {
+  return manual ? f : { ...f, payment: "" };
 }
 
 function createInputOf(f: Form, terms: LoanTermsInput, adjustmentAccountId?: number): LoanCreateInput {
@@ -564,6 +570,14 @@ function FirstPaymentCheckPanel({
 function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoanDialogProps) {
   const ref = useModal(onClose);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
+  // The form as of the last field left (or choice made): the preview follows it, not each keystroke.
+  const [committed, setCommitted] = useState<Form>(EMPTY_FORM);
+  // Whether the payment is one the user typed; otherwise the preview fills in the standard payment.
+  const [paymentManual, setPaymentManual] = useState(false);
+  const paymentManualRef = useRef(paymentManual);
+  paymentManualRef.current = paymentManual;
+  // The payment field has been typed in since it was last left.
+  const paymentEdited = useRef(false);
   const [preview, setPreview] = useState<LoanPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -572,20 +586,24 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
 
   const terms = useMemo(() => termsOf(form), [form]);
-  const firstPaymentBalance = form.first_payment_balance.trim() || null;
-  const termsKey = JSON.stringify([terms, firstPaymentBalance]);
+  const previewTerms = useMemo(() => termsOf(withPayment(committed, paymentManual)), [committed, paymentManual]);
+  const firstPaymentBalance = committed.first_payment_balance.trim() || null;
+  const termsKey = JSON.stringify([previewTerms, firstPaymentBalance]);
 
   useEffect(() => {
-    if (!terms) {
+    const automatic = () => !paymentManualRef.current && !paymentEdited.current;
+    if (!previewTerms) {
       setPreview(null);
+      if (automatic()) setForm((f) => ({ ...f, payment: "" }));
       return;
     }
     let active = true;
     const timer = setTimeout(() => {
-      previewLoan({ ...terms, first_payment_balance: firstPaymentBalance }).then(
+      previewLoan({ ...previewTerms, first_payment_balance: firstPaymentBalance }).then(
         (p) => {
           if (!active) return;
           setPreview(p);
+          if (automatic()) setForm((f) => ({ ...f, payment: p.standard_payment }));
           setPreviewError(null);
         },
         (err) => {
@@ -599,17 +617,42 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
       active = false;
       clearTimeout(timer);
     };
-    // termsKey stands for terms: a new object each render with the same content must not re-preview.
+    // termsKey stands for previewTerms: a new object each render with the same content must not re-preview.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [termsKey]);
 
-  function field<K extends keyof Form>(key: K, value: Form[K]) {
-    setForm((f) => ({ ...f, [key]: value }));
+  /** Set a field; a choice (`commit`) updates the preview at once, typing only once the field is left. */
+  function field<K extends keyof Form>(key: K, value: Form[K], commit = false) {
+    const next = { ...form, [key]: value };
+    setForm(next);
+    if (commit) setCommitted(next);
     setDifference(null);
   }
 
+  function fieldLeft() {
+    setCommitted(form);
+  }
+
+  /** A payment typed in is kept; clearing it goes back to the standard payment. */
+  function paymentLeft() {
+    if (paymentEdited.current) {
+      paymentEdited.current = false;
+      const manual = form.payment.trim() !== "";
+      setPaymentManual(manual);
+      if (!manual) {
+        const next = { ...form, payment: preview?.standard_payment ?? "" };
+        setForm(next);
+        setCommitted(next);
+        return;
+      }
+    }
+    setCommitted(form);
+  }
+
   function applySuggestion(startDate: string, method: OddDaysMethod) {
-    setForm((f) => ({ ...f, start_date: startDate, odd_days_method: method }));
+    const next = { ...form, start_date: startDate, odd_days_method: method };
+    setForm(next);
+    setCommitted(next);
     setDifference(null);
   }
 
@@ -630,7 +673,8 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
     setSaving(true);
     setError(null);
     try {
-      onCreated(await createLoan(createInputOf(form, terms, adjustment)));
+      const manual = paymentManual || (paymentEdited.current && form.payment.trim() !== "");
+      onCreated(await createLoan(createInputOf(form, termsOf(withPayment(form, manual)) ?? terms, adjustment)));
     } catch (err) {
       if (err instanceof OpeningDifferenceError) {
         setDifference(err);
@@ -669,6 +713,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
           type={type}
           value={form[key] as string}
           onChange={(e) => field(key, e.target.value)}
+          onBlur={fieldLeft}
           {...extra}
         />
       )}
@@ -685,7 +730,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
     return (
       <LoanField label={label} help={help}>
         {(control) => (
-          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value as Form[K])}>
+          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value as Form[K], true)}>
             {extra.none !== undefined && <option value="">{extra.none}</option>}
             {Object.entries(labels).map(([value, text]) => (
               <option key={value} value={value}>
@@ -702,7 +747,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
     return (
       <LoanField label={label} help={help}>
         {(control) => (
-          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value)}>
+          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value, true)}>
             <option value="">Select…</option>
             {options.map((o) => (
               <option key={o.id} value={o.id}>
@@ -718,7 +763,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   return (
     <dialog
       ref={ref}
-      className="cheque-dialog cheque-dialog-preview"
+      className="cheque-dialog cheque-dialog-preview loan-create-dialog"
       aria-labelledby="loan-create-dialog-title"
       onClose={onClose}
     >
@@ -726,6 +771,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
         method="dialog"
         className="cheque-dialog-inner"
         noValidate
+        onKeyDown={helpLastTabOrder({ wrap: true })}
         onSubmit={(e) => {
           e.preventDefault();
           void save();
@@ -743,22 +789,19 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
         </p>
 
         {text("name", "Name", LOAN_FIELD_HELP.name)}
-        <div className="cheque-form-grid">
+        <div className="cheque-form-grid loan-form-grid">
           {accountChoice("lender_party_id", "Lender", LOAN_FIELD_HELP.lender, activeParties)}
           {accountChoice("liability_account_id", "Liability account", LOAN_FIELD_HELP.liability_account, liabilityAccounts)}
           {accountChoice("interest_account_id", "Interest expense account", LOAN_FIELD_HELP.interest_account, expenseAccounts)}
-        </div>
 
-        <div className="cheque-form-grid">
           {text("start_date", "Start date", LOAN_FIELD_HELP.start_date, "date")}
-          {text("opening_balance", "Opening balance", LOAN_FIELD_HELP.opening_balance, "text", { inputMode: "decimal" })}
           {text("maturity_date", "Maturity date", LOAN_FIELD_HELP.maturity_date, "date")}
           {text("amortization_months", "Amortization (months)", LOAN_FIELD_HELP.amortization_months, "text", { inputMode: "numeric" })}
-          {choice("payment_frequency", "Payment frequency", LOAN_FIELD_HELP.payment_frequency, FREQUENCY_LABELS)}
-          {text("first_payment_date", "First payment date", LOAN_FIELD_HELP.first_payment_date, "date")}
-          {form.payment_frequency === "semi_monthly" &&
-            text("second_payment_day", "Second payment day", LOAN_FIELD_HELP.second_payment_day, "text", { inputMode: "numeric" })}
+
+          {text("opening_balance", "Opening balance", LOAN_FIELD_HELP.opening_balance, "text", { inputMode: "decimal" })}
           {text("annual_rate", "Annual rate (%)", LOAN_FIELD_HELP.annual_rate, "text", { inputMode: "decimal" })}
+          {choice("payment_frequency", "Payment frequency", LOAN_FIELD_HELP.payment_frequency, FREQUENCY_LABELS)}
+
           <LoanField label="Payment" help={LOAN_FIELD_HELP.payment}>
             {(control) => (
               <input
@@ -766,30 +809,27 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
                 type="text"
                 inputMode="decimal"
                 value={form.payment}
-                placeholder={preview ? preview.standard_payment : ""}
-                onChange={(e) => field("payment", e.target.value)}
+                onChange={(e) => {
+                  paymentEdited.current = true;
+                  field("payment", e.target.value);
+                }}
+                onBlur={paymentLeft}
               />
             )}
           </LoanField>
-          <div className="cheque-form-col">
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={!preview}
-              onClick={() => preview && field("payment", preview.standard_payment)}
-            >
-              Calculate payment
-            </button>
-          </div>
+          {text("first_payment_date", "First payment date", LOAN_FIELD_HELP.first_payment_date, "date")}
           {text(
             "first_payment_balance", "Balance after first payment", LOAN_FIELD_HELP.first_payment_balance, "text",
             { inputMode: "decimal" },
           )}
+
+          {form.payment_frequency === "semi_monthly" &&
+            text("second_payment_day", "Second payment day", LOAN_FIELD_HELP.second_payment_day, "text", { inputMode: "numeric" })}
         </div>
 
         <details className="loan-advanced">
           <summary>Advanced</summary>
-          <div className="cheque-form-grid">
+          <div className="cheque-form-grid loan-form-grid">
             {text("advance_date", "Advance date", LOAN_FIELD_HELP.advance_date, "date")}
             {text("original_principal", "Original principal", LOAN_FIELD_HELP.original_principal, "text", { inputMode: "decimal" })}
             {choice("interest_adjustment_mode", "Interest adjustment", LOAN_FIELD_HELP.interest_adjustment, ADJUSTMENT_MODE_LABELS, {

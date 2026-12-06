@@ -27,8 +27,9 @@ export const LOAN_FIELD_HELP = {
   second_payment_day: "Required for semi-monthly payments. The day of the month of the second payment.",
   annual_rate: "Required. The nominal annual interest rate as the lender quotes it, e.g. 3.99.",
   payment:
-    "Optional; changes the calculation. The lender's regular payment. Leave it blank to use the standard " +
-    "payment shown as a placeholder (rounded up to the cent), or fill that in with Calculate payment.",
+    "Optional; changes the calculation. The regular payment. Filled in with the standard payment (rounded up " +
+    "to the cent) once the terms are complete, and worked out again as you change them. Type the lender's " +
+    "figure to keep it instead; clear it to go back to the standard payment.",
   opening_payment:
     "Required. The regular payment from the start date, as the lender set it. Later payment changes are " +
     "recorded as Loan changes.",
