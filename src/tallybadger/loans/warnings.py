@@ -6,7 +6,8 @@ itself once the payment is posted. Only their acknowledgements are stored, by ke
 (``<kind>:<ISO date>``). Warnings never block posting.
 
 A payment matches a scheduled payment date when it is within the grace period either side of
-it. Each scheduled date takes at most one payment: the nearest in date (then the nearest in
+it; a matched payment below the Interest charged for its period warns that the balance grew,
+as does a projected one below its period's interest. Each scheduled date takes at most one payment: the nearest in date (then the nearest in
 amount to the payment expected). A separate interest adjustment date takes a payment near it
 too, with no amount expected. Every other payment is a prepayment.
 """
@@ -85,6 +86,7 @@ def loan_warnings(
     grace_days: int,
     changes: Sequence[LoanChange],
     payments: Iterable[tuple[date, Decimal]],
+    charges: Iterable[tuple[date, Decimal]] = (),
     projected: Sequence[ProjectedRow] = (),
     balance_at_maturity: Decimal = Decimal("0"),
     payout_date: date | None = None,
@@ -93,8 +95,9 @@ def loan_warnings(
     """The Loan's live warnings on ``today``, by date then kind.
 
     ``payments`` are the amounts paid on the Loan's account after its start date up to today,
-    ``projected`` the Amortization schedule from today (empty once the Loan has ended), and
-    ``balance_at_maturity`` what is owed at maturity once it has passed.
+    ``charges`` its posted Interest charges, ``projected`` the Amortization schedule from today
+    (empty once the Loan has ended), and ``balance_at_maturity`` what is owed at maturity once
+    it has passed.
     """
     end = payout_date or terms.maturity_date
     grace = timedelta(days=grace_days)
@@ -113,10 +116,16 @@ def loan_warnings(
         return best
 
     iad = terms.interest_adjustment_date
-    if iad is not None and terms.interest_adjustment_mode == "separate" and terms.start_date < iad <= end:
+    separate_iad = iad is not None and terms.interest_adjustment_mode == "separate" and terms.start_date < iad <= end
+    if separate_iad:
         take(iad, None)
 
+    charged = [(d, Decimal(a)) for d, a in charges]
+    # A period's interest is what was charged after the previous scheduled date (or after the
+    # separately paid interest adjustment) up to its own.
+    period_start = iad if separate_iad else terms.start_date
     for due in scheduled_payment_dates(terms, after=terms.start_date, until=min(end, today + grace)):
+        since, period_start = period_start, due
         expected = expected_payment(changes, due)
         if expected is None:
             continue
@@ -129,6 +138,13 @@ def loan_warnings(
                 ))
             continue
         paid_on, amount = match
+        interest = sum((a for d, a in charged if since < d <= due), Decimal("0"))
+        if amount < interest:
+            found.append(LoanWarning(
+                "payment_below_interest", due,
+                f"The payment of {amount} on {paid_on} doesn't cover the {interest} of interest charged for "
+                f"the period to {due}: the balance owed grew",
+            ))
         if amount < expected:
             found.append(LoanWarning(
                 "short_payment", due,

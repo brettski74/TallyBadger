@@ -252,6 +252,7 @@ class LoanService(ActsAs):
             grace_days=loan.grace_days,
             changes=[LoanChange(c.effective_date, c.annual_rate, c.payment) for c in loan.changes],
             payments=[(row.date, -row.amount) for row in view.actual_rows if row.kind == "payment"],
+            charges=[(row.date, row.amount) for row in view.actual_rows if row.kind == "interest_charge"],
             projected=view.projected_rows,
             balance_at_maturity=view.balance_at_maturity,
             payout_date=loan.payout_date,

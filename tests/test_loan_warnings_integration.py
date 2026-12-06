@@ -128,7 +128,10 @@ def test_warnings_never_block_a_journal_write(api, chart, today) -> None:
     pay(api, chart, "2026-04-30", "5000.00")  # prepayment: still posts
 
     keys = [w["key"] for w in get(api, loan["id"])["warnings"]]
-    assert keys == ["short_payment:2026-04-15", "prepayment:2026-04-30", "missed_payment:2026-05-15"]
+    assert keys == [
+        "short_payment:2026-04-15", "payment_below_interest:2026-04-15", "prepayment:2026-04-30",
+        "missed_payment:2026-05-15",
+    ]
 
 
 def test_the_badge_total_counts_every_loan_whatever_the_register_filter(api, chart, today) -> None:
@@ -165,3 +168,25 @@ def test_a_matured_loan_with_a_balance_warns_until_it_has_a_renewal(
         conn.execute("UPDATE loans SET predecessor_loan_id = %s WHERE id = %s", (loan["id"], renewal.json()["id"]))
 
     assert get(api, loan["id"])["warnings"] == []
+
+
+def test_a_posted_payment_below_its_periods_interest_charge_warns_and_its_acknowledgement_sticks(
+    api, chart, today,
+) -> None:
+    r = api.post("/loans", json=loan_body(chart, payment="400.00", adjustment_account_id=chart["equity"]))
+    assert r.status_code == 201, r.text
+    loan = r.json()
+    pay(api, chart, "2026-02-15", "400.00")
+    pay(api, chart, "2026-03-15", "400.00")
+    today(date(2026, 3, 20))
+
+    below = {w["key"]: w for w in get(api, loan["id"])["warnings"] if w["kind"] == "payment_below_interest"}
+
+    assert {"payment_below_interest:2026-02-15", "payment_below_interest:2026-03-15"} <= below.keys()
+    assert "493.86" in below["payment_below_interest:2026-02-15"]["message"]
+    acknowledge(api, loan["id"], "payment_below_interest:2026-02-15")
+    pay(api, chart, "2026-04-15", "400.00")
+    today(date(2026, 4, 20))
+    after = {w["key"]: w["acknowledged"] for w in get(api, loan["id"])["warnings"]}
+    assert after["payment_below_interest:2026-02-15"] is True
+    assert after["payment_below_interest:2026-04-15"] is False

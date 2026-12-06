@@ -189,6 +189,55 @@ def test_a_payment_change_that_restores_cover_ends_the_warning_period() -> None:
     assert keys(found) == ["payment_below_interest:2026-05-01"]
 
 
+def charged(*rows: tuple[str, str]) -> list[tuple[date, Decimal]]:
+    return [(date.fromisoformat(d), Decimal(a)) for d, a in rows]
+
+
+def test_a_past_payment_below_its_periods_posted_interest_charge_is_flagged_by_its_scheduled_date() -> None:
+    low = [LoanChange(date(2026, 1, 15), Decimal("6"), Decimal("400.00"))]
+
+    found = warnings(
+        today=date(2026, 3, 20), changes=low,
+        payments=[("2026-02-16", "400.00"), ("2026-03-15", "400.00")],
+        charges=charged(("2026-02-15", "493.86"), ("2026-03-15", "494.60")),
+    )
+
+    assert keys(found) == ["payment_below_interest:2026-02-15", "payment_below_interest:2026-03-15"]
+    assert "400.00" in found[0].message and "493.86" in found[0].message
+
+
+def test_a_past_payment_covering_its_periods_interest_raises_nothing_even_split_by_an_on_demand_charge() -> None:
+    found = warnings(
+        today=date(2026, 3, 20),
+        payments=[("2026-02-15", "639.81"), ("2026-03-15", "639.81")],
+        charges=charged(("2026-02-15", "493.86"), ("2026-02-28", "250.00"), ("2026-03-15", "243.14")),
+    )
+
+    assert found == []
+
+
+def test_a_period_with_its_payment_missed_is_a_missed_payment_not_a_payment_below_interest() -> None:
+    found = warnings(today=date(2026, 3, 1), charges=charged(("2026-02-15", "493.86")))
+
+    assert keys(found) == ["missed_payment:2026-02-15"]
+
+
+def test_the_interest_adjustment_paid_separately_isnt_counted_in_the_first_periods_interest() -> None:
+    terms = LoanTerms(**{
+        **TERMS.__dict__, "start_date": date(2026, 1, 5), "interest_adjustment_date": date(2026, 1, 15),
+        "interest_adjustment_mode": "separate",
+    })
+    changes = [LoanChange(date(2026, 1, 5), Decimal("6"), PAYMENT)]
+
+    found = warnings(
+        terms=terms, today=date(2026, 2, 20), changes=changes,
+        payments=[("2026-01-15", "162.00"), ("2026-02-15", "639.81")],
+        charges=charged(("2026-01-15", "162.00"), ("2026-02-15", "493.86")),
+    )
+
+    assert found == []
+
+
 # --- matured_with_balance -----------------------------------------------------------------
 
 
