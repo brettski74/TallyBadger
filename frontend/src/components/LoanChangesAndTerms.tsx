@@ -4,19 +4,27 @@ import { Trash2 } from "lucide-react";
 import { errorText } from "../api/errors";
 import { formChordKeyDown } from "../lib/keyboardChords";
 import {
-  Compounding,
-  OddDaysMethod,
+  InterestAdjustmentMode,
   Loan,
   LoanChangeInput,
   LoanPatchInput,
-  PaymentFrequency,
-  RateChangePolicy,
   addLoanChange,
   deleteLoanChange,
   getLoan,
   patchLoan,
 } from "../api/loans";
-import { COMPOUNDING_LABELS, FREQUENCY_LABELS, ODD_DAYS_LABELS, POLICY_LABELS, formatMoney, formatRate } from "./loanLabels";
+import type { Compounding, OddDaysMethod, PaymentFrequency, RateChangePolicy } from "../api/loans";
+import {
+  ADJUSTMENT_MODE_LABELS,
+  COMPOUNDING_LABELS,
+  FREQUENCY_LABELS,
+  ODD_DAYS_LABELS,
+  POLICY_LABELS,
+  formatMoney,
+  formatRate,
+} from "./loanLabels";
+import { LoanField } from "./LoanField";
+import { LOAN_FIELD_HELP } from "./loanFieldHelp";
 import { TableRowIconButton } from "./TableRowIconButton";
 
 interface ChangesProps {
@@ -157,6 +165,8 @@ interface TermsForm {
   payment: string;
   rate_change_policy: RateChangePolicy;
   grace_days: string;
+  /** "" for no interest adjustment. */
+  interest_adjustment_mode: InterestAdjustmentMode | "";
 }
 
 function formOf(loan: Loan): TermsForm {
@@ -174,6 +184,7 @@ function formOf(loan: Loan): TermsForm {
     payment: opening?.payment ?? "",
     rate_change_policy: loan.rate_change_policy,
     grace_days: String(loan.grace_days),
+    interest_adjustment_mode: loan.interest_adjustment_mode ?? "",
   };
 }
 
@@ -198,6 +209,7 @@ function patchOf(before: TermsForm, after: TermsForm): LoanPatchInput {
   if (changed("payment")) patch.payment = after.payment.trim();
   if (changed("rate_change_policy")) patch.rate_change_policy = after.rate_change_policy;
   if (changed("grace_days")) patch.grace_days = Number(after.grace_days);
+  if (changed("interest_adjustment_mode")) patch.interest_adjustment_mode = after.interest_adjustment_mode || null;
   return patch;
 }
 
@@ -237,17 +249,48 @@ export function LoanTermsForm({ loan, onSaved, onCancel }: TermsProps) {
     }
   }
 
-  const text = (key: keyof TermsForm, label: string, type = "text", inputMode?: "decimal" | "numeric") => (
-    <label className="cheque-form-col">
-      {label}
-      <input
-        type={type}
-        inputMode={inputMode}
-        value={form[key] as string}
-        onChange={(e) => field(key, e.target.value)}
-      />
-    </label>
+  const text = (
+    key: keyof TermsForm,
+    label: string,
+    help: string,
+    type = "text",
+    inputMode?: "decimal" | "numeric",
+  ) => (
+    <LoanField label={label} help={help}>
+      {(control) => (
+        <input
+          {...control}
+          type={type}
+          inputMode={inputMode}
+          value={form[key] as string}
+          onChange={(e) => field(key, e.target.value)}
+        />
+      )}
+    </LoanField>
   );
+
+  function choice<K extends keyof TermsForm>(
+    key: K,
+    label: string,
+    help: string,
+    labels: Record<string, string>,
+    none?: string,
+  ) {
+    return (
+      <LoanField label={label} help={help}>
+        {(control) => (
+          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value as TermsForm[K])}>
+            {none !== undefined && <option value="">{none}</option>}
+            {Object.entries(labels).map(([value, text]) => (
+              <option key={value} value={value}>
+                {text}
+              </option>
+            ))}
+          </select>
+        )}
+      </LoanField>
+    );
+  }
 
   return (
     <form
@@ -264,68 +307,27 @@ export function LoanTermsForm({ loan, onSaved, onCancel }: TermsProps) {
         Correcting terms recomputes Interest charges from the earliest date they affect. Nothing on or before the
         latest Loan reconciliation can change.
       </p>
-      <label className="cheque-form-summary">
-        Name
-        <input type="text" value={form.name} onChange={(e) => field("name", e.target.value)} />
-      </label>
+      {text("name", "Name", LOAN_FIELD_HELP.name)}
       <div className="cheque-form-grid">
-        {text("maturity_date", "Maturity date", "date")}
-        {text("amortization_months", "Amortization (months)", "text", "numeric")}
-        <label className="cheque-form-col">
-          Compounding
-          <select value={form.compounding} onChange={(e) => field("compounding", e.target.value as Compounding)}>
-            {(Object.keys(COMPOUNDING_LABELS) as Compounding[]).map((c) => (
-              <option key={c} value={c}>
-                {COMPOUNDING_LABELS[c]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="cheque-form-col">
-          Odd-days interest
-          <select
-            value={form.odd_days_method}
-            onChange={(e) => field("odd_days_method", e.target.value as OddDaysMethod)}
-          >
-            {(Object.keys(ODD_DAYS_LABELS) as OddDaysMethod[]).map((m) => (
-              <option key={m} value={m}>
-                {ODD_DAYS_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="cheque-form-col">
-          Payment frequency
-          <select
-            value={form.payment_frequency}
-            onChange={(e) => field("payment_frequency", e.target.value as PaymentFrequency)}
-          >
-            {(Object.keys(FREQUENCY_LABELS) as PaymentFrequency[]).map((f) => (
-              <option key={f} value={f}>
-                {FREQUENCY_LABELS[f]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {text("first_payment_date", "First payment date", "date")}
-        {form.payment_frequency === "semi_monthly" && text("second_payment_day", "Second payment day", "text", "numeric")}
-        {text("annual_rate", "Opening rate (%)", "text", "decimal")}
-        {text("payment", "Opening payment", "text", "decimal")}
-        <label className="cheque-form-col">
-          Rate change
-          <select
-            value={form.rate_change_policy}
-            onChange={(e) => field("rate_change_policy", e.target.value as RateChangePolicy)}
-          >
-            {(Object.keys(POLICY_LABELS) as RateChangePolicy[]).map((p) => (
-              <option key={p} value={p}>
-                {POLICY_LABELS[p]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {text("grace_days", "Grace period (days)", "text", "numeric")}
+        {text("maturity_date", "Maturity date", LOAN_FIELD_HELP.maturity_date, "date")}
+        {text("amortization_months", "Amortization (months)", LOAN_FIELD_HELP.amortization_months, "text", "numeric")}
+        {choice("payment_frequency", "Payment frequency", LOAN_FIELD_HELP.payment_frequency, FREQUENCY_LABELS)}
+        {text("first_payment_date", "First payment date", LOAN_FIELD_HELP.first_payment_date, "date")}
+        {form.payment_frequency === "semi_monthly" &&
+          text("second_payment_day", "Second payment day", LOAN_FIELD_HELP.second_payment_day, "text", "numeric")}
+        {text("annual_rate", "Opening rate (%)", LOAN_FIELD_HELP.annual_rate, "text", "decimal")}
+        {text("payment", "Opening payment", LOAN_FIELD_HELP.opening_payment, "text", "decimal")}
       </div>
+      <details className="loan-advanced">
+        <summary>Advanced</summary>
+        <div className="cheque-form-grid">
+          {choice("interest_adjustment_mode", "Interest adjustment", LOAN_FIELD_HELP.interest_adjustment, ADJUSTMENT_MODE_LABELS, "None")}
+          {choice("compounding", "Compounding", LOAN_FIELD_HELP.compounding, COMPOUNDING_LABELS)}
+          {choice("odd_days_method", "Odd-days interest", LOAN_FIELD_HELP.odd_days_method, ODD_DAYS_LABELS)}
+          {choice("rate_change_policy", "Rate change", LOAN_FIELD_HELP.rate_change_policy, POLICY_LABELS)}
+          {text("grace_days", "Grace period (days)", LOAN_FIELD_HELP.grace_days, "text", "numeric")}
+        </div>
+      </details>
       {error && (
         <p className="error" role="alert">
           {error}

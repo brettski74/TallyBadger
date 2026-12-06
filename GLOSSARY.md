@@ -92,7 +92,7 @@ The lender's stated balance of a **Loan** on a date, accepted as the truth: Tall
 _Avoid_: Statement match, true-up, balance correction
 
 **Interest adjustment date**:
-The date a **Loan**'s regular payment cycle starts from; interest from the advance to this date is charged separately as an interest adjustment.
+The date a **Loan**'s regular payment cycle starts from, one payment period before the first payment; interest from the advance to this date is charged separately as an interest adjustment.
 _Avoid_: IAD, first payment date
 
 ## Capture

@@ -67,7 +67,13 @@ function preview(payment: string, standard = "639.81"): LoanPreview {
 
 interface Call { method: string; path: string; query: string; body: unknown }
 
-function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>) => Response } = {}) {
+function mockApi(
+  opts: {
+    loans?: Loan[];
+    create?: (body: Record<string, unknown>) => Response;
+    preview?: (body: Record<string, unknown>) => Record<string, unknown>;
+  } = {},
+) {
   const calls: Call[] = [];
   const loans = opts.loans ?? [loan(), matured];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -76,7 +82,7 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, path: url.pathname, query: url.search, body });
     if (url.pathname.endsWith("/loans/preview")) {
-      return Response.json(preview(body.payment ?? "639.81"));
+      return Response.json({ ...preview(body.payment ?? "639.81"), ...(opts.preview?.(body) ?? {}) });
     }
     if (url.pathname.endsWith("/loans") && method === "POST") {
       return opts.create ? opts.create(body) : Response.json(loan({ id: 9, name: body.name }), { status: 201 });
@@ -268,6 +274,95 @@ async function fillTerms(user: ReturnType<typeof userEvent.setup>, dialog: HTMLE
 }
 
 describe("New Loan form", () => {
+  async function openNewLoan(user: ReturnType<typeof userEvent.setup>) {
+    show(BOOKKEEPER);
+    await user.click(await screen.findByRole("button", { name: /New loan/ }));
+    return screen.findByRole("dialog", { name: "New Loan" });
+  }
+
+  it("keeps the optional terms in a collapsed Advanced section", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    const d = within(dialog);
+    for (const label of ["Start date", "Opening balance", "First payment date", "Annual rate (%)", "Payment"]) {
+      expect(d.getByLabelText(label)).toBeVisible();
+    }
+    const advanced = [
+      "Advance date", "Original principal", "Interest adjustment", "Compounding", "Odd-days interest",
+      "Rate change", "Grace period (days)",
+    ];
+    for (const label of advanced) expect(d.getByLabelText(label)).not.toBeVisible();
+    await user.click(d.getByText("Advanced"));
+    for (const label of advanced) expect(d.getByLabelText(label)).toBeVisible();
+  });
+
+  it("explains each field and whether it is required, optional or for information only", async () => {
+    mockApi();
+    const dialog = await openNewLoan(userEvent.setup());
+    const d = within(dialog);
+    expect(d.getByLabelText("Start date")).toHaveAccessibleDescription(/^Required\..*the day before/);
+    expect(d.getByLabelText("Opening balance")).toHaveAccessibleDescription(/^Required\./);
+    expect(d.getByLabelText("Payment")).toHaveAccessibleDescription(/^Optional; changes the calculation\./);
+    expect(d.getByLabelText("Advance date")).toHaveAccessibleDescription(/^Optional; for your information only\./);
+    expect(d.getByLabelText("Original principal")).toHaveAccessibleDescription(/for your information only/);
+    expect(d.getByLabelText("Odd-days interest")).toHaveAccessibleDescription(/changes the calculation/);
+    expect(d.getByLabelText("Grace period (days)")).toHaveAccessibleDescription(/warnings only/);
+    expect(d.getByLabelText("Balance after first payment")).toHaveAccessibleDescription(/not saved/);
+    // The explanation also shows on hover and focus, from a help icon beside the label.
+    expect(d.getByRole("button", { name: "About Start date" })).toBeInTheDocument();
+  });
+
+  it("sends the interest adjustment as one choice, none by default", async () => {
+    const calls = mockApi();
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    await fillTerms(user, dialog);
+    const lastPreview = () => calls.filter((c) => c.path.endsWith("/loans/preview")).slice(-1)[0];
+    await waitFor(() => expect(lastPreview().body).toMatchObject({ interest_adjustment_mode: null }));
+    await user.click(within(dialog).getByText("Advanced"));
+    expect(within(dialog).queryByLabelText("Interest adjustment date")).not.toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText("Interest adjustment"), "separate");
+    await waitFor(() => expect(lastPreview().body).toMatchObject({ interest_adjustment_mode: "separate" }));
+    expect(lastPreview().body).not.toHaveProperty("interest_adjustment_date");
+  });
+
+  it("cross-checks the lender's balance after the first payment and applies a suggested start date", async () => {
+    const calls = mockApi({
+      preview: (body) =>
+        body.first_payment_balance
+          ? {
+              first_payment_check: body.start_date === "2026-01-14"
+                ? {
+                    first_payment_date: "2026-02-15", lender_balance: "99853.27", calculated_balance: "99853.27",
+                    difference: "0.00", matches: true, suggestions: [],
+                  }
+                : {
+                    first_payment_date: "2026-02-15", lender_balance: "99853.27", calculated_balance: "99854.05",
+                    difference: "0.78", matches: false,
+                    suggestions: [{ start_date: "2026-01-14", odd_days_method: "compound", calculated_balance: "99853.27" }],
+                  },
+            }
+          : {},
+    });
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    await fillTerms(user, dialog);
+    await user.type(within(dialog).getByLabelText("Balance after first payment"), "99853.27");
+
+    const check = await within(dialog).findByRole("status", { name: "First payment check" });
+    await waitFor(() => expect(check).toHaveTextContent(/99,854\.05.*99,853\.27.*0\.78/));
+    expect(check).toHaveTextContent(/day before/);
+    await user.click(within(check).getByRole("button", { name: "Use start date 2026-01-14 with compound odd-days interest" }));
+
+    expect(within(dialog).getByLabelText("Start date")).toHaveValue("2026-01-14");
+    expect(within(dialog).getByLabelText("Odd-days interest")).toHaveValue("compound");
+    await waitFor(() => expect(within(check).queryByRole("button")).not.toBeInTheDocument());
+    expect(check).toHaveTextContent("The balance after the first payment on 2026-02-15, 99,853.27, matches the lender's.");
+    const lastPreview = calls.filter((c) => c.path.endsWith("/loans/preview")).slice(-1)[0];
+    expect(lastPreview.body).toMatchObject({ start_date: "2026-01-14", first_payment_balance: "99853.27" });
+  });
+
   it("sends the odd-days method chosen with the preview and the new Loan", async () => {
     const calls = mockApi();
     const user = userEvent.setup();

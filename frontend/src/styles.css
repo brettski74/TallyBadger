@@ -2415,6 +2415,87 @@ tr.row-selected {
   margin: 0.75rem 0;
 }
 
+/* Loan form fields: a label with a help icon whose explanation shows on hover or keyboard focus. */
+.loan-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.loan-field-label > label {
+  margin-bottom: 0;
+}
+
+.field-help {
+  position: relative;
+  display: inline-flex;
+}
+
+.field-help-button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.field-help-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+.field-help-text {
+  display: none;
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 20;
+  width: min(22rem, 80vw);
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  box-shadow: 0 4px 14px rgb(15 23 42 / 0.15);
+  color: var(--text);
+  font-family: var(--form-font-family);
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.field-help:hover .field-help-text,
+.field-help:focus-within .field-help-text {
+  display: block;
+}
+
+.loan-advanced {
+  margin: 0.75rem 0;
+}
+
+.loan-advanced > summary {
+  cursor: pointer;
+  font-family: var(--form-font-family);
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 0.65rem;
+}
+
+.loan-first-payment-check {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.loan-first-payment-check p,
+.loan-first-payment-check ul {
+  margin: 0.25rem 0;
+}
+
 /* Loans (#385): rate and payment changes, and the terms correction form, in the Loan view. */
 .loan-changes {
   margin-top: 1rem;

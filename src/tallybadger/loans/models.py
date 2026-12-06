@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field, computed_field, field_validator, model_va
 
 from tallybadger.audit import Audited
 from tallybadger.loans.calc import (
-    Compounding, InterestAdjustmentMode, LoanTerms, OddDaysMethod, PaymentFrequency, RowKind, renewal_defaults,
+    Compounding, InterestAdjustmentMode, LoanTerms, OddDaysMethod, PaymentFrequency, RowKind, period_start,
+    renewal_defaults,
 )
 from tallybadger.loans.warnings import WarningKind
 
@@ -30,8 +31,11 @@ class LoanTermsIn(BaseModel):
     payment_frequency: PaymentFrequency
     first_payment_date: date
     second_payment_day: int | None = Field(default=None, ge=1, le=31)
-    interest_adjustment_date: date | None = None
     interest_adjustment_mode: InterestAdjustmentMode | None = None
+    """How the interest adjustment for a new advance is paid; omitted, there is none.
+
+    The interest adjustment date is worked out: one payment period before the first payment.
+    """
     opening_balance: Decimal = Field(gt=Decimal("0"), max_digits=18, decimal_places=2)
     """The balance owed at the end of the start date: the advance for a new Loan, the lender's figure otherwise."""
     annual_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
@@ -61,15 +65,33 @@ class LoanTermsIn(BaseModel):
             raise ValueError(
                 f"second_payment_day {self.second_payment_day} must differ from the first payment's day"
             )
-        if (self.interest_adjustment_date is None) != (self.interest_adjustment_mode is None):
-            raise ValueError("interest_adjustment_date and interest_adjustment_mode go together")
         iad = self.interest_adjustment_date
-        if iad is not None and not self.start_date < iad < self.first_payment_date:
+        if iad is not None and iad <= self.start_date:
             raise ValueError(
-                f"interest_adjustment_date {iad} must be after start_date {self.start_date} "
-                f"and before first_payment_date {self.first_payment_date}"
+                f"an interest adjustment needs the interest adjustment date {iad} (one period before the "
+                f"first payment {self.first_payment_date}) to be after start_date {self.start_date}; "
+                "choose no interest adjustment, or a later first payment date"
             )
         return self
+
+    @property
+    def interest_adjustment_date(self) -> date | None:
+        """One payment period before the first payment, when there is an interest adjustment."""
+        if self.interest_adjustment_mode is None:
+            return None
+        return period_start(self._regular_terms(), self.first_payment_date)
+
+    def _regular_terms(self) -> LoanTerms:
+        return LoanTerms(
+            start_date=self.start_date,
+            maturity_date=self.maturity_date,
+            amortization_months=self.amortization_months,
+            compounding=self.compounding,
+            payment_frequency=self.payment_frequency,
+            first_payment_date=self.first_payment_date,
+            second_payment_day=self.second_payment_day,
+            odd_days_method=self.odd_days_method,
+        )
 
     def calc_terms(self) -> LoanTerms:
         return LoanTerms(
@@ -134,11 +156,37 @@ class ScheduleRowOut(BaseModel):
     balance: Decimal
 
 
+class LoanPreviewIn(LoanTermsIn):
+    """``POST /loans/preview``: the terms, and optionally the lender's figure to check them against."""
+
+    first_payment_balance: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=18, decimal_places=2)
+    """The lender's balance after the first payment, e.g. from a statement, to cross-check the terms."""
+
+
+class FirstPaymentSuggestionOut(BaseModel):
+    """Terms that differ from those given and reproduce the lender's balance after the first payment."""
+
+    start_date: date
+    odd_days_method: OddDaysMethod
+    calculated_balance: Decimal
+
+
+class FirstPaymentCheckOut(BaseModel):
+    first_payment_date: date
+    lender_balance: Decimal
+    calculated_balance: Decimal
+    difference: Decimal
+    """Ours less the lender's."""
+    matches: bool
+    suggestions: list[FirstPaymentSuggestionOut]
+
+
 class LoanPreviewOut(BaseModel):
     standard_payment: Decimal
     payment: Decimal
     rows: list[ScheduleRowOut]
     balance_at_maturity: Decimal
+    first_payment_check: FirstPaymentCheckOut | None = None
 
 
 class LoanChangeOut(Audited):
@@ -371,8 +419,8 @@ class LoanPatch(BaseModel):
     payment_frequency: PaymentFrequency | None = None
     first_payment_date: date | None = None
     second_payment_day: int | None = Field(default=None, ge=1, le=31)
-    interest_adjustment_date: date | None = None
     interest_adjustment_mode: InterestAdjustmentMode | None = None
+    """Its date is worked out from the first payment date; null clears the interest adjustment."""
     rate_change_policy: RateChangePolicy | None = None
     grace_days: int | None = Field(default=None, ge=0, le=60)
     annual_rate: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
@@ -380,8 +428,7 @@ class LoanPatch(BaseModel):
 
     @model_validator(mode="after")
     def _required_stay_set(self):
-        nullable = {"advance_date", "original_principal", "second_payment_day",
-                    "interest_adjustment_date", "interest_adjustment_mode"}
+        nullable = {"advance_date", "original_principal", "second_payment_day", "interest_adjustment_mode"}
         for name in self.model_fields_set - nullable:
             if getattr(self, name) is None:
                 raise ValueError(f"{name} can't be cleared")

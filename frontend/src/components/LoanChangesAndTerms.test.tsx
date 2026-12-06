@@ -174,6 +174,26 @@ describe("Correcting a Loan's terms", () => {
     expect(within(dialog).getByText("7 days")).toBeInTheDocument();
   });
 
+  it("keeps the optional terms in Advanced, explains each, and corrects the interest adjustment", async () => {
+    const calls = mockApi();
+    const user = userEvent.setup();
+    const dialog = await openLoan(BOOKKEEPER);
+    await user.click(within(dialog).getByRole("button", { name: "Edit terms" }));
+    const form = within(within(dialog).getByRole("form", { name: "Edit loan terms" }));
+    expect(form.getByLabelText("Maturity date")).toBeVisible();
+    expect(form.getByLabelText("Maturity date")).toHaveAccessibleDescription(/^Required\./);
+    for (const label of ["Interest adjustment", "Compounding", "Odd-days interest", "Rate change", "Grace period (days)"]) {
+      expect(form.getByLabelText(label)).not.toBeVisible();
+    }
+    expect(form.getByLabelText("Grace period (days)")).toHaveAccessibleDescription(/warnings only/);
+    await user.click(form.getByText("Advanced"));
+    expect(form.getByLabelText("Interest adjustment")).toHaveValue("");
+    await user.selectOptions(form.getByLabelText("Interest adjustment"), "separate");
+    await user.click(form.getByRole("button", { name: "Save terms" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ interest_adjustment_mode: "separate" });
+  });
+
   it("corrects the odd-days method", async () => {
     const calls = mockApi();
     const user = userEvent.setup();

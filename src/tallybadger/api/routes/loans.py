@@ -33,7 +33,7 @@ from tallybadger.loans.models import (
     LoanRenew,
     LoanScheduleOut,
     LoanStatus,
-    LoanTermsIn,
+    LoanPreviewIn,
 )
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanPayoutBalanceError, LoanService
 
@@ -53,7 +53,7 @@ def list_loans(
 
 
 @router.post("/loans/preview", dependencies=needs("loans:manage"), response_model=LoanPreviewOut)
-def preview_loan(payload: LoanTermsIn, service: LoanService = Depends(get_loan_service)) -> LoanPreviewOut:
+def preview_loan(payload: LoanPreviewIn, service: LoanService = Depends(get_loan_service)) -> LoanPreviewOut:
     return service.preview(payload)
 
 

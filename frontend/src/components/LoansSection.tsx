@@ -5,6 +5,7 @@ import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
 import {
   Compounding,
+  FirstPaymentCheck,
   OddDaysMethod,
   InterestAdjustmentMode,
   Loan,
@@ -39,6 +40,8 @@ import { LoanWarningsSection } from "./LoanWarningsSection";
 import { PostInterestToDate } from "./PostInterestToDate";
 import { RegisterListCard, RegisterListChrome, RegisterListTable } from "./RegisterListLayout";
 import { TableRowIconButton } from "./TableRowIconButton";
+import { LoanField } from "./LoanField";
+import { LOAN_FIELD_HELP } from "./loanFieldHelp";
 import { LoanChangesSection, LoanTermsForm } from "./LoanChangesAndTerms";
 import {
   ADJUSTMENT_MODE_LABELS,
@@ -73,8 +76,8 @@ interface Form {
   opening_balance: string;
   advance_date: string;
   original_principal: string;
-  interest_adjustment_date: string;
-  interest_adjustment_mode: InterestAdjustmentMode;
+  /** "" for no interest adjustment. */
+  interest_adjustment_mode: InterestAdjustmentMode | "";
   maturity_date: string;
   amortization_months: string;
   compounding: Compounding;
@@ -86,6 +89,8 @@ interface Form {
   payment: string;
   rate_change_policy: RateChangePolicy;
   grace_days: string;
+  /** The lender's balance after the first payment, to check the terms against; never saved. */
+  first_payment_balance: string;
 }
 
 const EMPTY_FORM: Form = {
@@ -97,8 +102,7 @@ const EMPTY_FORM: Form = {
   opening_balance: "",
   advance_date: "",
   original_principal: "",
-  interest_adjustment_date: "",
-  interest_adjustment_mode: "separate",
+  interest_adjustment_mode: "",
   maturity_date: "",
   amortization_months: "",
   compounding: "semi_annual",
@@ -110,6 +114,7 @@ const EMPTY_FORM: Form = {
   payment: "",
   rate_change_policy: "held",
   grace_days: "5",
+  first_payment_balance: "",
 };
 
 /** The preview's terms, or null while any required term is missing. */
@@ -128,8 +133,7 @@ function termsOf(f: Form): LoanTermsInput | null {
     payment_frequency: f.payment_frequency,
     first_payment_date: f.first_payment_date,
     second_payment_day: f.payment_frequency === "semi_monthly" ? Number(f.second_payment_day) : null,
-    interest_adjustment_date: f.interest_adjustment_date || null,
-    interest_adjustment_mode: f.interest_adjustment_date ? f.interest_adjustment_mode : null,
+    interest_adjustment_mode: f.interest_adjustment_mode || null,
     opening_balance: f.opening_balance.trim(),
     annual_rate: f.annual_rate.trim(),
     payment: f.payment.trim() || null,
@@ -504,6 +508,59 @@ interface NewLoanDialogProps {
   onCreated: (loan: Loan) => void;
 }
 
+/** The preview's check of its balance after the first payment against the lender's (#378). */
+function FirstPaymentCheckPanel({
+  check,
+  onUse,
+}: {
+  check: FirstPaymentCheck;
+  onUse: (startDate: string, method: OddDaysMethod) => void;
+}) {
+  return (
+    <div role="status" aria-label="First payment check" className="loan-first-payment-check">
+      {check.matches ? (
+        <p>
+          The balance after the first payment on {check.first_payment_date},{" "}
+          {formatMoney(check.calculated_balance)}, matches the lender&apos;s.
+        </p>
+      ) : (
+        <>
+          <p>
+            The balance after the first payment on {check.first_payment_date} works out to{" "}
+            {formatMoney(check.calculated_balance)}, but the lender&apos;s is {formatMoney(check.lender_balance)}: a
+            difference of {formatMoney(check.difference)}. Renewal documents are often dated a day after the date
+            their interest runs from, so the start date may need to be the day before.
+          </p>
+          {check.suggestions.length > 0 ? (
+            <ul>
+              {check.suggestions.map((s) => {
+                const method = ODD_DAYS_LABELS[s.odd_days_method].toLowerCase();
+                return (
+                  <li key={`${s.start_date}-${s.odd_days_method}`}>
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={() => onUse(s.start_date, s.odd_days_method)}
+                    >
+                      Use start date {s.start_date} with {method} odd-days interest
+                    </button>{" "}
+                    matches the lender&apos;s balance.
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p>
+              No start date a day either side, or the other odd-days method, matches it. Check the opening
+              balance, rate and payment against the lender&apos;s documents.
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoanDialogProps) {
   const ref = useModal(onClose);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
@@ -515,7 +572,8 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
 
   const terms = useMemo(() => termsOf(form), [form]);
-  const termsKey = JSON.stringify(terms);
+  const firstPaymentBalance = form.first_payment_balance.trim() || null;
+  const termsKey = JSON.stringify([terms, firstPaymentBalance]);
 
   useEffect(() => {
     if (!terms) {
@@ -524,7 +582,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
     }
     let active = true;
     const timer = setTimeout(() => {
-      previewLoan(terms).then(
+      previewLoan({ ...terms, first_payment_balance: firstPaymentBalance }).then(
         (p) => {
           if (!active) return;
           setPreview(p);
@@ -547,6 +605,11 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
 
   function field<K extends keyof Form>(key: K, value: Form[K]) {
     setForm((f) => ({ ...f, [key]: value }));
+    setDifference(null);
+  }
+
+  function applySuggestion(startDate: string, method: OddDaysMethod) {
+    setForm((f) => ({ ...f, start_date: startDate, odd_days_method: method }));
     setDifference(null);
   }
 
@@ -592,12 +655,65 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
-  const text = (key: keyof Form, label: string, type = "text", extra: Record<string, string> = {}) => (
-    <label className="cheque-form-col">
-      {label}
-      <input type={type} value={form[key] as string} onChange={(e) => field(key, e.target.value)} {...extra} />
-    </label>
+  const text = (
+    key: keyof Form,
+    label: string,
+    help: string,
+    type = "text",
+    extra: Record<string, string> = {},
+  ) => (
+    <LoanField label={label} help={help}>
+      {(control) => (
+        <input
+          {...control}
+          type={type}
+          value={form[key] as string}
+          onChange={(e) => field(key, e.target.value)}
+          {...extra}
+        />
+      )}
+    </LoanField>
   );
+
+  function choice<K extends keyof Form>(
+    key: K,
+    label: string,
+    help: string,
+    labels: Record<string, string>,
+    extra: { none?: string } = {},
+  ) {
+    return (
+      <LoanField label={label} help={help}>
+        {(control) => (
+          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value as Form[K])}>
+            {extra.none !== undefined && <option value="">{extra.none}</option>}
+            {Object.entries(labels).map(([value, text]) => (
+              <option key={value} value={value}>
+                {text}
+              </option>
+            ))}
+          </select>
+        )}
+      </LoanField>
+    );
+  }
+
+  function accountChoice(key: keyof Form, label: string, help: string, options: { id: number; name: string }[]) {
+    return (
+      <LoanField label={label} help={help}>
+        {(control) => (
+          <select {...control} value={form[key] as string} onChange={(e) => field(key, e.target.value)}>
+            <option value="">Select…</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </LoanField>
+    );
+  }
 
   return (
     <dialog
@@ -626,124 +742,35 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
           Creating a Loan never posts the advance.
         </p>
 
-        <label className="cheque-form-summary">
-          Name
-          <input type="text" value={form.name} onChange={(e) => field("name", e.target.value)} />
-        </label>
+        {text("name", "Name", LOAN_FIELD_HELP.name)}
         <div className="cheque-form-grid">
-          <label className="cheque-form-col">
-            Lender
-            <select value={form.lender_party_id} onChange={(e) => field("lender_party_id", e.target.value)}>
-              <option value="">Select…</option>
-              {activeParties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cheque-form-col">
-            Liability account
-            <select
-              value={form.liability_account_id}
-              onChange={(e) => field("liability_account_id", e.target.value)}
-            >
-              <option value="">Select…</option>
-              {liabilityAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cheque-form-col">
-            Interest expense account
-            <select value={form.interest_account_id} onChange={(e) => field("interest_account_id", e.target.value)}>
-              <option value="">Select…</option>
-              {expenseAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {accountChoice("lender_party_id", "Lender", LOAN_FIELD_HELP.lender, activeParties)}
+          {accountChoice("liability_account_id", "Liability account", LOAN_FIELD_HELP.liability_account, liabilityAccounts)}
+          {accountChoice("interest_account_id", "Interest expense account", LOAN_FIELD_HELP.interest_account, expenseAccounts)}
         </div>
 
         <div className="cheque-form-grid">
-          {text("start_date", "Start date", "date")}
-          {text("opening_balance", "Opening balance", "text", { inputMode: "decimal" })}
-          {text("advance_date", "Advance date", "date")}
-          {text("original_principal", "Original principal", "text", { inputMode: "decimal" })}
-          {text("interest_adjustment_date", "Interest adjustment date", "date")}
-          <label className="cheque-form-col">
-            Interest adjustment
-            <select
-              value={form.interest_adjustment_mode}
-              disabled={!form.interest_adjustment_date}
-              onChange={(e) => field("interest_adjustment_mode", e.target.value as InterestAdjustmentMode)}
-            >
-              {(Object.keys(ADJUSTMENT_MODE_LABELS) as InterestAdjustmentMode[]).map((m) => (
-                <option key={m} value={m}>
-                  {ADJUSTMENT_MODE_LABELS[m]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="cheque-form-grid">
-          {text("maturity_date", "Maturity date", "date")}
-          {text("amortization_months", "Amortization (months)", "text", { inputMode: "numeric" })}
-          <label className="cheque-form-col">
-            Compounding
-            <select value={form.compounding} onChange={(e) => field("compounding", e.target.value as Compounding)}>
-              {(Object.keys(COMPOUNDING_LABELS) as Compounding[]).map((c) => (
-                <option key={c} value={c}>
-                  {COMPOUNDING_LABELS[c]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cheque-form-col">
-            Odd-days interest
-            <select
-              value={form.odd_days_method}
-              onChange={(e) => field("odd_days_method", e.target.value as OddDaysMethod)}
-            >
-              {(Object.keys(ODD_DAYS_LABELS) as OddDaysMethod[]).map((m) => (
-                <option key={m} value={m}>
-                  {ODD_DAYS_LABELS[m]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cheque-form-col">
-            Payment frequency
-            <select
-              value={form.payment_frequency}
-              onChange={(e) => field("payment_frequency", e.target.value as PaymentFrequency)}
-            >
-              {(Object.keys(FREQUENCY_LABELS) as PaymentFrequency[]).map((f) => (
-                <option key={f} value={f}>
-                  {FREQUENCY_LABELS[f]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {text("first_payment_date", "First payment date", "date")}
+          {text("start_date", "Start date", LOAN_FIELD_HELP.start_date, "date")}
+          {text("opening_balance", "Opening balance", LOAN_FIELD_HELP.opening_balance, "text", { inputMode: "decimal" })}
+          {text("maturity_date", "Maturity date", LOAN_FIELD_HELP.maturity_date, "date")}
+          {text("amortization_months", "Amortization (months)", LOAN_FIELD_HELP.amortization_months, "text", { inputMode: "numeric" })}
+          {choice("payment_frequency", "Payment frequency", LOAN_FIELD_HELP.payment_frequency, FREQUENCY_LABELS)}
+          {text("first_payment_date", "First payment date", LOAN_FIELD_HELP.first_payment_date, "date")}
           {form.payment_frequency === "semi_monthly" &&
-            text("second_payment_day", "Second payment day", "text", { inputMode: "numeric" })}
-          {text("annual_rate", "Annual rate (%)", "text", { inputMode: "decimal" })}
-          <label className="cheque-form-col">
-            Payment
-            <input
-              type="text"
-              inputMode="decimal"
-              value={form.payment}
-              placeholder={preview ? preview.standard_payment : ""}
-              onChange={(e) => field("payment", e.target.value)}
-            />
-          </label>
+            text("second_payment_day", "Second payment day", LOAN_FIELD_HELP.second_payment_day, "text", { inputMode: "numeric" })}
+          {text("annual_rate", "Annual rate (%)", LOAN_FIELD_HELP.annual_rate, "text", { inputMode: "decimal" })}
+          <LoanField label="Payment" help={LOAN_FIELD_HELP.payment}>
+            {(control) => (
+              <input
+                {...control}
+                type="text"
+                inputMode="decimal"
+                value={form.payment}
+                placeholder={preview ? preview.standard_payment : ""}
+                onChange={(e) => field("payment", e.target.value)}
+              />
+            )}
+          </LoanField>
           <div className="cheque-form-col">
             <button
               type="button"
@@ -754,21 +781,30 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
               Calculate payment
             </button>
           </div>
-          <label className="cheque-form-col">
-            Rate change
-            <select
-              value={form.rate_change_policy}
-              onChange={(e) => field("rate_change_policy", e.target.value as RateChangePolicy)}
-            >
-              {(Object.keys(POLICY_LABELS) as RateChangePolicy[]).map((p) => (
-                <option key={p} value={p}>
-                  {POLICY_LABELS[p]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {text("grace_days", "Grace period (days)", "text", { inputMode: "numeric" })}
+          {text(
+            "first_payment_balance", "Balance after first payment", LOAN_FIELD_HELP.first_payment_balance, "text",
+            { inputMode: "decimal" },
+          )}
         </div>
+
+        <details className="loan-advanced">
+          <summary>Advanced</summary>
+          <div className="cheque-form-grid">
+            {text("advance_date", "Advance date", LOAN_FIELD_HELP.advance_date, "date")}
+            {text("original_principal", "Original principal", LOAN_FIELD_HELP.original_principal, "text", { inputMode: "decimal" })}
+            {choice("interest_adjustment_mode", "Interest adjustment", LOAN_FIELD_HELP.interest_adjustment, ADJUSTMENT_MODE_LABELS, {
+              none: "None",
+            })}
+            {choice("compounding", "Compounding", LOAN_FIELD_HELP.compounding, COMPOUNDING_LABELS)}
+            {choice("odd_days_method", "Odd-days interest", LOAN_FIELD_HELP.odd_days_method, ODD_DAYS_LABELS)}
+            {choice("rate_change_policy", "Rate change", LOAN_FIELD_HELP.rate_change_policy, POLICY_LABELS)}
+            {text("grace_days", "Grace period (days)", LOAN_FIELD_HELP.grace_days, "text", { inputMode: "numeric" })}
+          </div>
+        </details>
+
+        {preview?.first_payment_check && (
+          <FirstPaymentCheckPanel check={preview.first_payment_check} onUse={applySuggestion} />
+        )}
 
         {previewError && (
           <p className="error" role="alert">

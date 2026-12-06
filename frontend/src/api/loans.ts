@@ -27,7 +27,7 @@ export interface LoanTermsInput {
   payment_frequency: PaymentFrequency;
   first_payment_date: string;
   second_payment_day?: number | null;
-  interest_adjustment_date?: string | null;
+  /** How a new advance's interest adjustment is paid; null for none. Its date is one period before the first payment. */
   interest_adjustment_mode?: InterestAdjustmentMode | null;
   opening_balance: string;
   annual_rate: string;
@@ -57,11 +57,34 @@ export interface ScheduleRow {
   balance: string;
 }
 
+/** `POST /loans/preview`: the terms, and optionally the lender's balance after the first payment to check them against. */
+export interface LoanPreviewInput extends LoanTermsInput {
+  first_payment_balance?: string | null;
+}
+
+/** Terms that differ from those given and reproduce the lender's balance after the first payment. */
+export interface FirstPaymentSuggestion {
+  start_date: string;
+  odd_days_method: OddDaysMethod;
+  calculated_balance: string;
+}
+
+export interface FirstPaymentCheck {
+  first_payment_date: string;
+  lender_balance: string;
+  calculated_balance: string;
+  /** Ours less the lender's. */
+  difference: string;
+  matches: boolean;
+  suggestions: FirstPaymentSuggestion[];
+}
+
 export interface LoanPreview {
   standard_payment: string;
   payment: string;
   rows: ScheduleRow[];
   balance_at_maturity: string;
+  first_payment_check?: FirstPaymentCheck | null;
 }
 
 export interface LoanChange extends AuditFields {
@@ -236,7 +259,7 @@ export async function getLoan(id: number): Promise<Loan> {
   return json(await apiFetch(`${getApiBase()}/loans/${id}`));
 }
 
-export async function previewLoan(terms: LoanTermsInput): Promise<LoanPreview> {
+export async function previewLoan(terms: LoanPreviewInput): Promise<LoanPreview> {
   return json(await send("/preview", terms));
 }
 
@@ -287,7 +310,6 @@ export type LoanPatchInput = Partial<
     | "payment_frequency"
     | "first_payment_date"
     | "second_payment_day"
-    | "interest_adjustment_date"
     | "interest_adjustment_mode"
     | "rate_change_policy"
     | "grace_days"

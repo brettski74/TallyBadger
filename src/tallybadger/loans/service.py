@@ -39,8 +39,8 @@ from tallybadger.loans.calc import (
 )
 from tallybadger.loans.models import (
     ActualRowOut, LoanChangeCreate, LoanChangeOut, LoanCreate, LoanListOut, LoanOut, LoanPatch, LoanPayoutIn,
-    LoanPreviewOut, LoanReconciliationCreate,
-    LoanReconciliationOut, LoanRenew, LoanScheduleOut, LoanStatus, LoanTermsIn, ScheduleRowOut, YearInterestOut,
+    FirstPaymentCheckOut, FirstPaymentSuggestionOut, LoanPreviewOut, LoanReconciliationCreate,
+    LoanReconciliationOut, LoanRenew, LoanScheduleOut, LoanStatus, LoanPreviewIn, LoanTermsIn, ScheduleRowOut, YearInterestOut,
 )
 from tallybadger.loans.models import LoanWarningOut
 from tallybadger.loans.warnings import LoanWarning, loan_warnings, parse_warning_key, warning_key
@@ -128,20 +128,22 @@ class LoanService(ActsAs):
 
     # --- reads -----------------------------------------------------------------------------
 
-    def preview(self, terms: LoanTermsIn) -> LoanPreviewOut:
-        """The standard payment and the projected schedule from the start date; writes nothing."""
-        standard = standard_payment(
-            terms.opening_balance, terms.annual_rate, terms.compounding, terms.payment_frequency,
-            terms.amortization_months,
-        )
-        payment = terms.payment if terms.payment is not None else standard
-        projection = project_schedule(
-            terms.calc_terms(), from_date=terms.start_date, balance=terms.opening_balance,
-            annual_rate=terms.annual_rate, payment=payment,
-        )
+    def preview(self, terms: LoanPreviewIn) -> LoanPreviewOut:
+        """The standard payment and the projected schedule from the start date; writes nothing.
+
+        With the lender's balance after the first payment, the preview also checks the terms
+        against it and suggests a start date a day either side, or the other odd-days method,
+        that would reproduce it (lenders' documents often date a renewal a day after the date
+        its interest runs from).
+        """
+        standard, payment, projection = _projection_of(terms)
+        check = None
+        if terms.first_payment_balance is not None:
+            check = _first_payment_check(terms, _balance_after_first_payment(projection), terms.first_payment_balance)
         return LoanPreviewOut(
             standard_payment=standard,
             payment=payment,
+            first_payment_check=check,
             rows=[ScheduleRowOut.model_validate(row, from_attributes=True) for row in projection.rows],
             balance_at_maturity=projection.balance_at_maturity,
         )
@@ -1183,6 +1185,9 @@ class LoanService(ActsAs):
             self._refuse_frozen_term(loan, earliest, f"the corrected terms change Interest charges from {earliest}")
 
         loan_columns = {k: v for k, v in fields.items() if k not in ("annual_rate", "payment")}
+        if merged.interest_adjustment_date != current.interest_adjustment_date:
+            # Worked out from the mode and the first payment date, never set directly.
+            loan_columns["interest_adjustment_date"] = merged.interest_adjustment_date
         with self._connection_factory() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 # Only a lender or interest account that actually changes is checked; the
@@ -1249,3 +1254,50 @@ class LoanService(ActsAs):
 def _calc_terms(loan: dict) -> LoanTerms:
     return LoanTerms(**{name: loan[name] for name in LoanTerms.__dataclass_fields__})
 
+
+
+def _projection_of(terms: LoanTermsIn) -> tuple[Decimal, Decimal, Projection]:
+    """The standard payment, the payment used, and the projected schedule from the start date."""
+    standard = standard_payment(
+        terms.opening_balance, terms.annual_rate, terms.compounding, terms.payment_frequency,
+        terms.amortization_months,
+    )
+    payment = terms.payment if terms.payment is not None else standard
+    projection = project_schedule(
+        terms.calc_terms(), from_date=terms.start_date, balance=terms.opening_balance,
+        annual_rate=terms.annual_rate, payment=payment,
+    )
+    return standard, payment, projection
+
+
+def _balance_after_first_payment(projection: Projection) -> Decimal | None:
+    return next((row.balance for row in projection.rows if row.kind == "payment"), None)
+
+
+def _first_payment_check(terms: LoanPreviewIn, ours: Decimal | None, lenders: Decimal) -> FirstPaymentCheckOut | None:
+    if ours is None:
+        return None
+    suggestions: list[FirstPaymentSuggestionOut] = []
+    if ours != lenders:
+        other = "compound" if terms.odd_days_method == "simple" else "simple"
+        for shift in (-1, 0, 1):
+            for method in (terms.odd_days_method, other):
+                if shift == 0 and method == terms.odd_days_method:
+                    continue
+                start = terms.start_date + timedelta(days=shift)
+                try:
+                    candidate = LoanTermsIn.model_validate({
+                        **terms.model_dump(exclude={"first_payment_balance"}),
+                        "start_date": start, "odd_days_method": method,
+                    })
+                except ValidationError:
+                    continue  # e.g. the first payment would no longer come after the start
+                balance = _balance_after_first_payment(_projection_of(candidate)[2])
+                if balance == lenders:
+                    suggestions.append(FirstPaymentSuggestionOut(
+                        start_date=start, odd_days_method=method, calculated_balance=balance,
+                    ))
+    return FirstPaymentCheckOut(
+        first_payment_date=terms.first_payment_date, lender_balance=lenders, calculated_balance=ours,
+        difference=ours - lenders, matches=ours == lenders, suggestions=suggestions,
+    )
