@@ -28,6 +28,20 @@ export interface JournalEntryReviewMessage {
   created_at: string;
 }
 
+/** What a Loan-owned journal entry is (#381). Payments are never Loan-owned. */
+export type LoanEntryKind =
+  | "interest_charge"
+  | "reconciliation_adjustment"
+  | "balance_transfer"
+  | "prepayment_penalty";
+
+export const LOAN_ENTRY_KIND_LABELS: Record<LoanEntryKind, string> = {
+  interest_charge: "Interest charge",
+  reconciliation_adjustment: "Loan reconciliation adjustment",
+  balance_transfer: "Balance transfer",
+  prepayment_penalty: "Prepayment penalty",
+};
+
 export interface JournalEntryOut extends AuditFields {
   id: number;
   entry_date: string;
@@ -42,6 +56,10 @@ export interface JournalEntryOut extends AuditFields {
   settlement_allocations?: JournalEntrySettlementAllocationOut[];
   accrual_plan_id?: number | null;
   accrual_plan_name?: string | null;
+  /** Set when a Loan owns the entry (#381): the journal shows it read-only. */
+  loan_id?: number | null;
+  loan_name?: string | null;
+  loan_entry_kind?: LoanEntryKind | null;
   source_obligation_id?: number | null;
   open_amount?: string | null;
   source_line_id?: number | null;

@@ -31,6 +31,7 @@ from tallybadger.api.routes import (
     import_templates,
     journal_entry_filter_presets,
     ledger,
+    loans,
     reports,
     roles,
     scanner,
@@ -110,6 +111,7 @@ def create_app(ui_dir: Path | None = None) -> FastAPI:
     app.include_router(import_csv.router)
     app.include_router(journal_entry_filter_presets.router)
     app.include_router(ledger.router)
+    app.include_router(loans.router)
     app.include_router(reports.router)
     app.include_router(roles.router)
     app.include_router(scanner.router)

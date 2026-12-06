@@ -25,6 +25,7 @@ CATALOGUE: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("reports", ("read",)),
     ("scanner", ("use",)),
     ("captures", ("create", "read", "review")),
+    ("loans", ("read", "manage")),
     ("backup", ("export", "import")),
     ("users", ("manage",)),
     ("roles", ("manage",)),

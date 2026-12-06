@@ -21,6 +21,8 @@ import { BalanceSheetReportSection } from "./components/BalanceSheetReportSectio
 import { CapturesSection } from "./components/CapturesSection";
 import { listCaptures } from "./api/captures";
 import { ChequesSection } from "./components/ChequesSection";
+import { LoansSection } from "./components/LoansSection";
+import { listLoanRegister } from "./api/loans";
 import { UserMenu } from "./auth/UserMenu";
 import { useCan } from "./auth/permissions";
 
@@ -31,6 +33,7 @@ type MainTab =
   | "cheques"
   | "parties"
   | "accruals"
+  | "loans"
   | "configuration"
   | "settlements"
   | "import_rules"
@@ -38,7 +41,7 @@ type MainTab =
   | "reports";
 
 const MAIN_TABS: readonly MainTab[] = [
-  "accounts", "journal", "captures", "cheques", "parties", "accruals",
+  "accounts", "journal", "captures", "cheques", "parties", "accruals", "loans",
   "configuration", "settlements", "import_rules", "csv_import", "reports",
 ];
 
@@ -49,6 +52,7 @@ const TAB_LABELS: Record<MainTab, string> = {
   cheques: "Cheques",
   parties: "Parties",
   accruals: "Accrual plans",
+  loans: "Loans",
   configuration: "Configuration",
   settlements: "Settlements",
   import_rules: "Import rules",
@@ -64,6 +68,7 @@ const TAB_PERMISSIONS: Record<MainTab, readonly string[]> = {
   cheques: ["cheques:read"],
   parties: ["parties:read"],
   accruals: ["accrual-plans:read"],
+  loans: ["loans:read"],
   configuration: [
     "ledger-settings:read", "backup:export", "backup:import",
     "users:manage", "roles:manage", "security-settings:read",
@@ -100,6 +105,28 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [instance, setInstance] = useState<InstanceIdentity | "unavailable" | null>(null);
+
+  const [loanToOpen, setLoanToOpen] = useState<number | null>(null);
+  const canReadLoans = can("loans:read");
+  const openLoan = useCallback((loanId: number) => {
+    setLoanToOpen(loanId);
+    setTab("loans");
+  }, []);
+
+  const [loansWithWarnings, setLoansWithWarnings] = useState(0);
+  useEffect(() => {
+    if (!canReadLoans) return;
+    let active = true;
+    void listLoanRegister().then(
+      (data) => {
+        if (active) setLoansWithWarnings(data.loans_with_warnings);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [canReadLoans]);
 
   const [pendingCaptures, setPendingCaptures] = useState(0);
   const canReadCaptures = can("captures:read");
@@ -216,6 +243,14 @@ function App() {
                   {pendingCaptures}
                 </span>
               )}
+              {t === "loans" && loansWithWarnings > 0 && (
+                <span
+                  className="app-nav-badge"
+                  aria-label={`${loansWithWarnings} Loan${loansWithWarnings === 1 ? "" : "s"} with warnings`}
+                >
+                  {loansWithWarnings}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -240,6 +275,7 @@ function App() {
             accountsError={error}
             initialImportBasename={journalInitialImportBasename}
             onInitialImportBasenameApplied={clearJournalInitialImportBasename}
+            onOpenLoan={canReadLoans ? openLoan : undefined}
           />
         )}
         {tab === "captures" && (
@@ -259,6 +295,15 @@ function App() {
           />
         )}
         {tab === "accruals" && <AccrualPlansSection accounts={accounts} parties={parties} />}
+        {tab === "loans" && (
+          <LoansSection
+            accounts={accounts}
+            parties={parties}
+            openLoanId={loanToOpen}
+            onOpenLoanHandled={() => setLoanToOpen(null)}
+            onWarningCountChange={setLoansWithWarnings}
+          />
+        )}
         {tab === "configuration" && (
           <>
             <ConfigurationSection accounts={accounts} />

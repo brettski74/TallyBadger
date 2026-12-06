@@ -31,7 +31,8 @@ from tallybadger.ledger.models import (
 )
 from tallybadger.ledger.service import LedgerNotFoundError, LedgerService, LedgerValidationError
 
-from .ledger import _attachment_content_disposition, get_ledger_service
+from ..downloads import attachment_content_disposition
+from .ledger import get_ledger_service
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -159,7 +160,7 @@ def export_income_expense_report(
         media = "application/pdf"
         filename = f"{stem}.pdf"
 
-    headers = {"Content-Disposition": _attachment_content_disposition(filename)}
+    headers = {"Content-Disposition": attachment_content_disposition(filename)}
     return Response(content=body, media_type=media, headers=headers)
 
 
@@ -222,7 +223,7 @@ def export_balance_sheet_report(
         body = balance_sheet_report_pdf_bytes(report, page_size=pdf_page_size)
         media = "application/pdf"
         filename = f"{stem}.pdf"
-    headers = {"Content-Disposition": _attachment_content_disposition(filename)}
+    headers = {"Content-Disposition": attachment_content_disposition(filename)}
     return Response(content=body, media_type=media, headers=headers)
 
 
@@ -280,5 +281,5 @@ def export_account_statement_report(
         body = account_statement_report_pdf_bytes(report, page_size=pdf_page_size)
         media = "application/pdf"
         filename = f"{stem}.pdf"
-    headers = {"Content-Disposition": _attachment_content_disposition(filename)}
+    headers = {"Content-Disposition": attachment_content_disposition(filename)}
     return Response(content=body, media_type=media, headers=headers)

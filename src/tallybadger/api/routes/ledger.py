@@ -5,13 +5,13 @@ from datetime import date, datetime
 
 import pendulum
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from starlette.responses import StreamingResponse
 
 from tallybadger.audit import Actor
 from tallybadger.auth.access import needs, request_actor, requires_any
+from tallybadger.api.downloads import attachment_content_disposition
 from tallybadger.api.upload_limits import (
     UploadTooLargeError,
     read_upload_part_limited,
@@ -60,12 +60,6 @@ from tallybadger.ledger.service import (
 from tallybadger.scanner.backend import ScanBackend, get_scan_backend_for_settings
 
 router = APIRouter(prefix="", tags=["ledger"])
-
-
-def _attachment_content_disposition(filename: str) -> str:
-    escaped = filename.replace("\\", "\\\\").replace('"', '\\"')
-    utf8 = quote(filename, safe="")
-    return f'attachment; filename="{escaped}"; filename*=UTF-8\'\'{utf8}'
 
 
 @lru_cache
@@ -327,6 +321,8 @@ def cancel_accrual_plan(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except LedgerConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LedgerValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get(
@@ -548,6 +544,8 @@ def update_journal_entry(
         return service.update_entry(entry_id, payload)
     except LedgerNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LedgerConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LedgerValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -561,6 +559,10 @@ def delete_journal_entry(
         service.delete_entry(entry_id)
     except LedgerNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LedgerConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LedgerValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get(
@@ -673,7 +675,7 @@ def download_journal_entry_attachment(
         )
     except LedgerNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    headers = {"Content-Disposition": _attachment_content_disposition(basename)}
+    headers = {"Content-Disposition": attachment_content_disposition(basename)}
     return StreamingResponse(io.BytesIO(blob), media_type=mime, headers=headers)
 
 

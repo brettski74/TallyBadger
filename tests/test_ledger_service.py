@@ -35,6 +35,9 @@ def _build_service_with_mocks() -> tuple[LedgerService, MagicMock, MagicMock]:
     conn_cm.__exit__.return_value = None
 
     service = LedgerService(connection_factory=lambda: conn_cm)
+    # The Loan posting hook (#381) reads the database too; it's covered by the Loan integration tests.
+    service._refuse_loan_owned_entry = MagicMock()  # type: ignore[method-assign]
+    service._entry_line_days = MagicMock(return_value=[])  # type: ignore[method-assign]
     return service, conn, cur
 
 

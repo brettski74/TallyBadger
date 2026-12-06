@@ -477,6 +477,66 @@ describe("JournalEntryForm", () => {
     );
   });
 
+  it("shows a Loan-owned entry read-only, with a link to its Loan", async () => {
+    const onSubmit = vi.fn();
+    const onOpenLoan = vi.fn();
+    render(
+      <JournalEntryForm
+        mode="edit"
+        accounts={accounts}
+        parties={parties}
+        initialEntryDate="2026-02-15"
+        initialSummary="Interest charge: Elm St mortgage"
+        initialDescription=""
+        reviewMessages={[]}
+        initialLines={[
+          { key: "jl-1", account_id: 1, party_id: "", amount: "493.86" },
+          { key: "jl-2", account_id: 2, party_id: "", amount: "-493.86" },
+        ]}
+        loan={{ name: "Elm St mortgage", kind: "interest_charge" }}
+        onOpenLoan={onOpenLoan}
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        onRevert={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Interest charge owned by Loan Elm St mortgage — read-only here; change the Loan instead.",
+    );
+    expect(screen.getByLabelText("Entry date")).toBeDisabled();
+    expect(screen.getByDisplayValue("Interest charge: Elm St mortgage")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Save changes/ })).toBeNull();
+    fireEvent.keyDown(screen.getByLabelText("Entry date"), { key: "s", ctrlKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("link", { name: "Elm St mortgage" }));
+    expect(onOpenLoan).toHaveBeenCalledOnce();
+  });
+
+  it("names the owning Loan without a link when it can't be opened", () => {
+    render(
+      <JournalEntryForm
+        mode="edit"
+        accounts={accounts}
+        parties={parties}
+        initialEntryDate="2026-01-15"
+        initialSummary="Opening balance adjustment: Elm St mortgage"
+        initialDescription=""
+        reviewMessages={[]}
+        initialLines={[
+          { key: "jl-1", account_id: 1, party_id: "", amount: "5" },
+          { key: "jl-2", account_id: 2, party_id: "", amount: "-5" },
+        ]}
+        loan={{ name: "Elm St mortgage", kind: "reconciliation_adjustment" }}
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        onRevert={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Loan reconciliation adjustment owned by Loan Elm St mortgage");
+    expect(screen.queryByRole("link", { name: "Elm St mortgage" })).toBeNull();
+  });
+
   it("invokes onRevert when Ctrl+Shift+D is pressed from an input inside a shadow root in the form", () => {
     const onRevert = vi.fn();
     const { container } = render(
