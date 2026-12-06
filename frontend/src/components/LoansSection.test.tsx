@@ -81,6 +81,9 @@ function mockApi(
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, path: url.pathname, query: url.search, body });
+    if (url.pathname.endsWith("/loans/standard-payment")) {
+      return Response.json({ standard_payment: body.annual_rate === "7" ? "700.00" : "639.81" });
+    }
     if (url.pathname.endsWith("/loans/preview")) {
       return Response.json({ ...preview(body.payment ?? "639.81"), ...(opts.preview?.(body) ?? {}) });
     }
@@ -259,7 +262,9 @@ describe("Loans register", () => {
   });
 });
 
-async function fillTerms(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
+async function fillTerms(
+  user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, { firstPaymentDate = true } = {},
+) {
   const d = within(dialog);
   await user.type(d.getByLabelText("Name"), "Elm St mortgage");
   await user.selectOptions(d.getByLabelText("Lender"), "10");
@@ -269,7 +274,7 @@ async function fillTerms(user: ReturnType<typeof userEvent.setup>, dialog: HTMLE
   await user.type(d.getByLabelText("Opening balance"), "100000.00");
   await user.type(d.getByLabelText("Maturity date"), "2031-01-15");
   await user.type(d.getByLabelText("Amortization (months)"), "300");
-  await user.type(d.getByLabelText("First payment date"), "2026-02-15");
+  if (firstPaymentDate) await user.type(d.getByLabelText("First payment date"), "2026-02-15");
   await user.type(d.getByLabelText("Annual rate (%)"), "6");
   await user.tab(); // The preview runs as each field is left.
 }
@@ -440,6 +445,34 @@ describe("New Loan form", () => {
       payment_frequency: "monthly", compounding: "semi_annual", odd_days_method: "simple", amortization_months: 300,
     });
     expect(created.body).not.toHaveProperty("adjustment_account_id");
+  });
+
+  it("fills in the standard payment before the first payment date is in", async () => {
+    const calls = mockApi();
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    await fillTerms(user, dialog, { firstPaymentDate: false });
+    const payment = within(dialog).getByLabelText("Payment");
+    await waitFor(() => expect(payment).toHaveValue("639.81"));
+    const asked = calls.filter((c) => c.path.endsWith("/loans/standard-payment")).slice(-1)[0];
+    expect(asked.body).toEqual({
+      opening_balance: "100000.00", annual_rate: "6", compounding: "semi_annual", payment_frequency: "monthly",
+      amortization_months: 300,
+    });
+    expect(calls.some((c) => c.path.endsWith("/loans/preview"))).toBe(false);
+
+    const rate = within(dialog).getByLabelText("Annual rate (%)");
+    await user.clear(rate);
+    await user.type(rate, "7");
+    await user.tab();
+    await waitFor(() => expect(payment).toHaveValue("700.00"));
+
+    await user.clear(payment);
+    await user.type(payment, "650.00");
+    await user.tab();
+    await user.clear(payment);
+    await user.tab();
+    expect(payment).toHaveValue("700.00");
   });
 
   it("keeps a payment typed in until it is cleared", async () => {

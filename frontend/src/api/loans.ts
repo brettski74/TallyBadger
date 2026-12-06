@@ -263,6 +263,19 @@ export async function previewLoan(terms: LoanPreviewInput): Promise<LoanPreview>
   return json(await send("/preview", terms));
 }
 
+/** Just the terms the standard payment is worked out from: no dates needed. */
+export interface StandardPaymentInput {
+  opening_balance: string;
+  annual_rate: string;
+  compounding: Compounding;
+  payment_frequency: PaymentFrequency;
+  amortization_months: number;
+}
+
+export async function standardLoanPayment(input: StandardPaymentInput): Promise<{ standard_payment: string }> {
+  return json(await send("/standard-payment", input));
+}
+
 export async function createLoan(input: LoanCreateInput): Promise<Loan> {
   return json(await send("", input));
 }

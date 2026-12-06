@@ -148,3 +148,24 @@ def test_the_interest_adjustment_date_can_not_be_set_directly(api, chart, ledger
     loan = api.post("/loans", json=loan_body(chart, **NEW_ADVANCE)).json()
     r = api.patch(f"/loans/{loan['id']}", json={"interest_adjustment_date": "2026-02-01"})
     assert r.status_code == 422, r.text
+
+
+# --- the standard payment on its own ----------------------------------------------------------
+
+PAYMENT_TERMS = ("opening_balance", "annual_rate", "compounding", "payment_frequency", "amortization_months")
+
+
+@pytest.mark.parametrize("frequency", ["monthly", "semi_monthly", "accelerated_fortnightly"])
+def test_the_standard_payment_needs_only_the_balance_rate_compounding_frequency_and_amortization(api, frequency) -> None:
+    full = terms(payment_frequency=frequency, **({"second_payment_day": 1} if frequency == "semi_monthly" else {}))
+    r = api.post("/loans/standard-payment", json={key: full[key] for key in PAYMENT_TERMS})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"standard_payment": preview(api, **full)["standard_payment"]}
+
+
+def test_the_standard_payment_refuses_terms_it_can_not_work_from(api) -> None:
+    body = {key: terms()[key] for key in PAYMENT_TERMS}
+    assert api.post("/loans/standard-payment", json={**body, "amortization_months": 0}).status_code == 422
+    assert api.post("/loans/standard-payment", json={**body, "opening_balance": "-1"}).status_code == 422
+    missing = {key: value for key, value in body.items() if key != "annual_rate"}
+    assert api.post("/loans/standard-payment", json=missing).status_code == 422

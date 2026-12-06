@@ -34,7 +34,10 @@ from tallybadger.loans.models import (
     LoanScheduleOut,
     LoanStatus,
     LoanPreviewIn,
+    StandardPaymentIn,
+    StandardPaymentOut,
 )
+from tallybadger.loans.calc import standard_payment
 from tallybadger.loans.service import LoanOpeningDifferenceError, LoanPayoutBalanceError, LoanService
 
 router = APIRouter(prefix="", tags=["loans"])
@@ -55,6 +58,17 @@ def list_loans(
 @router.post("/loans/preview", dependencies=needs("loans:manage"), response_model=LoanPreviewOut)
 def preview_loan(payload: LoanPreviewIn, service: LoanService = Depends(get_loan_service)) -> LoanPreviewOut:
     return service.preview(payload)
+
+
+@router.post("/loans/standard-payment", dependencies=needs("loans:manage"), response_model=StandardPaymentOut)
+def loan_standard_payment(payload: StandardPaymentIn) -> StandardPaymentOut:
+    """The standard payment alone, for the New Loan form before the dates that the preview needs are in."""
+    return StandardPaymentOut(
+        standard_payment=standard_payment(
+            payload.opening_balance, payload.annual_rate, payload.compounding, payload.payment_frequency,
+            payload.amortization_months,
+        ),
+    )
 
 
 @router.post(

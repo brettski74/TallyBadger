@@ -156,6 +156,20 @@ class ScheduleRowOut(BaseModel):
     balance: Decimal
 
 
+class StandardPaymentIn(BaseModel):
+    """``POST /loans/standard-payment``: just the terms the standard payment is worked out from."""
+
+    opening_balance: Decimal = Field(gt=Decimal("0"), max_digits=18, decimal_places=2)
+    annual_rate: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=9, decimal_places=6)
+    compounding: Compounding = "semi_annual"
+    payment_frequency: PaymentFrequency
+    amortization_months: int = Field(gt=0, le=1200)
+
+
+class StandardPaymentOut(BaseModel):
+    standard_payment: Decimal
+
+
 class LoanPreviewIn(LoanTermsIn):
     """``POST /loans/preview``: the terms, and optionally the lender's figure to check them against."""
 

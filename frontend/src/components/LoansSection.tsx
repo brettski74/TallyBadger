@@ -16,10 +16,12 @@ import {
   OpeningDifferenceError,
   PaymentFrequency,
   RateChangePolicy,
+  StandardPaymentInput,
   createLoan,
   getLoan,
   listLoanRegister,
   previewLoan,
+  standardLoanPayment,
 } from "../api/loans";
 import type { Party } from "../api/parties";
 import { useCan } from "../auth/permissions";
@@ -138,6 +140,20 @@ function termsOf(f: Form): LoanTermsInput | null {
     opening_balance: f.opening_balance.trim(),
     annual_rate: f.annual_rate.trim(),
     payment: f.payment.trim() || null,
+  };
+}
+
+/** What the standard payment needs, or null while any of it is missing: no dates, unlike the preview. */
+function paymentTermsOf(f: Form): StandardPaymentInput | null {
+  if ([f.opening_balance, f.annual_rate, f.amortization_months].some((v) => !v.trim())) return null;
+  const months = Number(f.amortization_months);
+  if (!Number.isInteger(months) || months <= 0) return null;
+  return {
+    opening_balance: f.opening_balance.trim(),
+    annual_rate: f.annual_rate.trim(),
+    compounding: f.compounding,
+    payment_frequency: f.payment_frequency,
+    amortization_months: months,
   };
 }
 
@@ -578,6 +594,8 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   paymentManualRef.current = paymentManual;
   // The payment field has been typed in since it was last left.
   const paymentEdited = useRef(false);
+  // The latest standard payment, from the preview or worked out on its own before the dates are in.
+  const [standard, setStandard] = useState<string | null>(null);
   const [preview, setPreview] = useState<LoanPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -587,23 +605,44 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
 
   const terms = useMemo(() => termsOf(form), [form]);
   const previewTerms = useMemo(() => termsOf(withPayment(committed, paymentManual)), [committed, paymentManual]);
+  const paymentTerms = useMemo(() => paymentTermsOf(committed), [committed]);
   const firstPaymentBalance = committed.first_payment_balance.trim() || null;
-  const termsKey = JSON.stringify([previewTerms, firstPaymentBalance]);
+  const termsKey = JSON.stringify([previewTerms, firstPaymentBalance, paymentTerms]);
 
   useEffect(() => {
     const automatic = () => !paymentManualRef.current && !paymentEdited.current;
-    if (!previewTerms) {
-      setPreview(null);
-      if (automatic()) setForm((f) => ({ ...f, payment: "" }));
+    const applyStandard = (payment: string | null) => {
+      setStandard(payment);
+      if (automatic()) setForm((f) => ({ ...f, payment: payment ?? "" }));
+    };
+    if (!previewTerms) setPreview(null);
+    if (!previewTerms && !paymentTerms) {
+      applyStandard(null);
       return;
     }
     let active = true;
     const timer = setTimeout(() => {
+      if (!previewTerms) {
+        // The dates aren't all in yet: the payment can still be worked out on its own.
+        standardLoanPayment(paymentTerms!).then(
+          (r) => {
+            if (!active) return;
+            applyStandard(r.standard_payment);
+            setPreviewError(null);
+          },
+          (err) => {
+            if (!active) return;
+            applyStandard(null);
+            setPreviewError(errorText(err, "Could not work out the payment"));
+          },
+        );
+        return;
+      }
       previewLoan({ ...previewTerms, first_payment_balance: firstPaymentBalance }).then(
         (p) => {
           if (!active) return;
           setPreview(p);
-          if (automatic()) setForm((f) => ({ ...f, payment: p.standard_payment }));
+          applyStandard(p.standard_payment);
           setPreviewError(null);
         },
         (err) => {
@@ -640,7 +679,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
       const manual = form.payment.trim() !== "";
       setPaymentManual(manual);
       if (!manual) {
-        const next = { ...form, payment: preview?.standard_payment ?? "" };
+        const next = { ...form, payment: standard ?? "" };
         setForm(next);
         setCommitted(next);
         return;
