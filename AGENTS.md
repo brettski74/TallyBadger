@@ -30,3 +30,7 @@ Matt's five default labels, unchanged (`needs-triage`, `needs-info`, `ready-for-
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily by `/domain-modeling`. See `docs/agents/domain.md`.
+
+## Acceptance Testing
+
+Acceptance testing requires a PR. Do not submit work to the human for acceptance testing without a PR for your work.
