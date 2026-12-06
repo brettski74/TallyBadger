@@ -37,6 +37,7 @@ function loan(over: Partial<Loan> = {}): Loan {
       id: 1, reconciled_on: "2026-01-15", lender_balance: "100000.00", adjustment_amount: "0.00",
       adjustment_account_id: null, adjustment_account_name: null, adjustment_entry_id: null, ...audit,
     }],
+    warnings: [], warning_count: 0,
     ...audit,
     ...over,
   };
@@ -78,7 +79,10 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
     }
     if (url.pathname.endsWith("/loans")) {
       const wanted = url.searchParams.get("status");
-      return Response.json({ loans: loans.filter((l) => !wanted || l.status === wanted) });
+      return Response.json({
+        loans: loans.filter((l) => !wanted || l.status === wanted),
+        loans_with_warnings: loans.filter((l) => l.warning_count > 0).length,
+      });
     }
     const schedule = url.pathname.match(/\/loans\/(\d+)\/schedule$/);
     if (schedule) {
@@ -99,6 +103,12 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
       const found = loans.find((l) => l.id === Number(posted[1]))!;
       return Response.json({ ...found, current_balance: "98975.90" });
     }
+    const acknowledged = decodeURIComponent(url.pathname).match(/\/loans\/(\d+)\/warnings\/([^/]+)\/acknowledge$/);
+    if (acknowledged && method === "POST") {
+      const found = loans.find((l) => l.id === Number(acknowledged[1]))!;
+      const warnings = found.warnings.map((w) => (w.key === acknowledged[2] ? { ...w, acknowledged: true } : w));
+      return Response.json({ ...found, warnings, warning_count: warnings.filter((w) => !w.acknowledged).length });
+    }
     const m = url.pathname.match(/\/loans\/(\d+)$/);
     if (m) {
       return Response.json(loans.find((l) => l.id === Number(m[1])));
@@ -108,9 +118,18 @@ function mockApi(opts: { loans?: Loan[]; create?: (body: Record<string, unknown>
   return calls;
 }
 
-function show(permissions: string[]) {
-  renderSignedInAs(permissions, <LoansSection accounts={accounts} parties={parties} />);
+function show(permissions: string[], onWarningCountChange?: (count: number) => void) {
+  renderSignedInAs(
+    permissions,
+    <LoansSection accounts={accounts} parties={parties} onWarningCountChange={onWarningCountChange} />,
+  );
 }
+
+const missedApril = {
+  key: "missed_payment:2026-04-15", kind: "missed_payment" as const, date: "2026-04-15",
+  message: "No payment within 5 days of the payment of 639.81 scheduled for 2026-04-15", information: false,
+  acknowledged: false, acknowledged_by: null, acknowledged_at: null,
+};
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -353,5 +372,58 @@ describe("Post interest to date", () => {
     const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
     expect(within(dialog).queryByRole("button", { name: "Post interest to date" })).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Post interest to")).not.toBeInTheDocument();
+  });
+});
+
+describe("Loan warnings in the register and the detail view (#386)", () => {
+  const warned = loan({
+    warnings: [missedApril, {
+      ...missedApril, key: "missed_payment:2026-05-15", date: "2026-05-15",
+      message: "No payment within 5 days of the payment of 639.81 scheduled for 2026-05-15",
+    }],
+    warning_count: 2,
+  });
+
+  it("shows each row's unacknowledged warning count", async () => {
+    mockApi({ loans: [warned, matured] });
+    show(BOOKKEEPER);
+    const table = await screen.findByRole("table", { name: "Loans register" });
+    const elm = (await within(table).findByText("First Bank")).closest("tr")!;
+    const oak = within(table).getByText("Credit Union").closest("tr")!;
+    expect(within(elm).getByLabelText("2 unacknowledged warnings")).toHaveTextContent("2");
+    expect(within(oak).queryByLabelText(/unacknowledged warning/)).not.toBeInTheDocument();
+  });
+
+  it("reports the badge total to the tab", async () => {
+    mockApi({ loans: [warned, matured] });
+    const onWarningCountChange = vi.fn();
+    show(BOOKKEEPER, onWarningCountChange);
+    await waitFor(() => expect(onWarningCountChange).toHaveBeenCalledWith(1));
+  });
+
+  it("lists the Loan's warnings with Acknowledge in the detail view", async () => {
+    const calls = mockApi({ loans: [warned] });
+    show(BOOKKEEPER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
+    const list = await screen.findByRole("table", { name: "Loan warnings" });
+    expect(within(list).getByText(missedApril.message)).toBeInTheDocument();
+
+    await userEvent.click(within(list).getByRole("button", { name: "Acknowledge missed_payment:2026-04-15" }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && decodeURIComponent(c.path).endsWith(
+        "/warnings/missed_payment:2026-04-15/acknowledge",
+      ))).toBe(true),
+    );
+    expect(await within(list).findByText("Acknowledged")).toBeInTheDocument();
+  });
+
+  it("hides Acknowledge without loans:manage", async () => {
+    mockApi({ loans: [warned] });
+    show(VIEWER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
+    const list = await screen.findByRole("table", { name: "Loan warnings" });
+    expect(within(list).getAllByText(/No payment within 5 days/)).toHaveLength(2);
+    expect(within(list).queryByRole("button", { name: /Acknowledge/ })).not.toBeInTheDocument();
   });
 });

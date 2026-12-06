@@ -1,6 +1,6 @@
 """Loans API (#380): preview, create, list and read Loans; post interest to date on demand (#382);
 Loan reconciliations (#383); the schedule view and its CSV (#384); correct terms and record changes (#385);
-Renew (#387)."""
+Renew (#387); Pay out (#388); acknowledge warnings (#386)."""
 
 from __future__ import annotations
 
@@ -144,6 +144,15 @@ def pay_out_loan(loan_id: int, payload: LoanPayoutIn, service: LoanService = Dep
     """End the Loan early (#388): Interest charges to the payout date, the penalty, a closing reconciliation."""
     with _http_errors():
         return service.payout(loan_id, payload)
+
+
+@router.post(
+    "/loans/{loan_id}/warnings/{key}/acknowledge", dependencies=needs("loans:manage"), response_model=LoanOut,
+)
+def acknowledge_loan_warning(loan_id: int, key: str, service: LoanService = Depends(get_loan_service)) -> LoanOut:
+    """Acknowledge a live warning by key (``<kind>:<YYYY-MM-DD>``, #386); it stops counting toward the badge."""
+    with _http_errors():
+        return service.acknowledge_warning(loan_id, key)
 
 
 @router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)

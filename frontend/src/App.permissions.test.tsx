@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import App from "./App";
@@ -68,6 +68,38 @@ describe("Permission-aware tabs", () => {
     renderSignedInAs(["captures:read"], <App />);
     const tab = await screen.findByRole("button", { name: /Captures/ });
     expect(await within(tab).findByText("3")).toBeInTheDocument();
+  });
+
+  it("shows the Loans tab with a badge counting Loans with unacknowledged warnings", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = new URL(input.toString(), "http://test");
+      if (url.pathname.endsWith("/loans")) return Response.json({ loans: [], loans_with_warnings: 2 });
+      return Response.json([]);
+    });
+    renderSignedInAs(["loans:read"], <App />);
+    const tab = await screen.findByRole("button", { name: /Loans/ });
+    expect(await within(tab).findByLabelText("2 Loans with warnings")).toHaveTextContent("2");
+  });
+
+  it("shows no Loans badge when no Loan has unacknowledged warnings", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = new URL(input.toString(), "http://test");
+      if (url.pathname.endsWith("/loans")) return Response.json({ loans: [], loans_with_warnings: 0 });
+      return Response.json([]);
+    });
+    renderSignedInAs(["loans:read"], <App />);
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => input.toString().endsWith("/loans"))).toBe(true),
+    );
+    const tab = await screen.findByRole("button", { name: /Loans/ });
+    expect(within(tab).queryByLabelText(/Loans with warnings/)).not.toBeInTheDocument();
+  });
+
+  it("never asks for Loans without loans:read", async () => {
+    renderSignedInAs(["reports:read"], <App />);
+    await screen.findByRole("navigation", { name: "Main" });
+    const urls = vi.mocked(fetch).mock.calls.map(([input]) => input.toString());
+    expect(urls.some((u) => u.includes("/loans"))).toBe(false);
   });
 
   it("shows the Loans tab only with loans:read", async () => {

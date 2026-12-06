@@ -27,6 +27,7 @@ erDiagram
     loans ||--|{ loan_reconciliations : "lender balance on reconciled_on"
     journal_entries ||--o| loan_reconciliations : "adjustment_entry_id"
     loans ||--o{ journal_entries : "owns (loan_id, loan_entry_kind)"
+    loans ||--o{ loan_warning_acknowledgements : "acknowledged warning (kind, date)"
 
     import_batches {
         bigint id PK
@@ -106,6 +107,13 @@ erDiagram
         numeric lender_balance
         numeric adjustment_amount
         bigint adjustment_entry_id FK "nullable"
+    }
+
+    loan_warning_acknowledgements {
+        bigint id PK
+        bigint loan_id FK
+        text warning_kind
+        date warning_date "with warning_kind, the warning key; unique per Loan"
     }
 
     journal_lines ||--o| settlement_allocations : "settlement_allocation_id (optional bridge)"

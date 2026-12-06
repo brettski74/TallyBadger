@@ -391,7 +391,7 @@ def _repack_snapshot_as_older_targz(archive_bytes: bytes, format_version: str) -
     meta["format_version"] = format_version
     user_data = {"roles.json", "role_permissions.json", "users.json", "user_password_history.json",
                  "api_keys.json", "security_settings.json"}
-    loans = {"loans.json", "loan_changes.json", "loan_reconciliations.json"}
+    loans = {"loans.json", "loan_changes.json", "loan_reconciliations.json", "loan_warning_acknowledgements.json"}
     bodies: dict[str, bytes] = {}
     for item in meta["member_manifest"]:
         path = item["path"]

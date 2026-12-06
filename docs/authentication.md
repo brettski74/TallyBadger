@@ -78,7 +78,7 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `reports` | read | all reports and exports |
 | `scanner` | use | flatbed, and the `…/scan` endpoints with their resource's create |
 | `captures` | create, read, review | `create`: `POST /captures` and `GET /captures/status` (phone upload and status lookup; status shows only Captures uploaded with the caller's own keys); `read` and `review`: Capture review (later tickets). Administrator and Bookkeeper hold all three, Viewer `captures:read` |
-| `loans` | read, manage | `read`: `GET /loans` and `GET /loans/{id}`; `manage`: every Loan write, including `POST /loans/preview` (#380), `POST /loans/{id}/interest-charges` (#382), `POST`/`DELETE /loans/{id}/reconciliations` (#383), `PATCH /loans/{id}` and `POST`/`DELETE /loans/{id}/changes` (#385), `POST /loans/{id}/renew` (#387), `POST /loans/{id}/payout` (#388). Administrator and Bookkeeper hold both, Viewer `loans:read` |
+| `loans` | read, manage | `read`: `GET /loans` and `GET /loans/{id}`; `manage`: every Loan write, including `POST /loans/preview` (#380), `POST /loans/{id}/interest-charges` (#382), `POST`/`DELETE /loans/{id}/reconciliations` (#383), `PATCH /loans/{id}` and `POST`/`DELETE /loans/{id}/changes` (#385), `POST /loans/{id}/renew` (#387), `POST /loans/{id}/payout` (#388), `POST /loans/{id}/warnings/{key}/acknowledge` (#386). Administrator and Bookkeeper hold both, Viewer `loans:read` |
 | `backup` | export, import | |
 | `users` | manage | Users and password resets |
 | `roles` | manage | Roles and the catalogue |
