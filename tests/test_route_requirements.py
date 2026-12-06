@@ -112,6 +112,7 @@ PERMISSIONS = {
     ("GET", "/loans/{loan_id}"): ("loans:read",),
     ("GET", "/loans/{loan_id}/schedule"): ("loans:read",),
     ("POST", "/loans/preview"): ("loans:manage",),
+    ("POST", "/loans/standard-payment"): ("loans:manage",),
     ("POST", "/loans"): ("loans:manage",),
     ("PATCH", "/loans/{loan_id}"): ("loans:manage",),
     ("POST", "/loans/{loan_id}/changes"): ("loans:manage",),
