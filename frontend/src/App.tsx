@@ -227,6 +227,7 @@ function App() {
             accounts={accounts}
             loading={loading}
             error={error}
+            onRefresh={() => void loadAccounts()}
             onAccountCreated={handleAccountCreated}
             onAccountUpdated={handleAccountUpdated}
           />
@@ -238,6 +239,7 @@ function App() {
             parties={parties}
             accountsLoading={loading}
             accountsError={error}
+            onRefresh={() => void loadAccounts()}
             initialImportBasename={journalInitialImportBasename}
             onInitialImportBasenameApplied={clearJournalInitialImportBasename}
           />

@@ -161,6 +161,119 @@ describe("App", () => {
     });
   });
 
+  describe("Refresh list", () => {
+    const acct = (id: number, name: string, type = "asset") => ({
+      id,
+      name,
+      type,
+      is_active: true,
+      created_at: "2026-04-01T00:00:00Z",
+      updated_at: "2026-04-01T00:00:00Z",
+    });
+
+    function installRefreshFetch(accountSets: unknown[][]) {
+      const calls: string[] = [];
+      let accountCalls = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        calls.push(url);
+        if (url.endsWith("/health")) {
+          return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
+        }
+        if (url.includes("/captures")) return Response.json({ captures: [], pending_count: 0 });
+        if (url.endsWith("/accounts")) {
+          const set = accountSets[Math.min(accountCalls, accountSets.length - 1)];
+          accountCalls += 1;
+          return Response.json(set);
+        }
+        if (url.endsWith("/parties")) return Response.json([]);
+        if (url.includes("/accrual-plans")) return Response.json({ plans: [] });
+        return Response.json([]);
+      });
+      const count = (suffix: string) => calls.filter((u) => u.endsWith(suffix)).length;
+      return { calls, count };
+    }
+
+    it("Accounts page re-requests accounts and parties and keeps its filters", async () => {
+      const { count } = installRefreshFetch([
+        [acct(1, "Wallet Alpha"), acct(2, "Wallet Beta", "liability")],
+        [acct(1, "Wallet Alpha"), acct(2, "Wallet Beta", "liability"), acct(3, "Wallet Gamma")],
+      ]);
+      render(<App />);
+      const user = userEvent.setup();
+      expect(await screen.findByText("Wallet Alpha")).toBeInTheDocument();
+
+      await user.type(
+        screen.getByLabelText("Filter accounts by name (glob: use * and ? as wildcards)"),
+        "Wallet*",
+      );
+      expect(count("/accounts")).toBe(1);
+      expect(count("/parties")).toBe(1);
+
+      await user.click(screen.getByRole("button", { name: "Refresh list" }));
+
+      expect(await screen.findByText("Wallet Gamma")).toBeInTheDocument();
+      expect(count("/accounts")).toBe(2);
+      expect(count("/parties")).toBe(2);
+      expect(screen.getByLabelText("Filter accounts by name (glob: use * and ? as wildcards)")).toHaveValue(
+        "Wallet*",
+      );
+    });
+
+    it("Accounts page disables Refresh while loading and shows a failed reload's error", async () => {
+      let accountCalls = 0;
+      let release: () => void = () => {};
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        if (url.endsWith("/health")) {
+          return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
+        }
+        if (url.includes("/captures")) return Response.json({ captures: [], pending_count: 0 });
+        if (url.endsWith("/accounts")) {
+          accountCalls += 1;
+          if (accountCalls === 1) return Response.json([acct(1, "Wallet Alpha")]);
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return new Response(JSON.stringify({ detail: "Ledger offline" }), { status: 500 });
+        }
+        return Response.json([]);
+      });
+      render(<App />);
+      const user = userEvent.setup();
+      expect(await screen.findByText("Wallet Alpha")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Refresh list" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Refresh list" })).toBeDisabled());
+      release();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Refresh list" })).toBeEnabled());
+      expect(screen.getByText(/Ledger offline/)).toBeInTheDocument();
+    });
+
+    it("Journal entries page re-requests entries from offset 0 and reloads accounts and parties", async () => {
+      const { calls, count } = installRefreshFetch([
+        [acct(1, "Wallet Alpha"), acct(2, "Wallet Beta")],
+        [acct(1, "Wallet Alpha"), acct(2, "Wallet Beta"), acct(3, "Wallet Gamma")],
+      ]);
+      render(<App />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Journal entries" }));
+      await waitFor(() => expect(calls.filter((u) => u.includes("/journal-entries")).length).toBe(1));
+      const entryCalls = () => calls.filter((u) => u.includes("/journal-entries"));
+      expect(entryCalls()[0]).toContain("offset=0");
+
+      await user.click(screen.getByRole("button", { name: "Refresh list" }));
+
+      await waitFor(() => expect(entryCalls().length).toBe(2));
+      expect(entryCalls()[1]).toContain("offset=0");
+      expect(count("/accounts")).toBe(2);
+      expect(count("/parties")).toBe(2);
+
+      await user.click(screen.getByRole("button", { name: /Filter by accounts/ }));
+      expect(await screen.findByText("Wallet Gamma")).toBeInTheDocument();
+    });
+  });
+
   it("shows parties tab with loaded parties", async () => {
     const acme = {
       id: 1,
