@@ -321,6 +321,8 @@ def cancel_accrual_plan(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except LedgerConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LedgerValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get(

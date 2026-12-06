@@ -1273,6 +1273,7 @@ class LedgerService(ActsAs):
                         self._insert_accrual_plan_schedule(
                             cur, plan_row["id"], payload, preview, bridge_id
                         )
+                        self._post_loan_interest(conn, self._accrual_plan_line_days(cur, plan_row["id"]))
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
             _reraise_ledger_journal_db_error(exc)
         return AccrualPlanOut.model_validate(plan_row)
@@ -1310,6 +1311,7 @@ class LedgerService(ActsAs):
                                 f'accrual plan "{existing_name}" (id={plan_id}): {exc}'
                             ) from exc
 
+                        touched = self._accrual_plan_line_days(cur, plan_id)
                         cur.execute(
                             "DELETE FROM accrual_obligations WHERE accrual_plan_id = %s",
                             (plan_id,),
@@ -1338,6 +1340,7 @@ class LedgerService(ActsAs):
                         self._insert_accrual_plan_schedule(
                             cur, plan_id, payload, preview, bridge_id
                         )
+                        self._post_loan_interest(conn, touched + self._accrual_plan_line_days(cur, plan_id))
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
             _reraise_ledger_journal_db_error(exc)
         return AccrualPlanOut.model_validate(plan_row)
@@ -1371,6 +1374,7 @@ class LedgerService(ActsAs):
                             f'accrual plan "{plan_name}" has settlement allocations and cannot be cancelled'
                         )
 
+                    touched = self._accrual_plan_line_days(cur, plan_id)
                     cur.execute(
                         "DELETE FROM accrual_obligations WHERE accrual_plan_id = %s",
                         (plan_id,),
@@ -1380,6 +1384,7 @@ class LedgerService(ActsAs):
                         (plan_id,),
                     )
                     cur.execute("DELETE FROM accrual_plans WHERE id = %s", (plan_id,))
+                    self._post_loan_interest(conn, touched)
 
     def get_ledger_settings(self) -> LedgerSettingsOut:
         with self._connection_factory() as conn:
@@ -1762,6 +1767,10 @@ class LedgerService(ActsAs):
                         )
                         for eid in touched_entry_ids:
                             self._assert_entry_balanced(cur, eid)
+                        # The settlement's entry, plus accrual entries it appended to or reclassified.
+                        self._post_loan_interest(conn, self._entry_line_days(
+                            cur, touched_entry_ids | {o["source_entry_id"] for o in obligations if o["source_entry_id"]},
+                        ))
         except (errors.RaiseException, errors.ForeignKeyViolation) as exc:
             _reraise_ledger_journal_db_error(exc)
         return SettlementOut(
@@ -5018,6 +5027,19 @@ class LedgerService(ActsAs):
         )
         return [(int(r["account_id"]), r["entry_date"]) for r in cur.fetchall()]
 
+    @staticmethod
+    def _accrual_plan_line_days(cur: Any, plan_id: int) -> list[tuple[int, date]]:
+        """(account, entry date) of every line of the accrual plan's entries, for the Loan posting hook."""
+        cur.execute(
+            """
+            SELECT DISTINCT jl.account_id, je.entry_date
+            FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+            WHERE je.accrual_plan_id = %s
+            """,
+            (plan_id,),
+        )
+        return [(int(r["account_id"]), r["entry_date"]) for r in cur.fetchall()]
+
     def _post_loan_interest(self, conn: Any, touched: list[tuple[int, date]]) -> None:
         """The Loan posting hook: Loans whose account these lines touch post their Interest charges.
 
@@ -7114,6 +7136,7 @@ class LedgerService(ActsAs):
                             bridge_id,
                             obligation_due_date=payload.due_date,
                         )
+                        self._post_loan_interest(conn, self._accrual_plan_line_days(cur, plan_id))
                         cur.execute(
                             """
                             SELECT je.id AS entry_id
