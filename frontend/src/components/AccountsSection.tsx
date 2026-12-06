@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { FilePlus, Pencil, Save, ScrollText, SquareCheckBig, SquareX, Undo2 } from "lucide-react";
+import { FilePlus, Pencil, RefreshCcw, Save, ScrollText, SquareCheckBig, SquareX, Undo2 } from "lucide-react";
 
 import {
   Account,
@@ -88,6 +88,7 @@ interface AccountsSectionProps {
   accounts: Account[];
   loading: boolean;
   error: string | null;
+  onRefresh: () => void;
   onAccountCreated: (account: Account) => void;
   onAccountUpdated: (account: Account) => void;
 }
@@ -96,6 +97,7 @@ export function AccountsSection({
   accounts,
   loading,
   error,
+  onRefresh,
   onAccountCreated,
   onAccountUpdated,
 }: AccountsSectionProps) {
@@ -416,6 +418,15 @@ export function AccountsSection({
             </select>
           </label>
         </div>
+        <TableRowIconButton
+          type="button"
+          aria-label="Refresh list"
+          title="Refresh list"
+          disabled={loading}
+          onClick={onRefresh}
+        >
+          <RefreshCcw size={18} strokeWidth={2} aria-hidden />
+        </TableRowIconButton>
         {canCreate && (
           <TableRowIconButton
             type="button"

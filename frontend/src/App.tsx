@@ -155,6 +155,8 @@ function App() {
     };
   }, []);
 
+  const refreshAccounts = useCallback(() => void loadAccounts(), [loadAccounts]);
+
   function handleAccountCreated(created: Account) {
     setAccounts((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
   }
@@ -227,6 +229,7 @@ function App() {
             accounts={accounts}
             loading={loading}
             error={error}
+            onRefresh={refreshAccounts}
             onAccountCreated={handleAccountCreated}
             onAccountUpdated={handleAccountUpdated}
           />
@@ -238,6 +241,7 @@ function App() {
             parties={parties}
             accountsLoading={loading}
             accountsError={error}
+            onRefresh={refreshAccounts}
             initialImportBasename={journalInitialImportBasename}
             onInitialImportBasenameApplied={clearJournalInitialImportBasename}
           />

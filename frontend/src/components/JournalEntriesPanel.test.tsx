@@ -131,6 +131,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -242,6 +243,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -271,6 +273,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -315,6 +318,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -369,6 +373,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -465,6 +470,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -543,6 +549,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -594,6 +601,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -675,6 +683,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -752,6 +761,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -806,6 +816,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -865,6 +876,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
         initialImportBasename="rent.csv"
         onInitialImportBasenameApplied={onConsumed}
       />,
@@ -924,6 +936,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -1033,6 +1046,7 @@ describe("JournalEntriesPanel", () => {
         parties={parties}
         accountsLoading={false}
         accountsError={null}
+        onRefresh={vi.fn()}
       />,
     );
 
@@ -1209,6 +1223,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
@@ -1257,6 +1272,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
@@ -1309,6 +1325,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
@@ -1393,6 +1410,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
@@ -1484,6 +1502,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
@@ -1536,6 +1555,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
@@ -1622,6 +1642,7 @@ describe("JournalEntriesPanel", () => {
           parties={parties}
           accountsLoading={false}
           accountsError={null}
+          onRefresh={vi.fn()}
         />,
       );
 
