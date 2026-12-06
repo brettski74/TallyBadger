@@ -22,5 +22,5 @@ CREATE TRIGGER loan_warning_acknowledgements_audit_fields
   BEFORE INSERT OR UPDATE ON loan_warning_acknowledgements
   FOR EACH ROW EXECUTE FUNCTION tallybadger_stamp_audit_fields();
 
-INSERT INTO schema_migrations (version) VALUES ('048_loan_warning_acknowledgements')
+INSERT INTO schema_migrations (version) VALUES ('044_loan_warning_acknowledgements')
 ON CONFLICT DO NOTHING;
