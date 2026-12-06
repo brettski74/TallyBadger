@@ -11,7 +11,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from tallybadger.api.loan_schedule_export import loan_schedule_csv_bytes, loan_schedule_filename
-from tallybadger.api.routes.ledger import _attachment_content_disposition, get_ledger_service
+from tallybadger.api.downloads import attachment_content_disposition
+from tallybadger.api.routes.ledger import get_ledger_service
 from tallybadger.auth.access import needs
 from tallybadger.ledger.service import (
     LedgerConflictError,
@@ -171,7 +172,7 @@ def get_loan_schedule(
     return Response(
         content=loan_schedule_csv_bytes(view, maturity_date=loan.maturity_date),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": _attachment_content_disposition(filename)},
+        headers={"Content-Disposition": attachment_content_disposition(filename)},
     )
 
 
