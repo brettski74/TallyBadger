@@ -74,6 +74,11 @@ describe("Loan Pay out", () => {
     expect(screen.queryByRole("button", { name: "Pay out…" })).not.toBeInTheDocument();
   });
 
+  it("is hidden once the Loan is renewed", () => {
+    show(BOOKKEEPER, loan({ status: "matured", renewal_loan_id: 9, renewal_loan_name: "Elm St mortgage 2031" }));
+    expect(screen.queryByRole("button", { name: "Pay out…" })).not.toBeInTheDocument();
+  });
+
   it("pays out with a penalty charged to a chosen expense account and hands back the Loan", async () => {
     const paidOut = loan({ status: "paid_out", payout_date: "2026-04-01" });
     const calls = mockApi(() => Response.json(paidOut));

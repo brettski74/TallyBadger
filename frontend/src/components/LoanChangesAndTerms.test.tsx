@@ -30,6 +30,7 @@ function loan(over: Partial<Loan> = {}): Loan {
       id: 1, reconciled_on: "2026-01-15", lender_balance: "100000.00", adjustment_amount: "0.00",
       adjustment_account_id: null, adjustment_account_name: null, adjustment_entry_id: null, ...audit,
     }],
+    warnings: [], warning_count: 0,
     ...audit,
     ...over,
   };

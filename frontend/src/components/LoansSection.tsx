@@ -464,9 +464,9 @@ function LoanDialog({ loan, canManage, accounts, parties, onOpenLoan, onChanged,
         <LoanWarningsSection loan={loan} onChanged={onChanged} />
         <PostInterestToDate loan={loan} onPosted={onChanged} />
         <LoanPayOut loan={loan} accounts={accounts} onChanged={onChanged} />
+        <LoanRenewSection loan={loan} accounts={accounts} parties={parties} onRenewed={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
-        <LoanRenewSection loan={loan} accounts={accounts} parties={parties} onRenewed={onChanged} />
         {/* Posting interest, a reconciliation, a rate change or a payout changes the Loan: remount to reload the schedule. */}
         <LoanScheduleView
           key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.updated_at}:${loan.changes.length}:${loan.payout_date}`}

@@ -24,12 +24,13 @@ function formatMoney(value: string): string {
  * server posts the Interest charges to the payout date, the penalty, then closes the Loan with a
  * reconciliation to zero. If something is still owed (usually the payout payment isn't posted
  * yet) it refuses with the remaining balance; the dialog shows it and lets the owner name an
- * account to absorb it. Hidden without `loans:manage` and once the Loan is paid out.
+ * account to absorb it. Hidden without `loans:manage` and once the Loan is paid out
+ * or renewed.
  */
 export function LoanPayOut({ loan, accounts, onChanged }: Props) {
   const can = useCan();
   const [open, setOpen] = useState(false);
-  if (!can("loans:manage") || loan.payout_date) return null;
+  if (!can("loans:manage") || loan.payout_date || loan.renewal_loan_id != null) return null;
   return (
     <div className="loan-payout">
       <button type="button" className="button-secondary" onClick={() => setOpen(true)}>

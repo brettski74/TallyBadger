@@ -791,6 +791,14 @@ class LoanService(ActsAs):
             name = loan["name"]
             if loan["payout_date"] is not None:
                 raise LedgerConflictError(f'Loan "{name}" was already paid out on {loan["payout_date"]}')
+            with tx._connection_factory() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute("SELECT name FROM loans WHERE predecessor_loan_id = %s", (loan_id,))
+                    renewal = cur.fetchone()
+            if renewal is not None:
+                raise LedgerConflictError(
+                    f'Loan "{name}" was renewed by Loan "{renewal["name"]}" at its maturity: it can\'t be paid out'
+                )
             if day > loan["maturity_date"]:
                 raise LedgerValidationError(
                     f'Loan "{name}" matures {loan["maturity_date"]}: it can\'t be paid out on {day}, after maturity'

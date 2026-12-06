@@ -418,6 +418,33 @@ describe("Loan warnings in the register and the detail view (#386)", () => {
     expect(await within(list).findByText("Acknowledged")).toBeInTheDocument();
   });
 
+  it("shows a matured Loan's warnings with Pay out and Renew, and drops both once it is renewed", async () => {
+    const maturedWithBalance = {
+      key: "matured_with_balance:2024-03-01", kind: "matured_with_balance" as const, date: "2024-03-01",
+      message: "Matured on 2024-03-01 with 1,234.56 owing and no Renewal or payout", information: false,
+      acknowledged: false, acknowledged_by: null, acknowledged_at: null,
+    };
+    const owing = { ...matured, current_balance: "1234.56", warnings: [maturedWithBalance], warning_count: 1 };
+    const renewed = { ...owing, id: 4, name: "Pine Rd mortgage", renewal_loan_id: 3, renewal_loan_name: "Pine Rd 2024",
+      warnings: [], warning_count: 0 };
+    mockApi({ loans: [owing, renewed] });
+    show(BOOKKEEPER);
+
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Oak Ave mortgage" }));
+    let dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage" });
+    const list = within(dialog).getByRole("table", { name: "Loan warnings" });
+    expect(within(list).getByText(maturedWithBalance.message)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Pay out…" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Renew…" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Pine Rd mortgage" }));
+    dialog = await screen.findByRole("dialog", { name: "Pine Rd mortgage" });
+    expect(within(dialog).getByText("No warnings.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Pay out…" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Renew…" })).not.toBeInTheDocument();
+  });
+
   it("hides Acknowledge without loans:manage", async () => {
     mockApi({ loans: [warned] });
     show(VIEWER);
