@@ -22,6 +22,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[{ ...baseAccount, created_by: "system", updated_by: "bob", updated_via: "phone" }]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -43,6 +44,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -84,6 +86,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -126,6 +129,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={onAccountCreated}
@@ -147,6 +151,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -167,6 +172,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -186,6 +192,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -202,6 +209,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -232,6 +240,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -264,6 +273,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[inactive]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -292,6 +302,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount, inactiveAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -307,6 +318,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount, inactiveAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -322,6 +334,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount, inactiveAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -344,6 +357,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount, expenseAcc]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -369,6 +383,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount, expenseAcc]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -401,6 +416,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount, expenseActive, expenseInactive]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -423,6 +439,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -437,6 +454,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}
@@ -453,6 +471,7 @@ describe("AccountsSection", () => {
     render(
       <AccountsSection
         accounts={[baseAccount]}
+        onRefresh={vi.fn()}
         loading={false}
         error={null}
         onAccountCreated={vi.fn()}

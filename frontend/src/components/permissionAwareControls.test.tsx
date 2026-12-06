@@ -82,6 +82,7 @@ function renderAccounts(permissions: string[]) {
     permissions,
     <AccountsSection
       accounts={[cash]}
+      onRefresh={vi.fn()}
       loading={false}
       error={null}
       onAccountCreated={() => {}}
@@ -132,7 +133,7 @@ describe("Parties controls by Permission", () => {
 function renderJournal(permissions: string[]) {
   renderSignedInAs(
     permissions,
-    <JournalEntriesPanel accounts={[cash, income]} parties={[]} accountsLoading={false} accountsError={null} />,
+    <JournalEntriesPanel accounts={[cash, income]} parties={[]} accountsLoading={false} accountsError={null} onRefresh={vi.fn()} />,
   );
 }
 

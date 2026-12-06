@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import App from "./App";
+import { AuthContext } from "./auth/AuthContext";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -161,6 +162,196 @@ describe("App", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("account name already exists");
+    });
+  });
+
+  describe("Refresh list", () => {
+    const account = (id: number, name: string, type = "asset") => ({
+      id,
+      name,
+      type,
+      is_active: true,
+      created_at: "2026-04-01T00:00:00Z",
+      updated_at: "2026-04-01T00:00:00Z",
+    });
+    const NAME_FILTER = "Filter accounts by name (glob: use * and ? as wildcards)";
+
+    /**
+     * Fakes the API. The n-th /accounts request gets `accountSets[n]` (the last set repeats).
+     * With `reload: "hold"` every /accounts request after the first waits for `release()` and then
+     * fails with "Ledger offline"; with `reload: "fail"` it fails at once.
+     */
+    function installRefreshFetch(accountSets: unknown[][], reload: "ok" | "hold" | "fail" = "ok") {
+      const calls: string[] = [];
+      let accountCalls = 0;
+      let release: () => void = () => {};
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        calls.push(url);
+        if (url.endsWith("/health")) {
+          return Response.json({ release: "dev", instance_name: "Test", instance_kind: "prod" });
+        }
+        if (url.includes("/captures")) return Response.json({ captures: [], pending_count: 0 });
+        if (url.endsWith("/accounts")) {
+          const n = accountCalls;
+          accountCalls += 1;
+          if (n > 0 && reload !== "ok") {
+            if (reload === "hold") {
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+            }
+            return new Response(JSON.stringify({ detail: "Ledger offline" }), { status: 500 });
+          }
+          return Response.json(accountSets[Math.min(n, accountSets.length - 1)]);
+        }
+        if (url.endsWith("/parties")) return Response.json([]);
+        if (url.includes("/accrual-plans")) return Response.json({ plans: [] });
+        if (url.includes("/journal-entries")) {
+          return Response.json([
+            {
+              id: 11, entry_date: "2026-04-10", summary: "Garden shed", description: "", requires_review: false,
+              cheque_id: null, created_at: "", updated_at: "", debit_side_label: "Wallet Alpha",
+              credit_side_label: "Wallet Beta", party_labels: "", amount: "25.00",
+            },
+          ]);
+        }
+        return Response.json([]);
+      });
+      const count = (suffix: string) => calls.filter((u) => u.endsWith(suffix)).length;
+      const entryCalls = () => calls.filter((u) => u.includes("/journal-entries"));
+      return { calls, count, entryCalls, release: () => release() };
+    }
+
+    const refreshButton = () => screen.getByRole("button", { name: "Refresh list" });
+
+    it("Accounts page re-requests accounts and parties and keeps its filters", async () => {
+      const { count } = installRefreshFetch([
+        [account(1, "Wallet Alpha"), account(2, "Pantry Beta", "liability")],
+        [
+          account(1, "Wallet Alpha"),
+          account(2, "Pantry Beta", "liability"),
+          account(3, "Wallet Gamma"),
+          account(4, "Pantry Delta"),
+        ],
+      ]);
+      render(<App />);
+      const user = userEvent.setup();
+      expect(await screen.findByText("Wallet Alpha")).toBeInTheDocument();
+
+      await user.type(screen.getByLabelText(NAME_FILTER), "Wallet*");
+      expect(screen.queryByText("Pantry Beta")).not.toBeInTheDocument();
+      expect(count("/accounts")).toBe(1);
+      expect(count("/parties")).toBe(1);
+
+      await user.click(refreshButton());
+
+      expect(await screen.findByText("Wallet Gamma")).toBeInTheDocument();
+      expect(count("/accounts")).toBe(2);
+      expect(count("/parties")).toBe(2);
+      expect(screen.getByLabelText(NAME_FILTER)).toHaveValue("Wallet*");
+      // Matches nothing in the filter, so it shows only if the filter was dropped.
+      expect(screen.queryByText("Pantry Delta")).not.toBeInTheDocument();
+      expect(screen.queryByText("Pantry Beta")).not.toBeInTheDocument();
+    });
+
+    it("Accounts page disables Refresh while loading and shows a failed reload's error", async () => {
+      const { release } = installRefreshFetch([[account(1, "Wallet Alpha")]], "hold");
+      render(<App />);
+      const user = userEvent.setup();
+      expect(await screen.findByText("Wallet Alpha")).toBeInTheDocument();
+
+      await user.click(refreshButton());
+      await waitFor(() => expect(refreshButton()).toBeDisabled());
+      release();
+      await waitFor(() => expect(refreshButton()).toBeEnabled());
+      expect(screen.getByText(/Ledger offline/)).toBeInTheDocument();
+    });
+
+    it("Journal entries page re-requests entries from offset 0 and reloads accounts and parties", async () => {
+      const { count, entryCalls } = installRefreshFetch([
+        [account(1, "Wallet Alpha"), account(2, "Wallet Beta")],
+        [account(1, "Wallet Alpha"), account(2, "Wallet Beta"), account(3, "Wallet Gamma")],
+      ]);
+      render(<App />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Journal entries" }));
+      await waitFor(() => expect(entryCalls().length).toBe(1));
+      expect(entryCalls()[0]).toContain("offset=0");
+
+      await user.click(refreshButton());
+
+      await waitFor(() => expect(entryCalls().length).toBe(2));
+      expect(entryCalls()[1]).toContain("offset=0");
+      expect(count("/accounts")).toBe(2);
+      expect(count("/parties")).toBe(2);
+
+      await user.click(screen.getByRole("button", { name: /Filter by accounts/ }));
+      expect(await screen.findByText("Wallet Gamma")).toBeInTheDocument();
+    });
+
+    it("Journal entries page keeps its filter and sort when refreshing", async () => {
+      const { entryCalls } = installRefreshFetch([[account(1, "Wallet Alpha"), account(2, "Wallet Beta")]]);
+      render(<App />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Journal entries" }));
+      await waitFor(() => expect(entryCalls().length).toBe(1));
+
+      await user.click(screen.getByRole("button", { name: "Filter by accounts" }));
+      await user.click(screen.getByRole("checkbox", { name: "Wallet Beta" }));
+      await user.click(await screen.findByRole("button", { name: "Sort by Amount" }));
+      await waitFor(() => expect(entryCalls().at(-1)).toContain("sort=amount%3Aasc"));
+      const before = entryCalls().length;
+      expect(entryCalls().at(-1)).toContain("account_ids=2");
+
+      await user.click(refreshButton());
+
+      await waitFor(() => expect(entryCalls().length).toBe(before + 1));
+      const refreshed = entryCalls().at(-1)!;
+      expect(refreshed).toContain("offset=0");
+      expect(refreshed).toContain("account_ids=2");
+      expect(refreshed).toContain("sort=amount%3Aasc");
+    });
+
+    it("Journal entries page disables Refresh while reloading and shows a failed reload's error", async () => {
+      const { release } = installRefreshFetch([[account(1, "Wallet Alpha")]], "hold");
+      render(<App />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Journal entries" }));
+      await waitFor(() => expect(refreshButton()).toBeEnabled());
+
+      await user.click(refreshButton());
+      await waitFor(() => expect(refreshButton()).toBeDisabled());
+      release();
+      await waitFor(() => expect(refreshButton()).toBeEnabled());
+      // The accounts already loaded stay on screen, and the failure is still visible.
+      expect(screen.getByRole("alert")).toHaveTextContent("Ledger offline");
+    });
+
+    it.each([
+      { name: "parties:read", missing: "/parties", requested: "/accounts", granted: ["accounts:read", "journal-entries:read"] },
+      { name: "accounts:read", missing: "/accounts", requested: "/parties", granted: ["parties:read", "journal-entries:read"] },
+    ])("Refresh does not request the list a User without $name cannot read", async ({ missing, requested, granted }) => {
+      const { count } = installRefreshFetch([[account(1, "Wallet Alpha")]]);
+      render(
+        <AuthContext.Provider
+          value={{
+            user: { username: "alice", role: null, permissions: granted, must_change_password: false },
+            onSignedOut: () => {},
+            onPasswordChanged: () => {},
+          }}
+        >
+          <App />
+        </AuthContext.Provider>,
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Journal entries" }));
+      await waitFor(() => expect(count(requested)).toBe(1));
+
+      await user.click(refreshButton());
+
+      await waitFor(() => expect(count(requested)).toBe(2));
+      expect(count(missing)).toBe(0);
     });
   });
 

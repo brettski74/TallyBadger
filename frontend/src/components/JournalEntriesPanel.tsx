@@ -6,6 +6,7 @@ import {
   NotebookPen,
   Paperclip,
   Pencil,
+  RefreshCcw,
   Save,
 } from "lucide-react";
 
@@ -244,6 +245,8 @@ interface JournalEntriesPanelProps {
   parties: Party[];
   accountsLoading: boolean;
   accountsError: string | null;
+  /** Reload the shared accounts and parties lists owned by the app. */
+  onRefresh: () => void;
   /** After CSV import: open list filtered to this basename only (#136). */
   initialImportBasename?: string;
   onInitialImportBasenameApplied?: () => void;
@@ -261,6 +264,7 @@ export function JournalEntriesPanel({
   parties,
   accountsLoading,
   accountsError,
+  onRefresh,
   initialImportBasename,
   onInitialImportBasenameApplied,
   onOpenLoan,
@@ -1048,6 +1052,18 @@ export function JournalEntriesPanel({
           onChange={(patch) => updateFilter(patch)}
         />
         </div>
+        <TableRowIconButton
+          type="button"
+          aria-label="Refresh list"
+          title="Refresh list"
+          disabled={accountsLoading || listLoading}
+          onClick={() => {
+            void refreshList();
+            onRefresh();
+          }}
+        >
+          <RefreshCcw size={18} strokeWidth={2} aria-hidden />
+        </TableRowIconButton>
         {canCreate && (
           <TableRowIconButton
             type="button"
@@ -1065,6 +1081,12 @@ export function JournalEntriesPanel({
       {presetsError && (
         <p className="error-text journal-presets-fetch-error" role="alert">
           {presetsError}
+        </p>
+      )}
+
+      {accountsError && (
+        <p className="error-text" role="alert">
+          {accountsError}
         </p>
       )}
 
