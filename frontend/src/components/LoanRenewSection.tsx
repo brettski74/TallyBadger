@@ -6,6 +6,8 @@ import { type Loan, type LoanRenewInput, renewLoan } from "../api/loans";
 import type { Party } from "../api/parties";
 import { useCan } from "../auth/permissions";
 import { formChordKeyDown } from "../lib/keyboardChords";
+import { AdjustmentAccountField, useAdjustmentAccount } from "./AdjustmentAccountField";
+import { LoanRenewalGuide } from "./LoanRenewalGuide";
 
 interface Props {
   loan: Loan;
@@ -50,7 +52,7 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
   const [firstPayment, setFirstPayment] = useState(defaults.first_payment_date);
   const [chosenAccount, setChosenAccount] = useState<"reuse" | "new" | null>(null);
   const [newAccountName, setNewAccountName] = useState(defaults.new_account_name);
-  const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
+  const adjustment = useAdjustmentAccount("expense");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,10 +78,11 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
     };
     if (payment.trim()) input.payment = payment.trim();
     if (account === "new") input.new_account_name = newAccountName.trim();
-    if (adjustmentAccountId) input.adjustment_account_id = Number(adjustmentAccountId);
     setBusy(true);
     setError(null);
     try {
+      const adjustmentAccountId = await adjustment.resolve();
+      if (adjustmentAccountId) input.adjustment_account_id = adjustmentAccountId;
       onRenewed(await renewLoan(loan.id, input));
       setOpen(false);
     } catch (err) {
@@ -107,6 +110,7 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
         creates the Renewal from it. Amortization, payment frequency, compounding and the rate-change policy carry
         over.
       </p>
+      <LoanRenewalGuide />
       <form
         className="loan-renew-form"
         aria-label="Renew Loan"
@@ -131,17 +135,12 @@ export function LoanRenewSection({ loan, accounts, parties, onRenewed }: Props) 
           Lender balance at maturity
           <input inputMode="decimal" required value={lenderBalance} onChange={(e) => setLenderBalance(e.target.value)} />
         </label>
-        <label>
-          Closing adjustment account
-          <select value={adjustmentAccountId} onChange={(e) => setAdjustmentAccountId(e.target.value)}>
-            <option value="">{loan.interest_account_name} (interest expense)</option>
-            {adjustmentAccounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <AdjustmentAccountField
+          label="Closing adjustment account"
+          state={adjustment}
+          accounts={adjustmentAccounts}
+          emptyLabel={`${loan.interest_account_name} (interest expense)`}
+        />
         <label>
           Annual rate (%)
           <input inputMode="decimal" required value={rate} onChange={(e) => setRate(e.target.value)} />

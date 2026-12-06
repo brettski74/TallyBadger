@@ -522,6 +522,8 @@ describe("New Loan form", () => {
     d.getByLabelText("Balance after first payment").focus();
     await user.tab();
     expect(d.getByText("Advanced")).toHaveFocus();
+    await user.tab(); // The renewal guide's summary follows Advanced in display order.
+    expect(d.getByText("How to record a renewal")).toHaveFocus();
     await user.tab();
     expect(d.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.tab(); // Create loan is disabled until the form is complete.
@@ -570,6 +572,90 @@ describe("New Loan form", () => {
     expect(attempts).toBe(2);
     const last = calls.filter((c) => c.path.endsWith("/loans") && c.method === "POST").slice(-1)[0];
     expect(last.body).toMatchObject({ adjustment_account_id: 4 });
+  });
+
+  describe("opening difference with a new account", () => {
+    const difference = Response.json({
+      detail: {
+        code: "opening_difference", message: "Opening difference",
+        account_balance: "0.00", opening_balance: "100000.00", difference: "100000.00",
+      },
+    }, { status: 422 });
+
+    async function reachPrompt(user: ReturnType<typeof userEvent.setup>, perms = BOOKKEEPER) {
+      const calls: Call[] = mockApi({
+        create: (body) => (body.adjustment_account_id ? Response.json(loan({ id: 9 }), { status: 201 }) : difference.clone()),
+      });
+      show(perms);
+      await user.click(await screen.findByRole("button", { name: /New loan/ }));
+      const dialog = await screen.findByRole("dialog", { name: "New Loan" });
+      await fillTerms(user, dialog);
+      await within(dialog).findByRole("table", { name: "Projected amortization schedule" });
+      await user.click(within(dialog).getByRole("button", { name: /Create loan/ }));
+      const prompt = await within(dialog).findByRole("group", { name: "Opening difference" });
+      return { calls, prompt, dialog };
+    }
+
+    it("creates the account (equity by default), then creates the Loan with its id", async () => {
+      const user = userEvent.setup();
+      const { calls, prompt } = await reachPrompt(user);
+      const fetchSpy = vi.mocked(globalThis.fetch);
+      const base = fetchSpy.getMockImplementation()!;
+      fetchSpy.mockImplementation(async (input, init) => {
+        if (new URL(String(input), "http://test").pathname.endsWith("/accounts") && init?.method === "POST") {
+          calls.push({ method: "POST", path: "/accounts", query: "", body: JSON.parse(String(init.body)) });
+          return Response.json({ id: 77, name: "Opening equity", type: "equity", is_active: true }, { status: 201 });
+        }
+        return base(input, init);
+      });
+      await user.selectOptions(within(prompt).getByLabelText("Account to absorb the difference"), "New account…");
+      expect(within(prompt).getByLabelText("New adjustment account type")).toHaveValue("equity");
+      await user.type(within(prompt).getByLabelText("New adjustment account name"), "Opening equity");
+      await user.click(within(prompt).getByRole("button", { name: "Create with adjustment" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Loan" })).not.toBeInTheDocument());
+      const posts = calls.filter((c) => c.method === "POST" && (c.path.endsWith("/accounts") || c.path.endsWith("/loans")));
+      const created = posts.findIndex((c) => c.path.endsWith("/accounts"));
+      expect(posts[created].body).toEqual({ name: "Opening equity", type: "equity", is_active: true });
+      expect(posts[posts.length - 1].body).toMatchObject({ adjustment_account_id: 77 });
+    });
+
+    it("shows the error and sends no Loan request when the account can't be created", async () => {
+      const user = userEvent.setup();
+      const { calls, prompt, dialog } = await reachPrompt(user);
+      const fetchSpy = vi.mocked(globalThis.fetch);
+      const base = fetchSpy.getMockImplementation()!;
+      fetchSpy.mockImplementation(async (input, init) =>
+        new URL(String(input), "http://test").pathname.endsWith("/accounts") && init?.method === "POST"
+          ? Response.json({ detail: "Name already in use" }, { status: 409 })
+          : base(input, init),
+      );
+      const loanPosts = () => calls.filter((c) => c.method === "POST" && c.path.endsWith("/loans")).length;
+      const before = loanPosts();
+      await user.selectOptions(within(prompt).getByLabelText("Account to absorb the difference"), "New account…");
+      await user.type(within(prompt).getByLabelText("New adjustment account name"), "Opening equity");
+      await user.click(within(prompt).getByRole("button", { name: "Create with adjustment" }));
+      expect(await within(dialog).findByText(/Could not create the account "Opening equity"/)).toBeInTheDocument();
+      expect(loanPosts()).toBe(before);
+    });
+
+    it("doesn't offer a new account without accounts:create", async () => {
+      const user = userEvent.setup();
+      const { prompt } = await reachPrompt(user, BOOKKEEPER.filter((p) => p !== "accounts:create"));
+      expect(within(prompt).queryByRole("option", { name: "New account…" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("has a collapsed renewal guide that opens from its summary", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const dialog = await openNewLoan(user);
+    const summary = within(dialog).getByText("How to record a renewal");
+    const guide = summary.closest("details")!;
+    expect(guide).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(guide).toHaveAttribute("open");
+    expect(guide).toHaveTextContent(/post the transfer on the start date before creating the Loan/i);
+    expect(guide).toHaveTextContent(/It must come first/);
   });
 
   it("asks for the second payment day only for semi-monthly payments", async () => {

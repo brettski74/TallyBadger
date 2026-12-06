@@ -35,7 +35,9 @@ import {
 } from "../lib/keyboardHints";
 import { helpLastTabOrder } from "../lib/helpLastTabOrder";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { AdjustmentAccountField, useAdjustmentAccount } from "./AdjustmentAccountField";
 import { LoanPayOut } from "./LoanPayOut";
+import { LoanRenewalGuide } from "./LoanRenewalGuide";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
 import { LoanRenewSection } from "./LoanRenewSection";
 import { LoanScheduleView } from "./LoanScheduleView";
@@ -601,7 +603,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [difference, setDifference] = useState<OpeningDifferenceError | null>(null);
-  const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
+  const adjustment = useAdjustmentAccount("equity");
 
   const terms = useMemo(() => termsOf(form), [form]);
   const previewTerms = useMemo(() => termsOf(withPayment(committed, paymentManual)), [committed, paymentManual]);
@@ -707,13 +709,14 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
     terms != null && form.name.trim() !== "" && form.lender_party_id !== "" &&
     form.liability_account_id !== "" && form.interest_account_id !== "";
 
-  async function save(adjustment?: number) {
+  async function save(withAdjustment = false) {
     if (!terms || !ready || saving) return;
     setSaving(true);
     setError(null);
     try {
       const manual = paymentManual || (paymentEdited.current && form.payment.trim() !== "");
-      onCreated(await createLoan(createInputOf(form, termsOf(withPayment(form, manual)) ?? terms, adjustment)));
+      const adjustmentAccountId = withAdjustment ? await adjustment.resolve() : undefined;
+      onCreated(await createLoan(createInputOf(form, termsOf(withPayment(form, manual)) ?? terms, adjustmentAccountId)));
     } catch (err) {
       if (err instanceof OpeningDifferenceError) {
         setDifference(err);
@@ -880,6 +883,7 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
             {text("grace_days", "Grace period (days)", LOAN_FIELD_HELP.grace_days, "text", { inputMode: "numeric" })}
           </div>
         </details>
+        <LoanRenewalGuide forNewLoan />
 
         {preview?.first_payment_check && (
           <FirstPaymentCheckPanel check={preview.first_payment_check} onUse={applySuggestion} />
@@ -936,21 +940,16 @@ function NewLoanDialog({ accounts, parties, isMac, onClose, onCreated }: NewLoan
               {formatMoney(difference.difference)}. Choose the account that absorbs it (for example where the
               advance went, or opening balance equity).
             </p>
-            <label>
-              Account to absorb the difference
-              <select value={adjustmentAccountId} onChange={(e) => setAdjustmentAccountId(e.target.value)}>
-                <option value="">Select…</option>
-                {adjustmentAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <AdjustmentAccountField
+              label="Account to absorb the difference"
+              state={adjustment}
+              accounts={adjustmentAccounts}
+              emptyLabel="Select…"
+            />
             <button
               type="button"
-              disabled={!adjustmentAccountId || saving}
-              onClick={() => void save(Number(adjustmentAccountId))}
+              disabled={!adjustment.complete || saving}
+              onClick={() => void save(true)}
             >
               Create with adjustment
             </button>

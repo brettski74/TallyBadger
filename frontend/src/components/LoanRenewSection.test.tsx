@@ -129,3 +129,71 @@ describe("Loan Renew dialog", () => {
     vi.useRealTimers();
   });
 });
+
+describe("Renew: closing adjustment account", () => {
+  const WITHOUT_CREATE = BOOKKEEPER.filter((p) => p !== "accounts:create");
+
+  function mockFetch(createAccount: () => Response) {
+    const renewal = loan({ id: 9, status: "active" });
+    const calls: { path: string; body: Record<string, unknown> }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://test").pathname;
+      calls.push({ path, body: JSON.parse(String(init?.body ?? "{}")) });
+      return path.endsWith("/accounts") ? createAccount() : new Response(JSON.stringify(renewal), { status: 201 });
+    });
+    return { calls, renewal };
+  }
+
+  it("creates a new account first, then renews with its id", async () => {
+    const user = userEvent.setup();
+    const { calls, renewal } = mockFetch(() =>
+      new Response(JSON.stringify({ id: 77, name: "Renewal fees", type: "expense", is_active: true }), { status: 201 }),
+    );
+    const onRenewed = show(BOOKKEEPER, loan());
+    await user.click(screen.getByRole("button", { name: "Renew…" }));
+    await user.selectOptions(screen.getByLabelText("Closing adjustment account"), "New account…");
+    expect(screen.getByLabelText("New adjustment account type")).toHaveValue("expense");
+    await user.type(screen.getByLabelText("New adjustment account name"), "Renewal fees");
+    await user.click(screen.getByRole("button", { name: "Renew" }));
+    await waitFor(() => expect(onRenewed).toHaveBeenCalledWith(renewal));
+    expect(calls[0].path).toMatch(/\/accounts$/);
+    expect(calls[0].body).toEqual({ name: "Renewal fees", type: "expense", is_active: true });
+    expect(calls[1].path).toMatch(/\/loans\/1\/renew$/);
+    expect(calls[1].body).toMatchObject({ adjustment_account_id: 77 });
+  });
+
+  it("shows the error and does not renew when the account can't be created", async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch(() => new Response(JSON.stringify({ detail: "Name already in use" }), { status: 409 }));
+    const onRenewed = show(BOOKKEEPER, loan());
+    await user.click(screen.getByRole("button", { name: "Renew…" }));
+    await user.selectOptions(screen.getByLabelText("Closing adjustment account"), "New account…");
+    await user.type(screen.getByLabelText("New adjustment account name"), "Renewal fees");
+    await user.click(screen.getByRole("button", { name: "Renew" }));
+    expect(await screen.findByText(/Could not create the account "Renewal fees"/)).toBeInTheDocument();
+    expect(calls.map((c) => c.path.replace(/^.*\/(accounts|loans)/, "/$1"))).toEqual(["/accounts"]);
+    expect(onRenewed).not.toHaveBeenCalled();
+  });
+
+  it("doesn't offer a new account without accounts:create", async () => {
+    const user = userEvent.setup();
+    show(WITHOUT_CREATE, loan());
+    await user.click(screen.getByRole("button", { name: "Renew…" }));
+    expect(screen.queryByRole("option", { name: "New account…" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Renew: the renewal guide", () => {
+  it("is collapsed until its summary is clicked, and says the transfer comes before renewing", async () => {
+    const user = userEvent.setup();
+    show(BOOKKEEPER, loan());
+    await user.click(screen.getByRole("button", { name: "Renew…" }));
+    const summary = screen.getByText("How to record a renewal");
+    const guide = summary.closest("details")!;
+    expect(guide).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(guide).toHaveAttribute("open");
+    expect(guide).toHaveTextContent(/Before renewing, post a journal entry dated the renewal date/);
+    expect(guide).toHaveTextContent(/It must come first/);
+  });
+});

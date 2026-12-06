@@ -7,6 +7,7 @@ import { type Loan, type LoanReconciliationInput, getLoan, reconcileLoan, remove
 import { useCan } from "../auth/permissions";
 import { formChordKeyDown } from "../lib/keyboardChords";
 import { formatMoney } from "./loanLabels";
+import { AdjustmentAccountField, useAdjustmentAccount } from "./AdjustmentAccountField";
 import { TableRowIconButton } from "./TableRowIconButton";
 
 interface Props {
@@ -21,7 +22,7 @@ export function LoanReconciliationsSection({ loan, accounts, onChanged }: Props)
   const canManage = useCan()("loans:manage");
   const [reconciledOn, setReconciledOn] = useState("");
   const [lenderBalance, setLenderBalance] = useState("");
-  const [adjustmentAccountId, setAdjustmentAccountId] = useState("");
+  const adjustment = useAdjustmentAccount("expense");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,11 +51,16 @@ export function LoanReconciliationsSection({ loan, accounts, onChanged }: Props)
   async function submit(e: FormEvent) {
     e.preventDefault();
     const input: LoanReconciliationInput = { reconciled_on: reconciledOn, lender_balance: lenderBalance.trim() };
-    if (adjustmentAccountId) input.adjustment_account_id = Number(adjustmentAccountId);
-    if (await run(() => reconcileLoan(loan.id, input))) {
+    if (
+      await run(async () => {
+        const adjustmentAccountId = await adjustment.resolve();
+        if (adjustmentAccountId) input.adjustment_account_id = adjustmentAccountId;
+        return reconcileLoan(loan.id, input);
+      })
+    ) {
       setReconciledOn("");
       setLenderBalance("");
-      setAdjustmentAccountId("");
+      adjustment.reset();
     }
   }
 
@@ -126,17 +132,12 @@ export function LoanReconciliationsSection({ loan, accounts, onChanged }: Props)
               onChange={(e) => setLenderBalance(e.target.value)}
             />
           </label>
-          <label>
-            Adjustment account
-            <select value={adjustmentAccountId} onChange={(e) => setAdjustmentAccountId(e.target.value)}>
-              <option value="">{loan.interest_account_name} (interest expense)</option>
-              {otherAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <AdjustmentAccountField
+            label="Adjustment account"
+            state={adjustment}
+            accounts={otherAccounts}
+            emptyLabel={`${loan.interest_account_name} (interest expense)`}
+          />
           <button type="submit" disabled={busy}>
             Reconcile
           </button>

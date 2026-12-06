@@ -160,3 +160,28 @@ describe("Loan reconciliations section", () => {
     ]);
   });
 });
+
+describe("Reconcile: new adjustment account", () => {
+  it("creates the account first, then reconciles with its id", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi((call) =>
+      call.path.includes("/loans")
+        ? Response.json(loan([opening]))
+        : Response.json({ id: 77, name: "Lender fees", type: "expense", is_active: true }, { status: 201 }),
+    );
+    const onChanged = show(BOOKKEEPER, loan([opening]));
+    await user.type(screen.getByLabelText("Statement date"), "2026-03-15");
+    await user.type(screen.getByLabelText("Lender balance"), "100000.00");
+    await user.selectOptions(screen.getByLabelText("Adjustment account"), "New account…");
+    await user.type(screen.getByLabelText("New adjustment account name"), "Lender fees");
+    await user.click(screen.getByRole("button", { name: "Reconcile" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(calls[0].body).toEqual({ name: "Lender fees", type: "expense", is_active: true });
+    expect(calls[1].body).toMatchObject({ adjustment_account_id: 77 });
+  });
+
+  it("doesn't offer a new account without accounts:create", () => {
+    show(BOOKKEEPER.filter((p) => p !== "accounts:create"), loan([opening]));
+    expect(screen.queryByRole("option", { name: "New account…" })).not.toBeInTheDocument();
+  });
+});
