@@ -19,6 +19,7 @@ from tallybadger.loans.calc import (
     daily_rate,
     interest_charges,
     payments_per_year,
+    period_start,
     periodic_rate,
     project_schedule,
     scheduled_payment_dates,
@@ -504,3 +505,23 @@ def test_no_interest_is_unposted_on_the_day_of_the_last_charge() -> None:
     assert unposted_interest(
         _elm_terms(), since=date(2026, 2, 15), balance=Decimal("100000.00"), on=date(2026, 2, 15), rates=SIX,
     ) == Decimal("0.00")
+
+
+# --- period_start ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("frequency, first, second_day, scheduled, expected", [
+    ("monthly", date(2026, 1, 31), None, date(2026, 3, 31), date(2026, 2, 28)),
+    ("monthly", date(2026, 1, 31), None, date(2026, 1, 31), date(2025, 12, 31)),
+    ("semi_monthly", date(2026, 2, 1), 15, date(2026, 3, 1), date(2026, 2, 15)),
+    ("semi_monthly", date(2026, 2, 1), 15, date(2026, 3, 15), date(2026, 3, 1)),
+    ("fortnightly", date(2026, 2, 6), None, date(2026, 3, 6), date(2026, 2, 20)),
+    ("weekly", date(2026, 2, 6), None, date(2026, 2, 6), date(2026, 1, 30)),
+])
+def test_period_start_is_the_scheduled_date_one_period_before(frequency, first, second_day, scheduled, expected) -> None:
+    terms = LoanTerms(
+        start_date=date(2025, 12, 1), maturity_date=date(2030, 12, 1), amortization_months=300,
+        compounding="semi_annual", payment_frequency=frequency, first_payment_date=first,
+        second_payment_day=second_day,
+    )
+    assert period_start(terms, scheduled) == expected

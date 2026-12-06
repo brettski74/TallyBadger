@@ -183,23 +183,14 @@ def scheduled_payment_dates(terms: LoanTerms, *, after: date, until: date) -> li
 
 def period_start(terms: LoanTerms, scheduled: date) -> date:
     """The scheduled date one period before ``scheduled`` (before the first payment, the period it would start)."""
-    frequency = terms.payment_frequency
-    if frequency == "monthly":
-        return add_months(scheduled, -1, anchor_day=terms.first_payment_date.day)
-    if frequency == "semi_monthly":
-        previous = None
-        for value in _all_dates_from(terms, _first_of_previous_month(scheduled)):
-            if value >= scheduled:
-                break
-            previous = value
-        assert previous is not None  # the previous month always holds a scheduled day
-        return previous
-    return scheduled - timedelta(days=_STEP_DAYS[frequency])
-
-
-def _first_of_previous_month(value: date) -> date:
-    year, month = _month_after(value.year, value.month, -1)
-    return date(year, month, 1)
+    previous = None
+    # The longest period is a month, at most 31 days.
+    for value in _all_dates_from(terms, scheduled - timedelta(days=31)):
+        if value >= scheduled:
+            break
+        previous = value
+    assert previous is not None
+    return previous
 
 
 # --- projection ----------------------------------------------------------------------------
