@@ -2468,6 +2468,12 @@ tr.row-selected {
   max-width: min(78rem, calc(100vw - 2rem));
 }
 
+/* As tall as the window allows (the dialog's own cap, less its border), so the form with Advanced
+   open fits without a scroll bar wherever the window has the room. */
+.loan-create-dialog .cheque-dialog-inner {
+  max-height: calc(100vh - 2em - 8px);
+}
+
 .loan-form-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
