@@ -30,6 +30,7 @@ import {
   saveAriaKeyShortcuts,
 } from "../lib/keyboardHints";
 import { isMacLikeUserAgent } from "../lib/platformKeyboard";
+import { LoanPayOut } from "./LoanPayOut";
 import { LoanReconciliationsSection } from "./LoanReconciliationsSection";
 import { LoanRenewSection } from "./LoanRenewSection";
 import { LoanScheduleView } from "./LoanScheduleView";
@@ -443,12 +444,13 @@ function LoanDialog({ loan, canManage, accounts, parties, onOpenLoan, onChanged,
           </dl>
         )}
         <PostInterestToDate loan={loan} onPosted={onChanged} />
+        <LoanPayOut loan={loan} accounts={accounts} onChanged={onChanged} />
         <LoanChangesSection loan={loan} canManage={canManage} onChanged={onChanged} />
         <LoanReconciliationsSection loan={loan} accounts={accounts} onChanged={onChanged} />
         <LoanRenewSection loan={loan} accounts={accounts} parties={parties} onRenewed={onChanged} />
-        {/* Posting interest, a reconciliation or a rate change changes the Loan: remount to reload the schedule. */}
+        {/* Posting interest, a reconciliation, a rate change or a payout changes the Loan: remount to reload the schedule. */}
         <LoanScheduleView
-          key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.updated_at}:${loan.changes.length}`}
+          key={`${loan.current_balance}:${loan.reconciliations.length}:${loan.updated_at}:${loan.changes.length}:${loan.payout_date}`}
           loanId={loan.id}
         />
       </div>

@@ -26,6 +26,7 @@ from tallybadger.loans.models import (
     LoanListOut,
     LoanOut,
     LoanPatch,
+    LoanPayoutIn,
     LoanPreviewOut,
     LoanReconciliationCreate,
     LoanRenew,
@@ -33,7 +34,7 @@ from tallybadger.loans.models import (
     LoanStatus,
     LoanTermsIn,
 )
-from tallybadger.loans.service import LoanOpeningDifferenceError, LoanService
+from tallybadger.loans.service import LoanOpeningDifferenceError, LoanPayoutBalanceError, LoanService
 
 router = APIRouter(prefix="", tags=["loans"])
 
@@ -138,6 +139,13 @@ def renew_loan(loan_id: int, payload: LoanRenew, service: LoanService = Depends(
         return service.renew(loan_id, payload)
 
 
+@router.post("/loans/{loan_id}/payout", dependencies=needs("loans:manage"), response_model=LoanOut)
+def pay_out_loan(loan_id: int, payload: LoanPayoutIn, service: LoanService = Depends(get_loan_service)) -> LoanOut:
+    """End the Loan early (#388): Interest charges to the payout date, the penalty, a closing reconciliation."""
+    with _http_errors():
+        return service.payout(loan_id, payload)
+
+
 @router.get("/loans/{loan_id}/schedule", dependencies=needs("loans:read"), response_model=LoanScheduleOut)
 def get_loan_schedule(
     loan_id: int,
@@ -172,6 +180,12 @@ def _http_errors() -> Iterator[None]:
             "account_balance": str(exc.account_balance),
             "opening_balance": str(exc.opening_balance),
             "difference": str(exc.difference),
+        }) from exc
+    except LoanPayoutBalanceError as exc:
+        raise HTTPException(422, detail={
+            "code": "payout_remaining_balance",
+            "message": str(exc),
+            "remaining_balance": str(exc.remaining_balance),
         }) from exc
     except LedgerValidationError as exc:
         raise HTTPException(422, detail=str(exc)) from exc

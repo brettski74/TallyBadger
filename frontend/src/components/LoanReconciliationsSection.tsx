@@ -31,7 +31,9 @@ export function LoanReconciliationsSection({ loan, accounts, onChanged }: Props)
   const [error, setError] = useState<string | null>(null);
 
   const rows = loan.reconciliations;
-  const latest = rows.length > 1 ? rows[rows.length - 1] : null;
+  // Never the opening one, nor a paid-out Loan's closing one (#388: Pay out has no undo).
+  const last = rows[rows.length - 1];
+  const latest = rows.length > 1 && last.reconciled_on !== loan.payout_date ? last : null;
   const otherAccounts = accounts.filter(
     (a) => a.is_active && a.id !== loan.liability_account_id && a.id !== loan.interest_account_id,
   );
