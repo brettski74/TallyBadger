@@ -55,6 +55,39 @@ describe("Loan schedule view", () => {
     expect(within(table).getByRole("row", { name: /Interest charge: Elm St mortgage/ })).toHaveTextContent("493.86");
   });
 
+  it("shows a balance only on the last row of each date", async () => {
+    const same: LoanSchedule = {
+      ...view,
+      projected_rows: [
+        { date: "2026-02-15", kind: "interest_adjustment", payment: "0.00", interest: "10.00", principal: "0.00", balance: "99864.05" },
+        ...view.projected_rows,
+      ],
+    };
+    mockSchedule(same);
+    render(<LoanScheduleView loanId={1} />);
+    const table = await screen.findByRole("table", { name: "Loan schedule" });
+    const balanceOf = (name: RegExp) => {
+      const cells = within(within(table).getByRole("row", { name })).getAllByRole("cell");
+      return cells[cells.length - 1].textContent;
+    };
+    expect(balanceOf(/Interest charge: Elm St mortgage/)).toBe("");
+    expect(balanceOf(/Mortgage payment/)).toBe("");
+    expect(balanceOf(/Projected interest adjustment/)).toBe("99,864.05");
+    expect(balanceOf(/Opening balance adjustment/)).toBe("100,000.00");
+    expect(balanceOf(/2026-04-15/)).toBe("99,559.99");
+    expect(table).not.toHaveTextContent("100,493.86");
+    expect(table).not.toHaveTextContent("99,854.05");
+  });
+
+  it("has no Principal column", async () => {
+    mockSchedule();
+    render(<LoanScheduleView loanId={1} />);
+    const table = await screen.findByRole("table", { name: "Loan schedule" });
+    expect(within(table).queryByRole("columnheader", { name: "Principal" })).not.toBeInTheDocument();
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(7);
+    expect(table).not.toHaveTextContent("422.30");
+  });
+
   it("shows the unposted interest, the year subtotals and the balance at maturity", async () => {
     mockSchedule();
     render(<LoanScheduleView loanId={1} />);

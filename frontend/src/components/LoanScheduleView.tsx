@@ -49,6 +49,14 @@ export function LoanScheduleView({ loanId }: { loanId: number }) {
   }
   if (!view) return <p className="muted">Loading schedule…</p>;
 
+  const posted = view.actual_rows;
+  const sequence = [...posted, ...view.projected_rows];
+  /** The balance after row `i`, only when it is the last row for its date (posted and projected as one sequence). */
+  const finalBalance = (i: number) =>
+    i + 1 < sequence.length && sequence[i + 1].date === sequence[i].date ? null : (
+      <strong>{formatMoney(sequence[i].balance)}</strong>
+    );
+
   return (
     <section className="loan-schedule" aria-labelledby="loan-schedule-title">
       <div className="loan-schedule-header">
@@ -74,12 +82,11 @@ export function LoanScheduleView({ loanId }: { loanId: number }) {
               <th>Change</th>
               <th>Payment</th>
               <th>Interest</th>
-              <th>Principal</th>
               <th>Balance</th>
             </tr>
           </thead>
           <tbody>
-            {view.actual_rows.map((r) => (
+            {posted.map((r, i) => (
               <tr key={`posted-${r.entry_id}`} className="loan-schedule-posted">
                 <td>{r.date}</td>
                 <td>{KIND_LABELS[r.kind]}</td>
@@ -87,11 +94,10 @@ export function LoanScheduleView({ loanId }: { loanId: number }) {
                 <td>{formatMoney(r.amount)}</td>
                 <td>{r.kind === "payment" ? paid(r.amount) : ""}</td>
                 <td>{r.kind === "interest_charge" ? formatMoney(r.amount) : ""}</td>
-                <td />
-                <td>{formatMoney(r.balance)}</td>
+                <td>{finalBalance(i)}</td>
               </tr>
             ))}
-            {view.projected_rows.map((r) => (
+            {view.projected_rows.map((r, i) => (
               <tr key={`projected-${r.kind}-${r.date}`} className="loan-schedule-projected">
                 <td>{r.date}</td>
                 <td>{r.kind === "interest_adjustment" ? "Projected interest adjustment" : "Projected"}</td>
@@ -99,8 +105,7 @@ export function LoanScheduleView({ loanId }: { loanId: number }) {
                 <td />
                 <td>{formatMoney(r.payment)}</td>
                 <td>{formatMoney(r.interest)}</td>
-                <td>{formatMoney(r.principal)}</td>
-                <td>{formatMoney(r.balance)}</td>
+                <td>{finalBalance(posted.length + i)}</td>
               </tr>
             ))}
           </tbody>
