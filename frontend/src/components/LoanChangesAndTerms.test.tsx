@@ -87,7 +87,7 @@ function mockApi(respond: (call: Call) => Response | undefined = () => undefined
 async function openLoan(permissions: string[]) {
   renderSignedInAs(permissions, <LoansSection accounts={[]} parties={[]} />);
   await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
-  return screen.findByRole("dialog", { name: "Elm St mortgage" });
+  return screen.findByRole("region", { name: "Elm St mortgage" });
 }
 
 afterEach(() => {

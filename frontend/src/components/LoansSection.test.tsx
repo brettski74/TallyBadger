@@ -190,7 +190,7 @@ describe("Loans register", () => {
     mockApi();
     show(VIEWER);
     await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
-    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    const dialog = await screen.findByRole("region", { name: "Elm St mortgage" });
     expect(within(dialog).getByText("First Bank")).toBeInTheDocument();
     expect(within(dialog).getByText("Semi-annual")).toBeInTheDocument();
     const oddDays = within(dialog).getByText("Odd-days interest").closest("div")!;
@@ -204,30 +204,44 @@ describe("Loans register", () => {
     expect(within(dialog).getByText(/Balance at maturity/)).toHaveTextContent("89,836.47");
   });
 
+  it("shows a Loan on its own page and Back to Loans returns to the list", async () => {
+    mockApi();
+    show(VIEWER);
+    await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
+    const page = await screen.findByRole("region", { name: "Elm St mortgage" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Loans register" })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(page).toBeInTheDocument();
+    await userEvent.click(within(page).getByRole("button", { name: "Back to Loans" }));
+    expect(await screen.findByRole("table", { name: "Loans register" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Elm St mortgage" })).not.toBeInTheDocument();
+  });
+
   it("links a Renewal and its predecessor both ways", async () => {
     const renewal = loan({ id: 3, name: "Oak Ave mortgage 2024", predecessor_loan_id: 2, predecessor_loan_name: "Oak Ave mortgage" });
     const oak = { ...matured, renewal_loan_id: 3, renewal_loan_name: "Oak Ave mortgage 2024" };
     mockApi({ loans: [renewal, oak] });
     show(VIEWER);
     await userEvent.click(await screen.findByRole("button", { name: "View loan Oak Ave mortgage 2024" }));
-    let dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage 2024" });
+    let dialog = await screen.findByRole("region", { name: "Oak Ave mortgage 2024" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Oak Ave mortgage" }));
-    dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage" });
+    dialog = await screen.findByRole("region", { name: "Oak Ave mortgage" });
     expect(within(dialog).getByText("Renewed by")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Oak Ave mortgage 2024" }));
-    expect(await screen.findByRole("dialog", { name: "Oak Ave mortgage 2024" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Oak Ave mortgage 2024" })).toBeInTheDocument();
   });
 
   it("renews a matured Loan from its detail view and shows the Renewal", async () => {
     const calls = mockApi();
     show(BOOKKEEPER);
     await userEvent.click(await screen.findByRole("button", { name: "View loan Oak Ave mortgage" }));
-    const dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage" });
+    const dialog = await screen.findByRole("region", { name: "Oak Ave mortgage" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Renew…" }));
     await userEvent.clear(within(dialog).getByLabelText("Name"));
     await userEvent.type(within(dialog).getByLabelText("Name"), "Oak Ave mortgage 2024");
     await userEvent.click(within(dialog).getByRole("button", { name: "Renew" }));
-    expect(await screen.findByRole("dialog", { name: "Oak Ave mortgage 2024" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Oak Ave mortgage 2024" })).toBeInTheDocument();
     expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/loans/2/renew"))).toBe(true);
   });
 
@@ -251,7 +265,7 @@ describe("Loans register", () => {
     );
     show(BOOKKEEPER);
     await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
-    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    const dialog = await screen.findByRole("region", { name: "Elm St mortgage" });
     await userEvent.type(within(dialog).getByLabelText("Statement date"), "2026-03-15");
     await userEvent.type(within(dialog).getByLabelText("Lender balance"), "100372.19");
     const listsBefore = calls.filter((c) => c.path.endsWith("/loans")).length;
@@ -708,7 +722,7 @@ describe("Post interest to date", () => {
     const calls = mockApi();
     show(BOOKKEEPER);
     await user.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
-    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    const dialog = await screen.findByRole("region", { name: "Elm St mortgage" });
     const asOf = within(dialog).getByLabelText("Post interest to");
     await user.clear(asOf);
     await user.type(asOf, "2026-02-28");
@@ -725,7 +739,7 @@ describe("Post interest to date", () => {
     mockApi();
     show(VIEWER);
     await userEvent.click(await screen.findByRole("button", { name: "View loan Elm St mortgage" }));
-    const dialog = await screen.findByRole("dialog", { name: "Elm St mortgage" });
+    const dialog = await screen.findByRole("region", { name: "Elm St mortgage" });
     expect(within(dialog).queryByRole("button", { name: "Post interest to date" })).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Post interest to")).not.toBeInTheDocument();
   });
@@ -787,15 +801,15 @@ describe("Loan warnings in the register and the detail view (#386)", () => {
     show(BOOKKEEPER);
 
     await userEvent.click(await screen.findByRole("button", { name: "View loan Oak Ave mortgage" }));
-    let dialog = await screen.findByRole("dialog", { name: "Oak Ave mortgage" });
+    let dialog = await screen.findByRole("region", { name: "Oak Ave mortgage" });
     const list = within(dialog).getByRole("table", { name: "Loan warnings" });
     expect(within(list).getByText(maturedWithBalance.message)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Pay out…" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Renew…" })).toBeInTheDocument();
-    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Back to Loans" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "View loan Pine Rd mortgage" }));
-    dialog = await screen.findByRole("dialog", { name: "Pine Rd mortgage" });
+    dialog = await screen.findByRole("region", { name: "Pine Rd mortgage" });
     expect(within(dialog).getByText("No warnings.")).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Pay out…" })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Renew…" })).not.toBeInTheDocument();

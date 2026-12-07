@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, FilePlus2, RefreshCcw } from "lucide-react";
+import { ArrowLeft, Eye, FilePlus2, RefreshCcw } from "lucide-react";
 
 import type { Account } from "../api/accounts";
 import { errorText } from "../api/errors";
@@ -219,7 +219,7 @@ export function LoansSection({
     void refresh();
   }, [refresh]);
 
-  const modalOpen = creating || viewing != null;
+  const modalOpen = creating;
   const keys = useRef({ modalOpen, canManage });
   keys.current = { modalOpen, canManage };
   useEffect(() => {
@@ -249,6 +249,30 @@ export function LoansSection({
     } catch (err) {
       setViewError(errorText(err, name ? `Could not open Loan "${name}"` : `Could not open Loan #${id}`));
     }
+  }
+
+  if (viewing && !creating) {
+    return (
+      <LoanPage
+        key={viewing.id}
+        loan={viewing}
+        canManage={canManage}
+        accounts={accounts}
+        onAccountCreated={onAccountCreated}
+        parties={parties}
+        viewError={viewError}
+        onOpenLoan={(id) => void openView(id, null)}
+        onChanged={(changed) => {
+          setViewing(changed);
+          void refresh();
+        }}
+        onBack={() => {
+          setViewing(null);
+          setViewError(null);
+          void refresh();
+        }}
+      />
+    );
   }
 
   return (
@@ -377,22 +401,6 @@ export function LoansSection({
           }}
         />
       )}
-      {viewing && (
-        <LoanDialog
-          key={viewing.id}
-          loan={viewing}
-          canManage={canManage}
-          accounts={accounts}
-          onAccountCreated={onAccountCreated}
-          parties={parties}
-          onOpenLoan={(id) => void openView(id, null)}
-          onChanged={(changed) => {
-            setViewing(changed);
-            void refresh();
-          }}
-          onClose={() => setViewing(null)}
-        />
-      )}
     </>
   );
 }
@@ -418,7 +426,7 @@ function useModal(onClose: () => void) {
   return ref;
 }
 
-interface LoanDialogProps {
+interface LoanPageProps {
   onAccountCreated?: (account: Account) => void;
   loan: Loan;
   canManage: boolean;
@@ -428,11 +436,12 @@ interface LoanDialogProps {
   onOpenLoan: (id: number) => void;
   /** An action changed the Loan (a change, a term correction, posted interest, a reconciliation, a Renewal). */
   onChanged: (loan: Loan) => void;
-  onClose: () => void;
+  /** Set when opening another Loan from here failed. */
+  viewError?: string | null;
+  onBack: () => void;
 }
 
-function LoanDialog({ loan, canManage, accounts, onAccountCreated, parties, onOpenLoan, onChanged, onClose }: LoanDialogProps) {
-  const ref = useModal(onClose);
+function LoanPage({ loan, canManage, accounts, onAccountCreated, parties, viewError, onOpenLoan, onChanged, onBack }: LoanPageProps) {
   const [editing, setEditing] = useState(false);
   const opening = loan.changes[0];
   const terms: [string, string][] = [
@@ -459,18 +468,21 @@ function LoanDialog({ loan, canManage, accounts, onAccountCreated, parties, onOp
     ["Grace period", `${loan.grace_days} days`],
   ];
   return (
-    <dialog ref={ref} className="cheque-dialog" aria-labelledby="loan-view-dialog-title" onClose={onClose}>
-      <div className="cheque-dialog-inner">
+    <section className="card journal-card-wide loan-page" aria-labelledby="loan-page-title">
+      <div className="loan-page-inner">
+        <div>
+          <button type="button" className="button-secondary loan-page-back" onClick={onBack}>
+            <ArrowLeft size={16} strokeWidth={2} aria-hidden /> Back to Loans
+          </button>
+        </div>
+        {viewError && <p className="error-text">{viewError}</p>}
         <div className="cheque-dialog-header">
-          <h2 id="loan-view-dialog-title">{loan.name}</h2>
+          <h2 id="loan-page-title">{loan.name}</h2>
           {canManage && !editing && (
             <button type="button" className="button-secondary" onClick={() => setEditing(true)}>
               Edit terms
             </button>
           )}
-          <button type="button" className="button-secondary" onClick={onClose}>
-            Close
-          </button>
         </div>
         {editing ? (
           <LoanTermsForm
@@ -514,7 +526,7 @@ function LoanDialog({ loan, canManage, accounts, onAccountCreated, parties, onOp
           loanId={loan.id}
         />
       </div>
-    </dialog>
+    </section>
   );
 }
 
