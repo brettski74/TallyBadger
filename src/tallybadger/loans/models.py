@@ -472,7 +472,7 @@ class YearInterestOut(BaseModel):
     posted_interest: Decimal
     """Interest charges posted in the calendar year."""
     projected_interest: Decimal
-    """Projected rows' interest in the year, plus (in the as-of year) the unposted interest."""
+    """Interest not yet posted for the year: the projected rows' interest, plus (in the as-of year) the interest built up but unposted. Posted plus this is the expected total for the year."""
 
 
 class LoanScheduleOut(BaseModel):

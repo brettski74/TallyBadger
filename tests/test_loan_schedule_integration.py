@@ -204,8 +204,13 @@ def test_the_csv_export_matches_the_json(api, chart, today) -> None:
         (view["as_of"], view["unposted_interest"]),
     ]
     assert [(r["date"], r["kind"], r["interest"]) for r in section("year_interest")] == [
-        (str(y["year"]), kind, y[f"{kind}_interest"])
-        for y in view["interest_by_year"] for kind in ("posted", "projected")
+        (str(y["year"]), kind, value)
+        for y in view["interest_by_year"]
+        for kind, value in (
+            ("posted", y["posted_interest"]),
+            ("unposted", y["projected_interest"]),
+            ("projected", str(Decimal(y["posted_interest"]) + Decimal(y["projected_interest"]))),
+        )
     ]
     assert [(r["date"], r["balance"]) for r in section("balance_at_maturity")] == [
         (loan["maturity_date"], view["balance_at_maturity"]),

@@ -2,7 +2,7 @@
 
 One table; ``section`` tells the rows apart: ``posted`` (actual journal entries on the Loan's
 account), ``unposted_interest``, ``projected``, ``year_interest`` (``date`` is the year, ``kind``
-``posted`` or ``projected``) and ``balance_at_maturity``. Cells a section doesn't use are blank.
+``posted``, ``unposted`` (not yet posted) or ``projected`` (the expected total: posted plus unposted)) and ``balance_at_maturity``. Cells a section doesn't use are blank.
 """
 
 from __future__ import annotations
@@ -39,7 +39,11 @@ def loan_schedule_csv_bytes(view: LoanScheduleOut, *, maturity_date: date) -> by
         })
     for y in view.interest_by_year:
         w.writerow({"section": "year_interest", "date": y.year, "kind": "posted", "interest": y.posted_interest})
-        w.writerow({"section": "year_interest", "date": y.year, "kind": "projected", "interest": y.projected_interest})
+        w.writerow({"section": "year_interest", "date": y.year, "kind": "unposted", "interest": y.projected_interest})
+        w.writerow({
+            "section": "year_interest", "date": y.year, "kind": "projected",
+            "interest": y.posted_interest + y.projected_interest,
+        })
     w.writerow({
         "section": "balance_at_maturity", "date": maturity_date.isoformat(), "balance": view.balance_at_maturity,
     })

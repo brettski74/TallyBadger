@@ -64,3 +64,20 @@ export function formatRate(value: string | null | undefined): string {
   return Number.isFinite(n) ? `${n}%` : value;
 }
 
+
+/**
+ * The sum of two server decimal strings (at most two places each), worked in whole cents so no
+ * float error creeps in. Returned as a decimal string with two places.
+ */
+export function addMoney(a: string, b: string): string {
+  const cents = (v: string): bigint => {
+    const m = DECIMAL.exec(v);
+    if (!m) return 0n;
+    const n = BigInt(m[2]) * 100n + BigInt((m[3] ?? "").padEnd(2, "0") || "0");
+    return m[1] ? -n : n;
+  };
+  const total = cents(a) + cents(b);
+  const abs = total < 0n ? -total : total;
+  const frac = (abs % 100n).toString().padStart(2, "0");
+  return `${total < 0n ? "-" : ""}${abs / 100n}.${frac}`;
+}

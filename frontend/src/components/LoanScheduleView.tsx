@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { errorText } from "../api/errors";
 import { getLoanSchedule, loanScheduleCsvUrl, type ActualRowKind, type LoanSchedule } from "../api/loans";
-import { formatMoney, negateMoney } from "./loanLabels";
+import { addMoney, formatMoney, negateMoney } from "./loanLabels";
 
 const KIND_LABELS: Record<ActualRowKind, string> = {
   payment: "Payment",
@@ -111,11 +111,14 @@ export function LoanScheduleView({ loanId }: { loanId: number }) {
           </tbody>
         </table>
       </div>
-      <table className="journal-table loan-schedule-years" aria-label="Interest by calendar year">
+      <h4 id="loan-schedule-years-title">Interest by calendar year</h4>
+      <p className="muted">Total interest for each calendar year. Projected is the expected total for the year: posted plus not yet posted.</p>
+      <table className="journal-table loan-schedule-years" aria-labelledby="loan-schedule-years-title">
         <thead>
           <tr>
             <th>Year</th>
             <th>Posted</th>
+            <th>Unposted</th>
             <th>Projected</th>
           </tr>
         </thead>
@@ -124,7 +127,8 @@ export function LoanScheduleView({ loanId }: { loanId: number }) {
             <tr key={y.year}>
               <td>{y.year}</td>
               <td>{formatMoney(y.posted_interest)}</td>
-              <td className="loan-schedule-projected">{formatMoney(y.projected_interest)}</td>
+              <td>{formatMoney(y.projected_interest)}</td>
+              <td className="loan-schedule-projected">{formatMoney(addMoney(y.posted_interest, y.projected_interest))}</td>
             </tr>
           ))}
         </tbody>

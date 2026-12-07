@@ -96,7 +96,11 @@ describe("Loan schedule view", () => {
 
     const years = screen.getByRole("table", { name: "Interest by calendar year" });
     const y2026 = within(years).getByRole("row", { name: /2026/ });
-    expect(within(y2026).getAllByRole("cell").map((c) => c.textContent)).toEqual(["2026", "493.86", "4,935.10"]);
+    expect(within(y2026).getAllByRole("cell").map((c) => c.textContent)).toEqual(["2026", "493.86", "4,935.10", "5,428.96"]);
+    const y2027 = within(years).getByRole("row", { name: /2027/ });
+    expect(within(y2027).getAllByRole("cell").map((c) => c.textContent)).toEqual(["2027", "0.00", "5,801.22", "5,801.22"]);
+    expect(screen.getByRole("heading", { name: "Interest by calendar year" })).toBeInTheDocument();
+    expect(within(years).getByRole("columnheader", { name: "Unposted" })).toBeInTheDocument();
     expect(within(years).getByRole("columnheader", { name: "Posted" })).toBeInTheDocument();
     expect(within(years).getByRole("columnheader", { name: "Projected" })).toBeInTheDocument();
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatMoney, negateMoney } from "./loanLabels";
+import { addMoney, formatMoney, negateMoney } from "./loanLabels";
 
 describe("formatMoney", () => {
   it("groups thousands from the decimal string, without float rounding", () => {
@@ -23,5 +23,14 @@ describe("negateMoney", () => {
     expect(negateMoney("-639.81")).toBe("639.81");
     expect(negateMoney("5000.00")).toBe("-5000.00");
     expect(negateMoney("0.00")).toBe("0.00");
+  });
+});
+
+describe("addMoney", () => {
+  it("adds decimal strings exactly", () => {
+    expect(addMoney("0.10", "0.20")).toBe("0.30");
+    expect(addMoney("493.86", "4935.10")).toBe("5428.96");
+    expect(addMoney("0.00", "12")).toBe("12.00");
+    expect(addMoney("-5.50", "2.25")).toBe("-3.25");
   });
 });
