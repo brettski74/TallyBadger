@@ -23,10 +23,12 @@ import {
   updateJournalEntry,
   type ChequeAssociation,
   type JournalEntryListItem,
+  type JournalEntryOut,
   type JournalEntryReviewMessage,
   type JournalEntrySettlementAllocationOut,
   type JournalEntrySettlementPreviewOut,
   type JournalEntryWrite,
+  type LoanEntryKind,
 } from "../api/journalEntries";
 import { getLedgerSettings, type LedgerSettings } from "../api/settlements";
 import { listImportBatches, type ImportBatchListItem } from "../api/importBatches";
@@ -248,6 +250,13 @@ interface JournalEntriesPanelProps {
   /** After CSV import: open list filtered to this basename only (#136). */
   initialImportBasename?: string;
   onInitialImportBasenameApplied?: () => void;
+  /** Opens a Loan in the Loans tab, from a Loan-owned entry's banner (#381). */
+  onOpenLoan?: (loanId: number) => void;
+}
+
+function loanOf(entry: JournalEntryOut): { id: number; name: string; kind: LoanEntryKind } | null {
+  if (entry.loan_id == null || entry.loan_entry_kind == null) return null;
+  return { id: entry.loan_id, name: entry.loan_name ?? `Loan #${entry.loan_id}`, kind: entry.loan_entry_kind };
 }
 
 export function JournalEntriesPanel({
@@ -258,6 +267,7 @@ export function JournalEntriesPanel({
   onRefresh,
   initialImportBasename,
   onInitialImportBasenameApplied,
+  onOpenLoan,
 }: JournalEntriesPanelProps) {
   const can = useCan();
   const canCreate = can("journal-entries:create");
@@ -302,6 +312,9 @@ export function JournalEntriesPanel({
   const [formLedgerSettings, setFormLedgerSettings] = useState<LedgerSettings | null>(null);
   const [formAccrualPlanId, setFormAccrualPlanId] = useState<number | null>(null);
   const [formAccrualPlanName, setFormAccrualPlanName] = useState<string | null>(null);
+  const [formLoan, setFormLoan] = useState<{ id: number; name: string; kind: LoanEntryKind } | null>(
+    null,
+  );
   const [formSettlementAllocations, setFormSettlementAllocations] = useState<
     JournalEntrySettlementAllocationOut[]
   >([]);
@@ -532,6 +545,7 @@ export function JournalEntriesPanel({
   function resetAccrualFormMeta() {
     setFormAccrualPlanId(null);
     setFormAccrualPlanName(null);
+    setFormLoan(null);
     setFormSettlementAllocations([]);
     setFormSourceObligationId(null);
     setFormOpenAmount(null);
@@ -580,6 +594,7 @@ export function JournalEntriesPanel({
       setFormAccrualPlanId(entry.accrual_plan_id ?? null);
       setFormAudit(entry);
       setFormAccrualPlanName(entry.accrual_plan_name ?? null);
+      setFormLoan(loanOf(entry));
       setFormSettlementAllocations(entry.settlement_allocations ?? []);
       setFormSourceObligationId(entry.source_obligation_id ?? null);
       setFormOpenAmount(entry.open_amount ?? null);
@@ -734,6 +749,7 @@ export function JournalEntriesPanel({
       setFormAccrualPlanId(entry.accrual_plan_id ?? null);
       setFormAudit(entry);
       setFormAccrualPlanName(entry.accrual_plan_name ?? null);
+      setFormLoan(loanOf(entry));
       setFormSettlementAllocations(entry.settlement_allocations ?? []);
       setFormSourceObligationId(entry.source_obligation_id ?? null);
       setFormOpenAmount(entry.open_amount ?? null);
@@ -878,6 +894,10 @@ export function JournalEntriesPanel({
             planTargetAccountByPlanId={planTargetAccountByPlanId}
             accrualPlanId={formAccrualPlanId}
             accrualPlanName={formAccrualPlanName}
+            loan={formLoan}
+            onOpenLoan={
+              formLoan != null && onOpenLoan != null ? () => onOpenLoan(formLoan.id) : undefined
+            }
             settlementAllocations={formSettlementAllocations}
             sourceObligationId={formSourceObligationId}
             openAmount={formOpenAmount}

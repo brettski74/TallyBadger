@@ -188,7 +188,7 @@ def test_tbload_directory_input_imports_expanded_snapshot(
 ) -> None:
     _seed_minimal_ledger(ledger_service)
     with connect(integration_db_url, row_factory=dict_row) as conn:
-        legacy_zip = _repack_snapshot_as_older_targz(export_complete_snapshot(conn), "2.0.0")
+        legacy_zip = _repack_snapshot_as_older_targz(export_complete_snapshot(conn), "2.1.0")
 
     expanded_dir = tmp_path / "seed"
     expanded_dir.mkdir()

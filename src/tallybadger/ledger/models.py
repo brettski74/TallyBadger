@@ -20,6 +20,8 @@ ObligationType = Literal["receivable", "payable", "unearned"]
 ObligationStatus = Literal["open", "partially_settled", "settled", "reconciled"]
 SettlementType = Literal["receipt", "payment"]
 ChequeStatus = Literal["open", "cleared", "void"]
+# What a Loan-owned journal entry is (#381); payments are never Loan-owned.
+LoanEntryKind = Literal["interest_charge", "reconciliation_adjustment", "balance_transfer", "prepayment_penalty"]
 
 
 def _optional_byte_size(value: Any) -> int | None:
@@ -156,6 +158,10 @@ class JournalEntryOut(Audited):
     settlement_allocations: list[JournalEntrySettlementAllocationOut] = Field(default_factory=list)
     accrual_plan_id: int | None = None
     accrual_plan_name: str | None = None
+    loan_id: int | None = None
+    """Set when a Loan owns the entry: the journal shows it read-only (#381)."""
+    loan_name: str | None = None
+    loan_entry_kind: LoanEntryKind | None = None
     source_obligation_id: int | None = None
     open_amount: Decimal | None = None
     source_line_id: int | None = None

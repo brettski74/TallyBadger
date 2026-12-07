@@ -22,6 +22,7 @@ const CATALOGUE: Record<string, string[]> = {
   reports: ["read"],
   scanner: ["use"],
   captures: ["create", "read", "review"],
+  loans: ["read", "manage"],
   backup: ["export", "import"],
   users: ["manage"],
   roles: ["manage"],

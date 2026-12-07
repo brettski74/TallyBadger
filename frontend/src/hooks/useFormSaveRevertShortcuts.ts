@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useRef } from "react";
 
-import { isNewChord } from "../lib/keyboardChords";
+import { isDiscardChord as isRevertChord, isNewChord, isSaveChord } from "../lib/keyboardChords";
 
 /**
  * True when `target` belongs to this form for keyboard shortcut purposes.
@@ -53,14 +53,6 @@ export function isTargetAssociatedWithForm(
   }
 
   return false;
-}
-
-function isSaveChord(e: KeyboardEvent): boolean {
-  return (e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-}
-
-function isRevertChord(e: KeyboardEvent): boolean {
-  return (e.key === "d" || e.key === "D") && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey;
 }
 
 export interface FormSaveRevertShortcutOptions {

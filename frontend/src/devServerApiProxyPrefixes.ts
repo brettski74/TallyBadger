@@ -22,6 +22,7 @@ export const DEV_SERVER_API_PROXY_PREFIXES = [
   "journal-entries",
   "journal-entry-filter-presets",
   "ledger-settings",
+  "loans",
   "obligations",
   "parties",
   "reports",

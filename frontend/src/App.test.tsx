@@ -25,6 +25,9 @@ function mockFetchImplementation(handlers: Array<(input: RequestInfo | URL, init
     if (input.toString().includes("/captures")) {
       return Response.json({ captures: [], pending_count: 0 });
     }
+    if (input.toString().endsWith("/loans")) {
+      return Response.json({ loans: [], loans_with_warnings: 0 });
+    }
     const handler = handlers[Math.min(call, handlers.length - 1)];
     call += 1;
     return handler(input, init);

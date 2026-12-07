@@ -106,7 +106,7 @@ def test_captures_belong_to_the_financial_scope(integration_db_url: str, seeded,
     assert "captures.json" in members
     config = _members(_export(integration_db_url, "configuration"))
     assert "captures.json" not in config
-    assert json.loads(members["metadata.json"])["format_version"] == "2.3.0"
+    assert json.loads(members["metadata.json"])["format_version"] == "2.4.0"
 
 
 def test_only_a_pending_capture_carries_its_document(integration_db_url: str, seeded) -> None:
@@ -169,7 +169,7 @@ def test_new_captures_after_a_restore_get_fresh_ids(integration_db_url: str, see
 def test_an_archive_from_before_captures_still_imports(integration_db_url: str, seeded) -> None:
     archive = _export(integration_db_url, "data")
     pending_id = next(r["id"] for r in _rows(archive, "captures.json") if r["status"] == "pending_review")
-    old = _older(archive, drop={"captures.json", f"captures/{pending_id}.pdf"}, format_version="2.2.0")
+    old = _older(archive, drop={"captures.json", f"captures/{pending_id}.pdf", "loans.json", "loan_changes.json", "loan_reconciliations.json", "loan_warning_acknowledgements.json"}, format_version="2.2.0")
 
     result = _import(integration_db_url, old)
 

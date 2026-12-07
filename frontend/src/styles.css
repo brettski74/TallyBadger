@@ -325,6 +325,15 @@ th {
   color: var(--text);
 }
 
+/* Wraps the journal form's fields so a Loan-owned entry (#381) disables them all; no box of its own. */
+fieldset.journal-loan-readonly {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 .app-nav {
   display: flex;
   flex-wrap: wrap;
@@ -2358,4 +2367,294 @@ tr.row-selected {
 
 .set-up-phone h4 {
   margin: 0.75rem 0 0.25rem;
+}
+
+/* Loans (#380): terms in the Loan view, the create form's preview and opening-difference prompt. */
+.loan-page {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.loan-page-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.loan-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.loan-terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+}
+
+.loan-terms-item dt {
+  font-size: 0.85rem;
+  color: var(--muted, #666);
+}
+
+.loan-terms-item dd {
+  margin: 0;
+}
+
+/* Loans (#382): the "Post interest to date" action in the Loan view. */
+.loan-post-interest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+  margin-top: 1rem;
+}
+
+.loan-post-interest label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.loan-post-interest p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.loan-preview {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.loan-opening-difference {
+  margin: 0.75rem 0;
+}
+
+/* Loan form fields: a label with a help icon whose explanation shows on hover or keyboard focus. */
+.loan-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.loan-field-label > label {
+  margin-bottom: 0;
+}
+
+.field-help {
+  position: relative;
+  display: inline-flex;
+}
+
+.field-help-button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.field-help-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+/* Fixed to the window by LoanField (top and left set inline), so a scrolling dialog can't clip it. */
+.field-help-text {
+  z-index: 1000;
+  width: min(22rem, calc(100vw - 16px));
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  box-shadow: 0 4px 14px rgb(15 23 42 / 0.15);
+  color: var(--text);
+  font-family: var(--form-font-family);
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+/* New Loan: half as wide again as the other dialogs, its fields three to a row (#378). */
+.cheque-dialog.loan-create-dialog {
+  max-width: min(78rem, calc(100vw - 2rem));
+}
+
+/* As tall as the window allows (the dialog's own cap, less its border), so the form with Advanced
+   open fits without a scroll bar wherever the window has the room. */
+.loan-create-dialog .cheque-dialog-inner {
+  max-height: calc(100vh - 2em - 8px);
+}
+
+.loan-form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 56rem) {
+  .loan-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 36rem) {
+  .loan-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.loan-advanced {
+  margin: 0.75rem 0;
+}
+
+.loan-advanced > summary {
+  cursor: pointer;
+  font-family: var(--form-font-family);
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 0.65rem;
+}
+
+.loan-first-payment-check {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.loan-first-payment-check p,
+.loan-first-payment-check ul {
+  margin: 0.25rem 0;
+}
+
+/* Loans (#385): rate and payment changes, and the terms correction form, in the Loan view. */
+.loan-changes {
+  margin-top: 1rem;
+}
+
+.loan-change-form,
+.loan-terms-form {
+  margin: 0.75rem 0;
+}
+
+/* Loan reconciliations (#383) in the Loan view. */
+.loan-reconciliations {
+  margin-top: 1.25rem;
+}
+
+/* Loan warnings (#386): the register's per-row count and the detail view's list. */
+.loan-warning-count {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: #c0392b;
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.loan-warnings {
+  margin-top: 1.25rem;
+}
+
+.loan-warning-acknowledged td {
+  color: #777;
+}
+
+.loan-reconcile-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+}
+
+.loan-reconcile-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+}
+
+/* Loans (#387): the Renew action and its form. */
+.loan-renew {
+  margin-top: 1rem;
+}
+
+.loan-renew-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+}
+
+.loan-renew-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+}
+
+.loan-renew-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+}
+
+.loan-renew-account label:has(input[type="radio"]) {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.loan-renew-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-basis: 100%;
+}
+
+/* Loans (#384): the schedule view. Projected rows are a forecast, never the books: italic and muted on a tinted ground. */
+.loan-schedule {
+  margin-top: 1.25rem;
+}
+
+.loan-schedule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.loan-schedule-scroll {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.loan-schedule-projected {
+  font-style: italic;
+  color: var(--muted, #666);
+}
+
+tr.loan-schedule-projected {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.loan-schedule-years {
+  margin-top: 0.75rem;
+  max-width: 28rem;
+}
+
+/* Loans (#388): the Pay out action and its dialog. */
+.loan-payout {
+  margin-top: 0.75rem;
+}
+
+.loan-payout-form label {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0.5rem;
 }

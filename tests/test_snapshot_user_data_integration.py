@@ -175,7 +175,7 @@ def test_data_export_has_configuration_and_financial_members_but_no_user_data(
     assert "accounts.json" in data and "journal_entries.json" in data
     assert not USER_DATA_MEMBERS & set(data)
     assert set(complete) == set(data) | USER_DATA_MEMBERS
-    assert json.loads(data["metadata.json"])["format_version"] == "2.3.0"
+    assert json.loads(data["metadata.json"])["format_version"] == "2.4.0"
 
 
 def test_complete_export_excludes_system_user_built_in_roles_system_keys_and_sessions(
@@ -365,7 +365,7 @@ def test_legacy_complete_archive_imports_as_data_with_system_audit_defaults(
     data = _export(integration_db_url, "data")
     meta = json.loads(_members(data)["metadata.json"])
     meta.update(format_version="2.1.0", export_type="complete")
-    meta["member_manifest"] = [i for i in meta["member_manifest"] if not i["path"].startswith("captures")]
+    meta["member_manifest"] = [i for i in meta["member_manifest"] if not i["path"].startswith(("captures", "loan"))]
     legacy = _repack(data, metadata=meta)
     legacy = _with_rows(legacy, "accounts.json", [
         {k: v for k, v in row.items() if k not in AUDIT_COLUMNS}

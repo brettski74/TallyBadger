@@ -78,6 +78,7 @@ A Permission is `<resource>:<action>`. The catalogue is fixed in code (`tallybad
 | `reports` | read | all reports and exports |
 | `scanner` | use | flatbed, and the `…/scan` endpoints with their resource's create |
 | `captures` | create, read, review | `create`: `POST /captures` and `GET /captures/status` (phone upload and status lookup; status shows only Captures uploaded with the caller's own keys); `read` and `review`: Capture review (later tickets). Administrator and Bookkeeper hold all three, Viewer `captures:read` |
+| `loans` | read, manage | `read`: `GET /loans`, `GET /loans/{id}` (#380) and `GET /loans/{id}/schedule`, also as CSV with `?format=csv` (#384); `manage`: every Loan write: `POST /loans` and `POST /loans/preview` (#380), `POST /loans/{id}/interest-charges` (#382), `POST /loans/{id}/reconciliations` and `DELETE /loans/{id}/reconciliations/{reconciliation_id}` (#383), `PATCH /loans/{id}`, `POST /loans/{id}/changes` and `DELETE /loans/{id}/changes/{change_id}` (#385), `POST /loans/{id}/renew` (#387), `POST /loans/{id}/payout` (#388), `POST /loans/{id}/warnings/{key}/acknowledge` (#386). Administrator and Bookkeeper hold both, Viewer `loans:read` |
 | `backup` | export, import | |
 | `users` | manage | Users and password resets |
 | `roles` | manage | Roles and the catalogue |
